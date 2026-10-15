@@ -4,7 +4,7 @@ A VST3 effect for FL Studio that works like Reaper's Global Sampler: drop it on 
 
 ## Install (Windows, FL Studio)
 
-1. Download `SampleRRRRR-VST3-Windows.zip` from the latest [release](../../releases) (or from the latest successful run under **Actions**).
+1. Download `SampleRRRRR-VST3-Windows.zip` from the [latest release](../../releases/latest).
 2. Unzip it and copy the `SampleRRRRR.vst3` folder into `C:\Program Files\Common Files\VST3`.
 3. In FL Studio: **Options > Manage plugins > Find more plugins** (or **Find installed plugins**), then tick **SampleRRRRR** so it shows up in the effects list.
 4. Add it to any mixer insert (or the master) as an effect.
@@ -32,7 +32,7 @@ cmake -B build
 cmake --build build --config Release
 ```
 
-The plugin ends up in `build/SampleRRRRR_artefacts/Release/VST3/`. Every push to `main` is built by GitHub Actions; tags named `v*` also publish a release.
+The plugin ends up in `build/SampleRRRRR_artefacts/Release/VST3/`. Every push to `main` is built by GitHub Actions and published as the latest release.
 
 ## Layout
 
