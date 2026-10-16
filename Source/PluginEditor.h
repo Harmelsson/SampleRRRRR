@@ -4,28 +4,6 @@
 #include "PluginProcessor.h"
 #include "WaveformView.h"
 
-// A grab handle that drags the current selection out as a WAV file.
-class DragTile : public juce::Component
-{
-public:
-    explicit DragTile (WaveformView& v) : view (v) { setMouseCursor (juce::MouseCursor::DraggingHandCursor); }
-
-    void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent&) override { dragged = false; }
-    void mouseDrag (const juce::MouseEvent& e) override
-    {
-        if (! dragged && e.getDistanceFromDragStart() > 3 && view.hasSelection())
-        {
-            dragged = true;
-            view.startExternalDrag (this);
-        }
-    }
-
-private:
-    WaveformView& view;
-    bool dragged = false;
-};
-
 class SampleRRRRREditor : public juce::AudioProcessorEditor,
                           private juce::Timer
 {
@@ -38,16 +16,19 @@ public:
 
 private:
     void timerCallback() override;
+    void showMessage (const juce::String& text);
 
     SampleRRRRRProcessor& processor;
+    juce::String message;
+    juce::uint32 messageUntil = 0;
     juce::LookAndFeel_V4 lookAndFeel;
 
+    juce::TooltipWindow tooltips { this, 500 };
     WaveformView waveform;
-    DragTile dragTile;
 
     juce::ComboBox modeBox, snapBox;
     juce::Slider secondsSlider, beatsSlider;
-    juce::TextButton freezeButton { "Freeze" }, clearButton { "Clear" }, fitButton { "Fit" }, folderButton { "Folder" };
+    juce::TextButton freezeButton { "Freeze" }, clearButton { "Clear" }, zoomOutButton { "Zoom out" }, clipsButton { "Saved clips" };
     juce::Label lengthLabel { {}, "Length" }, snapLabel { {}, "Snap" }, statusLabel, hintLabel;
 
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;

@@ -4,20 +4,8 @@
 static const juce::Colour kPanel { 0xff1d2027 };
 static const juce::Colour kAccent { 0xffffb347 };
 
-void DragTile::paint (juce::Graphics& g)
-{
-    const bool active = view.hasSelection();
-    auto r = getLocalBounds().toFloat().reduced (1.0f);
-
-    g.setColour (active ? kAccent : juce::Colours::white.withAlpha (0.08f));
-    g.fillRoundedRectangle (r, 4.0f);
-    g.setColour (active ? juce::Colours::black : juce::Colours::white.withAlpha (0.35f));
-    g.setFont (juce::Font (juce::FontOptions (13.0f, juce::Font::bold)));
-    g.drawText (active ? "Drag selection out" : "Select audio first", getLocalBounds(), juce::Justification::centred);
-}
-
 SampleRRRRREditor::SampleRRRRREditor (SampleRRRRRProcessor& p)
-    : AudioProcessorEditor (&p), processor (p), waveform (p), dragTile (waveform)
+    : AudioProcessorEditor (&p), processor (p), waveform (p)
 {
     lookAndFeel.setColourScheme (juce::LookAndFeel_V4::getMidnightColourScheme());
     lookAndFeel.setColour (juce::Slider::thumbColourId, kAccent);
@@ -25,7 +13,6 @@ SampleRRRRREditor::SampleRRRRREditor (SampleRRRRRProcessor& p)
     setLookAndFeel (&lookAndFeel);
 
     addAndMakeVisible (waveform);
-    addAndMakeVisible (dragTile);
 
     modeBox.addItemList ({ "Seconds", "Beats" }, 1);
     snapBox.addItemList ({ "Snap off", "Bar", "Beat", "1/2 Beat", "Step" }, 1);
@@ -51,11 +38,11 @@ SampleRRRRREditor::SampleRRRRREditor (SampleRRRRRProcessor& p)
     clearButton.setTooltip ("Forget everything recorded so far");
     clearButton.onClick = [this] { processor.clearHistory(); waveform.clearSelection(); };
 
-    fitButton.setTooltip ("Zoom out to show the whole buffer");
-    fitButton.onClick = [this] { waveform.zoomToFit(); };
+    zoomOutButton.setTooltip ("Zoom all the way out to see the whole recording again");
+    zoomOutButton.onClick = [this] { waveform.zoomToFit(); };
 
-    folderButton.setTooltip ("Open the folder where dragged clips are saved");
-    folderButton.onClick = []
+    clipsButton.setTooltip ("Every selection you drag out is also saved here as a WAV, because FL loads dropped audio from this file. Click to open the folder.");
+    clipsButton.onClick = []
     {
         auto folder = ClipExporter::getCaptureFolder();
         folder.createDirectory();
@@ -70,11 +57,14 @@ SampleRRRRREditor::SampleRRRRREditor (SampleRRRRRProcessor& p)
     statusLabel.setFont (juce::Font (juce::FontOptions (12.5f)));
 
     for (auto* c : std::initializer_list<juce::Component*> { &modeBox, &snapBox, &secondsSlider, &beatsSlider, &freezeButton,
-                                                             &clearButton, &fitButton, &folderButton, &lengthLabel, &snapLabel,
+                                                             &clearButton, &zoomOutButton, &clipsButton, &lengthLabel, &snapLabel,
                                                              &statusLabel, &hintLabel })
         addAndMakeVisible (c);
 
-    waveform.onSelectionChanged = [this] { dragTile.repaint(); };
+    waveform.onClipSaved = [this] (const juce::File& file)
+    {
+        showMessage ("Saved " + file.getFileName() + " to " + file.getParentDirectory().getFullPathName());
+    };
 
     setResizable (true, true);
     setResizeLimits (920, 260, 3000, 1400);
@@ -99,14 +89,26 @@ void SampleRRRRREditor::timerCallback()
     if (freezeButton.getToggleState() != frozen)
         freezeButton.setToggleState (frozen, juce::dontSendNotification);
 
+    if (juce::Time::getMillisecondCounter() < messageUntil)
+    {
+        statusLabel.setText (message, juce::dontSendNotification);
+        statusLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.8f));
+        return;
+    }
+
     const auto grid = processor.getGridInfo();
     statusLabel.setText (juce::String (frozen ? "FROZEN" : "REC")
                              + "   " + processor.describeWindow()
                              + "   " + juce::String (grid.numerator) + "/" + juce::String (grid.denominator),
                          juce::dontSendNotification);
     statusLabel.setColour (juce::Label::textColourId, frozen ? juce::Colour (0xff6fa8ff) : juce::Colour (0xffff6b6b));
+}
 
-    dragTile.repaint();
+void SampleRRRRREditor::showMessage (const juce::String& text)
+{
+    message = text;
+    messageUntil = juce::Time::getMillisecondCounter() + 5000;
+    timerCallback();
 }
 
 void SampleRRRRREditor::paint (juce::Graphics& g)
@@ -129,7 +131,7 @@ void SampleRRRRREditor::resized()
     lengthLabel.setBounds (top.removeFromLeft (52));
     modeBox.setBounds (top.removeFromLeft (92));
     top.removeFromLeft (6);
-    const auto sliderArea = top.removeFromLeft (std::max (260, top.getWidth() - 420));
+    const auto sliderArea = top.removeFromLeft (std::max (230, top.getWidth() - 470));
     secondsSlider.setBounds (sliderArea);
     beatsSlider.setBounds (sliderArea);
     top.removeFromLeft (10);
@@ -138,18 +140,16 @@ void SampleRRRRREditor::resized()
     snapBox.setBounds (top.removeFromLeft (100));
     top.removeFromLeft (10);
 
-    for (auto* b : { &freezeButton, &clearButton, &fitButton, &folderButton })
+    for (auto [b, w] : { std::pair { &freezeButton, 60 }, { &clearButton, 60 }, { &zoomOutButton, 74 }, { &clipsButton, 90 } })
     {
-        b->setBounds (top.removeFromLeft (60));
+        b->setBounds (top.removeFromLeft (w));
         top.removeFromLeft (4);
     }
 
     auto bottom = area.removeFromBottom (34);
     area.removeFromBottom (6);
 
-    dragTile.setBounds (bottom.removeFromLeft (180));
-    bottom.removeFromLeft (10);
-    statusLabel.setBounds (bottom.removeFromLeft (300));
+    statusLabel.setBounds (bottom.removeFromLeft (std::max (300, bottom.getWidth() / 2)));
     hintLabel.setBounds (bottom);
 
     waveform.setBounds (area);

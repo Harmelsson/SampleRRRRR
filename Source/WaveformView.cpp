@@ -310,9 +310,10 @@ void WaveformView::mouseDown (const juce::MouseEvent& e)
             if (onSelectionChanged) onSelectionChanged();
         });
         menu.addItem ("Clear selection", hasSelection(), false, [this] { clearSelection(); });
-        menu.addItem ("Save selection to capture folder", hasSelection(), false, [this] { saveSelection(); });
+        menu.addItem ("Save selection without dragging", hasSelection(), false, [this] { saveSelection(); });
         menu.addSeparator();
-        menu.addItem ("Open capture folder", [] { ClipExporter::getCaptureFolder().createDirectory(); ClipExporter::getCaptureFolder().startAsProcess(); });
+        menu.addItem ("Zoom out", [this] { zoomToFit(); });
+        menu.addItem ("Open saved clips folder", [] { ClipExporter::getCaptureFolder().createDirectory(); ClipExporter::getCaptureFolder().startAsProcess(); });
         menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withMousePosition());
         return;
     }
@@ -449,6 +450,9 @@ void WaveformView::startExternalDrag (juce::Component* source)
     if (! file.existsAsFile())
         return;
 
+    if (onClipSaved)
+        onClipSaved (file);
+
     juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, source);
 }
 
@@ -457,5 +461,8 @@ juce::File WaveformView::saveSelection()
     clampSelection();
     if (! hasSelection())
         return {};
-    return ClipExporter::writeClip (processor, selStart, selEnd);
+    auto file = ClipExporter::writeClip (processor, selStart, selEnd);
+    if (file.existsAsFile() && onClipSaved)
+        onClipSaved (file);
+    return file;
 }

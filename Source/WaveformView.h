@@ -36,6 +36,7 @@ public:
     juce::File saveSelection();
 
     std::function<void()> onSelectionChanged;
+    std::function<void (const juce::File&)> onClipSaved;
 
 private:
     enum class DragMode { none, selecting, resizeStart, resizeEnd, exportPending, exported };
