@@ -1,66 +1,66 @@
+# VST Factory — top-level build.
+#
+# One CMake project builds every plugin in plugins/ (each folder there is one plugin, with its
+# own tests). JUCE is downloaded at configure time (pinned version), so nobody has to install it.
+#
+#   Linux (agent container):  cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+#   Only some plugins:        add  -DFACTORY_PLUGINS="Seed;Sane"
+#   Windows (GitHub Actions): see .github/workflows/build.yml (one job per changed plugin)
 cmake_minimum_required(VERSION 3.22)
 
-# Link the MSVC runtime statically so the plugin doesn't depend on a
-# Visual C++ redistributable being installed.
+# Windows: link the C++ runtime statically, so the user never has to install a
+# "Visual C++ Redistributable" for a plugin to load in FL Studio.
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
-project(SampleRRRRR VERSION 0.1.0 LANGUAGES C CXX)
+project(VSTFactory VERSION 0.1.0 LANGUAGES C CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(FetchContent)
 FetchContent_Declare(JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG 8.0.4
-    GIT_SHALLOW ON)
+    GIT_TAG        8.0.15
+    GIT_SHALLOW    TRUE)
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_plugin(SampleRRRRR
-    COMPANY_NAME "Harmelsson"
-    PRODUCT_NAME "SampleRRRRR"
-    PLUGIN_MANUFACTURER_CODE Hrml
-    PLUGIN_CODE SmpR
-    FORMATS VST3
-    IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT FALSE
-    NEEDS_MIDI_OUTPUT FALSE
-    IS_MIDI_EFFECT FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    VST3_CATEGORIES Fx Tools
-    COPY_PLUGIN_AFTER_BUILD FALSE)
-
-target_sources(SampleRRRRR PRIVATE
-    Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp
-    Source/WaveformView.cpp)
-
-target_compile_definitions(SampleRRRRR PUBLIC
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0)
-
-target_link_libraries(SampleRRRRR
-    PRIVATE
-        juce::juce_audio_utils
-        juce::juce_audio_formats
-    PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
-        juce::juce_recommended_warning_flags)
-
-# Plain C++ test for the rolling buffer (no JUCE needed).
-enable_testing()
-add_executable(RollingBufferTest tests/RollingBufferTest.cpp)
-target_include_directories(RollingBufferTest PRIVATE Source)
-add_test(NAME RollingBufferTest COMMAND RollingBufferTest)
-
-# Local-only harness: renders the editor to PNG and checks a dragged-out clip.
-option(SAMPLERRRRR_BUILD_SNAPSHOT "Build the editor snapshot harness" OFF)
-if(SAMPLERRRRR_BUILD_SNAPSHOT)
-    add_executable(EditorSnapshot tests/EditorSnapshot.cpp)
-    target_link_libraries(EditorSnapshot PRIVATE SampleRRRRR)
-    target_include_directories(EditorSnapshot PRIVATE $<TARGET_PROPERTY:SampleRRRRR,INCLUDE_DIRECTORIES>)
-    target_compile_definitions(EditorSnapshot PRIVATE $<TARGET_PROPERTY:SampleRRRRR,COMPILE_DEFINITIONS>)
+# ---- Build identity, shown in plugin UIs -------------------------------------------------
+# The user checks this label to confirm FL Studio loaded the newest build.
+# PVST_BUILD_NUMBER is the GitHub Actions run number in CI ("local" otherwise).
+set(PVST_BUILD_NUMBER "local" CACHE STRING "Build number shown in plugin UIs")
+execute_process(COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    OUTPUT_VARIABLE PVST_GIT_HASH OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT PVST_GIT_HASH)
+    set(PVST_GIT_HASH "nogit")
 endif()
+
+# ---- Code shared between plugins (header-only) -------------------------------------------
+# A plugin opts in by linking `pvst_shared` in its CMakeLists.txt. CI uses that same line to
+# decide whether a change in shared/ means the plugin must be rebuilt and re-released.
+add_library(pvst_shared INTERFACE)
+target_include_directories(pvst_shared INTERFACE ${CMAKE_SOURCE_DIR}/shared)
+target_compile_definitions(pvst_shared INTERFACE
+    PVST_BUILD_NUMBER="${PVST_BUILD_NUMBER}"
+    PVST_GIT_HASH="${PVST_GIT_HASH}")
+
+# ---- Plugins ------------------------------------------------------------------------------
+# Every folder plugins/<Name>/ with a CMakeLists.txt is a plugin; the CMake target must be
+# called <Name> too. A new plugin needs no change here or in CI: just add the folder.
+# FACTORY_PLUGINS limits the build to some of them (CI builds one plugin per job).
+set(FACTORY_PLUGINS "" CACHE STRING "Plugins to build, separated by ';' (empty = all)")
+enable_testing()
+
+file(GLOB plugin_lists RELATIVE ${CMAKE_SOURCE_DIR}/plugins ${CMAKE_SOURCE_DIR}/plugins/*/CMakeLists.txt)
+foreach(plugin_list IN LISTS plugin_lists)
+    get_filename_component(plugin ${plugin_list} DIRECTORY)
+    if(FACTORY_PLUGINS AND NOT plugin IN_LIST FACTORY_PLUGINS)
+        continue()
+    endif()
+    add_subdirectory(plugins/${plugin})
+    # CI reads this to name the release ("Seed v0.7.0 build 12").
+    get_target_property(plugin_version ${plugin} JUCE_VERSION)
+    file(WRITE ${CMAKE_BINARY_DIR}/versions/${plugin}.txt "${plugin_version}")
+    message(STATUS "Plugin: ${plugin} v${plugin_version}")
+endforeach()

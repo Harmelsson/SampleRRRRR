@@ -1,22 +1,81 @@
-name: Build
+# Builds the plugins for Windows, runs their tests, and publishes each plugin as its OWN download.
+#
+# Only plugins that changed since their last published build are rebuilt:
+#   - a change in plugins/<Name>/            rebuilds <Name>
+#   - a change in shared/                    rebuilds every plugin that links `pvst_shared`
+#   - a change in the top-level build files  rebuilds everything
+#   - docs / *.md changes                    rebuild nothing
+#
+# Where the user downloads (see docs/TESTING.md):
+#   https://github.com/<repo>/releases/latest   one page, one zip per plugin, always the newest build
+# Every build is also kept as its own release "<Name>-build-N" (history, and the marker this
+# workflow compares against to decide what changed).
+#
+# Pull requests and other branches are built and tested the same way, but only `main` publishes
+# (their zips are under the run's "Artifacts", as a backup).
+name: build
 
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_dispatch:
+    inputs:
+      plugins:
+        description: "What to build: 'changed', 'all', or plugin names separated by spaces (e.g. 'Seed Sane')"
+        default: changed
+
+# A newer push to the same branch cancels a still-running older build: only the latest matters.
+# (Safe: a plugin's "last published" marker only moves when its release was really created.)
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  windows:
+  # ---- Which plugins need a build? --------------------------------------------------------
+  detect:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.pick.outputs.matrix }}
+      any: ${{ steps.pick.outputs.any }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history + tags: we diff against each plugin's last release tag
+
+      - id: pick
+        env:
+          REQUEST: ${{ github.event.inputs.plugins || 'changed' }}
+        run: bash .github/scripts/changed-plugins.sh "$REQUEST" >> "$GITHUB_OUTPUT"
+
+  # ---- Build + test, one job per plugin ---------------------------------------------------
+  build:
+    needs: detect
+    if: needs.detect.outputs.any == 'true'
     runs-on: windows-latest
+    strategy:
+      fail-fast: false   # one broken plugin must not block the others
+      matrix: ${{ fromJSON(needs.detect.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache JUCE download
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: juce-8.0.15-${{ runner.os }}
+
       - name: Configure
-        run: cmake -B build -A x64
+        run: cmake -B build -A x64 "-DFACTORY_PLUGINS=${{ matrix.plugin }}" -DPVST_BUILD_NUMBER=${{ github.run_number }} "-DFETCHCONTENT_BASE_DIR=${{ github.workspace }}/deps"
 
       - name: Build
         run: cmake --build build --config Release --parallel
@@ -26,21 +85,46 @@ jobs:
 
       - name: Package
         shell: pwsh
-        run: Compress-Archive -Path build/SampleRRRRR_artefacts/Release/VST3/SampleRRRRR.vst3 -DestinationPath SampleRRRRR-VST3-Windows.zip
+        run: |
+          $p = "${{ matrix.plugin }}"
+          $out = "dist/$p"
+          New-Item -ItemType Directory -Force "$out/VST3" | Out-Null
+          Copy-Item -Recurse "build/plugins/$p/${p}_artefacts/Release/VST3/*.vst3" "$out/VST3/"
+          $exe = Get-ChildItem "build/plugins/$p/${p}_artefacts/Release/Standalone/*.exe" -ErrorAction SilentlyContinue
+          if ($exe) {
+            New-Item -ItemType Directory -Force "$out/Standalone" | Out-Null
+            Copy-Item $exe "$out/Standalone/"
+          }
+          Copy-Item docs/TESTING.md "$out/HOW_TO_INSTALL.md"
+          $version = Get-Content "build/versions/$p.txt"
+          Set-Content "$out/BUILD.txt" "$p v$version build ${{ github.run_number }} (commit ${{ github.sha }})"
 
+      # The artifact's content is exactly what ends up in <Name>-Windows.zip.
       - uses: actions/upload-artifact@v4
         with:
-          name: SampleRRRRR-VST3-Windows
-          path: SampleRRRRR-VST3-Windows.zip
+          name: ${{ matrix.plugin }}-Windows
+          path: dist/${{ matrix.plugin }}
 
-      # Every build of main becomes a release, so the newest plugin is always at
-      # https://github.com/Harmelsson/SampleRRRRR/releases/latest
-      - name: Publish release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
+  # ---- Publish each built plugin as its own download (main only) --------------------------
+  publish:
+    needs: [detect, build]
+    # Runs even if one plugin failed, so the others still get published. The failed one keeps
+    # its old marker and is simply rebuilt on the next push.
+    if: ${{ !cancelled() && needs.detect.outputs.any == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # needed to create Releases
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
         with:
-          tag_name: build-${{ github.run_number }}
-          name: SampleRRRRR build ${{ github.run_number }}
-          target_commitish: ${{ github.sha }}
-          make_latest: true
-          files: SampleRRRRR-VST3-Windows.zip
+          path: artifacts
+          pattern: '*-Windows'
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BUILD: ${{ github.run_number }}
+        run: bash .github/scripts/publish.sh artifacts
