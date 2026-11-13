@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-11-13 (repositories merged)_
+_Last updated: 2026-11-13 (Strand v0.1.0 added)_
 
 ## Repository merge (2026-11-13) — one repo for every plugin
 This repo now holds **Seed, Sane and SampleRRRRR** (the former `Partial-VSTs` repo was merged in with its history;
@@ -9,6 +9,27 @@ https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin
 Build numbers restart in this repo (the old `build-24` links below point to the old repo and still work).
 **User should check after the first build on main:** each zip installs and loads in FL as before (same plugin IDs, so
 existing FL projects keep working).
+
+## Strand v0.1.0 (NEW: overtone sampler) — waiting for the user's ears
+`plugins/Strand/` (instrument, manufacturer "Partial"). Loads a recording, finds its partials (sinusoidal
+modelling), shows them spectrogram-style and plays the sound with one oscillator per partial, so every
+overtone can be retuned. How to use: `plugins/Strand/README.md`. 77 headless checks pass (Linux).
+**Done:** SNAP to N-EDO (12 default; two modes: every moment / whole partial; amount, glide, keep motion),
+hand editing per partial (drag = retune, level, mute, solo, exclude from snap; saved in the project),
+sampler (keys transpose without changing the timing, speed incl. freeze and reverse, loop, start / end),
+Spread, Breath (residual noise layer), Width, built-in demo voice, safety stage, build label.
+**Not built (user asked to wait or named as later):** linking to the Seed / Sane calculator, drawing
+partials by hand, drawn auto-tune curves. Ideas: `docs/IDEAS.md` (Strand section).
+**Could not be tested here:** how it sounds (numeric checks only), FL Studio itself, file drag from Windows.
+
+### What to listen for (Strand v0.1.0)
+1. PLAY with the demo voice, snap off: should sound like a (synthetic) voice glide, no clicks.
+2. SNAP on while holding a note: the glide turns into steps, every overtone lands on a piano note.
+3. How to snap = Whole partial: softer; overtones keep sliding but are centred on notes. Keep motion 0 = organ-like flat tones.
+4. Steps / octave 5 or 7: obviously "wrong" scale; 19 / 31: subtle.
+5. LOAD AUDIO: own singing / speech. Is the un-snapped playback close to the recording? (Breath = consonants.)
+6. Speed 50 / 0 / -100: same pitch, different time. Speed 0 + move Start = scrubbing.
+7. Click a line, drag it; double-click to mute; select a few + SOLO.
 
 ## Sane v0.2.0 (step 1 of the rework) — waiting for the user's ears
 **Download:** Release `build-24` (CI green on Windows incl. all tests): https://github.com/Harmelsson/Partial-VSTs/releases/tag/build-24

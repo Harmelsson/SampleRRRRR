@@ -143,3 +143,11 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - GitHub has one "Latest" release per repo, so per-plugin releases alone give no stable download page. The rolling
   `latest-builds` release (assets replaced with `--clobber`) is that page; `/releases/latest` always lands on it.
 - Changing the workflow or the top-level CMakeLists.txt rebuilds every plugin (intended: the build itself changed).
+
+## Partial analysis (Strand, 2026-11-13)
+- **A Hann window's side lobes (-31 dB) look like real partials** to a peak picker: every loud sine got two phantom
+  neighbours. Use a Blackman window (-58 dB) and a per-frame floor above that; verify with a "3 sines in -> 3 partials out" test.
+- **Analysis windows must be sized in milliseconds, not samples**, or low-sample-rate files get smeared in time.
+- **Don't name a test helper `near`** (or `far`): Windows headers define them as macros.
+- **Handing a big object to the audio thread:** the audio thread only swaps `shared_ptr`s under a try-lock
+  (`StrandProcessor::processBlock`); allocation and freeing happen on the analysis / UI threads.
