@@ -36,7 +36,7 @@ UI "looks kinda shit" → v0.2 redesign.
 - `Source/PluginEditor.*` — window layout (uses the shared ArtHar-style kit in `shared/ui/`).
 - Shared: `shared/xen/Dissonance.h` (curve + dips), `shared/xen/CalculatorWorker.h` (background
   thread), `shared/ui/{Theme,Controls,SquareLattice,CalculatorViews,EnvelopeView}.h`.
-- Tests: `tools/SeedTests.cpp`.
+- Tests: `plugins/Seed/tests/SeedTests.cpp`.
 
 ## Next (see docs/SEED_NOTE_LIFE.md)
 v0.3: the keyboard plays the seed's own *scale* (dissonance-curve dips), and held notes survive

@@ -136,3 +136,10 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - **Order matters for "after" effects**: anything placed after a distortion (here a high-pass) reshapes it. Put user
   after-effects last in the voice chain.
 - **Voice-end detection with long loops**: silence between repeats is not the end — wait longer than one loop pass.
+
+## Per-plugin CI (2026-11-13)
+- "What changed?" is answered by diffing against each plugin's newest `<Name>-build-N` tag, not against the previous push:
+  a cancelled or failed run then retries by itself. `publish.sh` therefore creates that tag LAST.
+- GitHub has one "Latest" release per repo, so per-plugin releases alone give no stable download page. The rolling
+  `latest-builds` release (assets replaced with `--clobber`) is that page; `/releases/latest` always lands on it.
+- Changing the workflow or the top-level CMakeLists.txt rebuilds every plugin (intended: the build itself changed).

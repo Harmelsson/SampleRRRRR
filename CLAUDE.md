@@ -1,7 +1,11 @@
-# Partial-VSTs — Agent Instructions (read first, every session)
+# VST Factory — Agent Instructions (read first, every session)
 
-Experimental **JUCE audio plugins (VST3) for FL Studio on Windows**, exploring xenharmonic /
+**JUCE audio plugins (VST3) for FL Studio on Windows** (should also work in other DAWs), all in this one
+repository: one folder per plugin in `plugins/`, code they share in `shared/`. Many explore xenharmonic /
 partial-based ideas — and generally *weird*, unconventional sound tools.
+
+History: this repo started as the SampleRRRRR sampler; on 2026-11-13 the `Harmelsson/Partial-VSTs` repo
+(Seed, Sane, `shared/`, `docs/`) was merged in with its full history. That old repo is frozen; work here.
 
 - **User = tester + vision director.** Cannot code. Tests by ear in FL Studio, reports symptoms,
   steers direction. **Agent = the only coder.**
@@ -40,6 +44,7 @@ The user will not say "we're done". Any response might be the last one. Therefor
    - **Then also update `main`** (user decision 2026-09-30): new sessions start from `main`, so
      work that only lives on a `claude/*` branch is invisible to them. After pushing your branch:
      `git fetch origin main && git merge origin/main` (if needed), then `git push origin HEAD:main`.
+     (If your session may only push to its own branch, open a pull request instead and tell the user.)
 3. **Long tasks:** checkpoint mid-way. Commit partial progress with a `STATUS.md` note marked
    `IN PROGRESS` describing exactly what's half-done and what the next concrete step is.
 4. **Failures are data.** Log dead ends honestly (what was tried, symptom, suspected cause).
@@ -54,25 +59,42 @@ The user will not say "we're done". Any response might be the last one. Therefor
   random spectra) blows up easily; the user listens on headphones/laptop audio. Never bypassable.
 - **Every plugin shows its version + build id in its UI**, and the version is bumped on every
   change, so the user can confirm FL Studio loaded the new build.
+  (SampleRRRRR predates these rules: no build label and no safety stage yet — it is a pure
+  pass-through. Add both when it is next touched.)
+- **Never change a released plugin's `PLUGIN_CODE` / `PLUGIN_MANUFACTURER_CODE`** (Seed/Sane: `Prtl`,
+  SampleRRRRR: `Hrml`): FL projects find the plugin by them.
 - **Verify before handing over.** The user can't debug code. Before a build goes to the user:
   it must compile, and DSP should be checked headlessly where possible (render to WAV / numeric
-  checks in `tools/`) — no NaNs, no runaway levels, math matches expectation (e.g. seed 2.0 ⇒
+  checks in `plugins/<Name>/tests/`) — no NaNs, no runaway levels, math matches expectation (e.g. seed 2.0 ⇒
   plain harmonic series).
 - **Small, testable-by-ear increments.** Each handover should have a short "what to listen for"
   list in `STATUS.md`.
 - Comment code for a future agent with zero context: explain *why*, not just *what*.
 - Keep docs short and current; `STATUS.md` must stay skimmable (<~100 lines).
 
-## Planned repo layout (not all built yet — check `STATUS.md` for what exists)
+## Repo layout
 
 ```
 CMakeLists.txt            top-level; pulls JUCE (pinned version) via FetchContent
-shared/                   code reused by all plugins (xen math, safety stage, UI bits)
-plugins/<Name>/           one folder per plugin (Processor/Editor/README.md)
-tools/                    headless test renderers / math checks (run on Linux in-session)
-.github/workflows/        CI: builds Windows VST3s → downloadable artifact for the user
+shared/                   code reused between plugins (xen math, safety stage, UI bits); a plugin
+                          opts in by linking `pvst_shared` in its CMakeLists.txt
+plugins/<Name>/           one folder per plugin: CMakeLists.txt (target named <Name>), Source/,
+                          tests/ (headless checks, run on Linux in-session and in CI), README.md
+.github/workflows/        CI: builds only the changed plugins for Windows → one zip per plugin
+.github/scripts/          changed-plugins.sh (what to build), publish.sh (the releases)
 docs/                     STATUS, LOG, LESSONS, IDEAS, TESTING (user install/test guide)
 ```
+
+**Adding a plugin:** create `plugins/<Name>/` with a CMakeLists.txt (copy Seed's). Nothing else to
+register: the top-level CMakeLists.txt and CI pick the folder up, and it gets its own download.
+Build one plugin locally with `-DFACTORY_PLUGINS=<Name>`.
+
+**Downloads (what the user sees):** on `main`, every changed plugin is published as `<Name>-Windows.zip`
+on the rolling release https://github.com/Harmelsson/samplerrrrr/releases/latest (one page, one zip per
+plugin) and as its own release `<Name>-build-N`. That tag is also CI's "last published" marker: a
+plugin is rebuilt when `plugins/<Name>/`, the top-level build files, or (if it links `pvst_shared`)
+`shared/` changed since its newest tag. Docs-only changes build nothing. Pull requests build and test
+but do not publish. To force a build: Actions → build → Run workflow → `all` or plugin names.
 
 Build targets: VST3 (FL Studio, Windows) is what matters. Standalone target is optional.
 The agent's container is Linux: compile + headless tests happen here; the Windows `.vst3`

@@ -1,27 +1,11 @@
-cmake_minimum_required(VERSION 3.22)
-
-# Link the MSVC runtime statically so the plugin doesn't depend on a
-# Visual C++ redistributable being installed.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
-
-project(SampleRRRRR VERSION 0.1.0 LANGUAGES C CXX)
-
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-
-include(FetchContent)
-FetchContent_Declare(JUCE
-    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG 8.0.4
-    GIT_SHALLOW ON)
-FetchContent_MakeAvailable(JUCE)
-
+# SampleRRRRR — rolling-buffer sampler effect. See plugins/SampleRRRRR/README.md.
+# Built from the top-level CMakeLists.txt (which provides JUCE and the C++ settings).
 juce_add_plugin(SampleRRRRR
     COMPANY_NAME "Harmelsson"
     PRODUCT_NAME "SampleRRRRR"
-    PLUGIN_MANUFACTURER_CODE Hrml
-    PLUGIN_CODE SmpR
+    PLUGIN_MANUFACTURER_CODE Hrml      # never change after release: FL projects find the plugin by it
+    PLUGIN_CODE SmpR                   # unique per plugin, never change after release
+    VERSION 0.1.0
     FORMATS VST3
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
@@ -51,7 +35,6 @@ target_link_libraries(SampleRRRRR
         juce::juce_recommended_warning_flags)
 
 # Plain C++ test for the rolling buffer (no JUCE needed).
-enable_testing()
 add_executable(RollingBufferTest tests/RollingBufferTest.cpp)
 target_include_directories(RollingBufferTest PRIVATE Source)
 add_test(NAME RollingBufferTest COMMAND RollingBufferTest)

@@ -11,7 +11,7 @@ pass changes the sound again. Why and how: `docs/DRUM_RESEARCH.md`. Look: `docs/
 | `PluginProcessor.*` | params -> engine, MIDI, safety stage, state |
 | `SaneLook.h`, `SaneControls.h`, `SaneViews.h`, `PluginEditor.*` | the UI (aligned grid, every value also drawn) |
 
-Tests: `tools/SaneTests.cpp` (`--bench`, `--wav dir`, `--snapshot x.png`).
+Tests: `plugins/Sane/tests/SaneTests.cpp` (`--bench`, `--wav dir`, `--snapshot x.png`).
 
 Loop per sample: delay (Lagrange) -> coupling (Givens rotations) -> 7 slots -> (band-pass) -> damping LP -> DC guard ->
 gain -> guard (soft clip at 2.5) -> + exciter. LP and DC-guard phase/gain at the mode are compensated, so modes sit

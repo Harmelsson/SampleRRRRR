@@ -1,6 +1,14 @@
 # Status
 
-_Last updated: 2026-10-17 (session 3)_
+_Last updated: 2026-11-13 (repositories merged)_
+
+## Repository merge (2026-11-13) — one repo for every plugin
+This repo now holds **Seed, Sane and SampleRRRRR** (the former `Partial-VSTs` repo was merged in with its history;
+the old repo is untouched). Each plugin has its own folder in `plugins/` and **its own download**:
+https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin; only a plugin that changed gets a new build.
+Build numbers restart in this repo (the old `build-24` links below point to the old repo and still work).
+**User should check after the first build on main:** each zip installs and loads in FL as before (same plugin IDs, so
+existing FL projects keep working).
 
 ## Sane v0.2.0 (step 1 of the rework) — waiting for the user's ears
 **Download:** Release `build-24` (CI green on Windows incl. all tests): https://github.com/Harmelsson/Partial-VSTs/releases/tag/build-24
@@ -10,7 +18,7 @@ exciter / EQ / modulation areas before building them; **modulation row goes on t
 output tapped after the loop processing (no raw noise unless DIRECT), every slot IN LOOP or AFTER LOOP, remove (×) + "off"
 in the picker, per-type knob defaults, in-loop freq shift / chorus / ring mod always wet with C = spread (no thin tail),
 loop level calibrated to ~1.0 (saturate / fold bite), velocity = loudness / position = timbre, hover help on every control,
-middle-click = default, INIT button, bigger / darker text. Tests: all pass (`tools/SaneTests.cpp`, v0.2 section).
+middle-click = default, INIT button, bigger / darker text. Tests: all pass (`plugins/Sane/tests/SaneTests.cpp`, v0.2 section).
 CPU (Linux): default 12 voices ~28 %; extreme (Partials, 5 slots incl. freq shift + chorus, 12 voices) ~83 % → optimise in v0.3.
 **Mockup 3** (right board on the canvas, `docs/mockups/sane/V3.dc.html`): exciter envelope + lock/random + 3-band tone,
 Dyn EQ slot + output EQ (tab next to HIT), modulation row above the keys (11 sources, editor, link list, white rings on knobs).
@@ -31,7 +39,7 @@ The per-note "velocity → X" bars are gone (replaced by modulation). **Next:** 
 
 ## Seed v0.7.0 — feedback batch 2 (drawn LFOs, modulate everything, locks, window scale)
 Design + HOW TO USE: `docs/PLAYGROUND.md` ("v0.7.0 changes"). 163 headless checks pass
-(`tools/SeedTests.cpp`; `--bench` CPU, `--release` release-shape probe).
+(`plugins/Seed/tests/SeedTests.cpp`; `--bench` CPU, `--release` release-shape probe).
 **Download: the newest Release on the repo's front page (built by CI from the pushed commit).**
 Not yet tested in FL by the user — see "User should test". Two things could NOT be tested here and are
 the first to check: the keyboard-focus fix (Windows only) and the window scale inside FL.
@@ -48,8 +56,10 @@ the first to check: the keyboard-focus fix (Windows only) and the window scale i
 - **Shared kit** (`shared/`): `xen/` Stretch, Dissonance, Consonance, CalcModel, CalculatorWorker,
   Scala; `ui/` Theme, Controls (ScrubBox, RateControl…), SquareLattice, CalculatorViews,
   EnvelopeView; `dsp/` SafetyStage, Modulator, **Eq**, PartialDelay, RoughReverb, ChirpReverb.
-- Pipeline: GitHub Actions builds Windows VST3 + standalone on every non-docs push, runs tests,
-  publishes a GitHub **Release** `Build N`.
+- **SampleRRRRR** (`plugins/SampleRRRRR/`): rolling-buffer sampler effect (always recording, drag the last bars out).
+  Does not use `shared/` yet (plain pass-through, own look).
+- Pipeline: GitHub Actions builds only the changed plugins (Windows), runs their tests, and on `main` publishes
+  one zip per plugin (see `docs/TESTING.md`).
 
 ## User should test (v0.7.0)
 1. **Keyboard focus** (Windows): click inside the plugin, then play FL's typing keyboard — does it sound without

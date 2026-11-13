@@ -1,11 +1,18 @@
 # How to install and test the plugins (Windows + FL Studio)
 
 ## 1. Download a build
-1. Open the repo's front page on GitHub. On the right side there is a **Releases** box.
-2. Click the newest release (**Build N**), then under **Assets** click `PartialVSTs-build-N.zip`.
-3. Unzip it. Inside: `VST3/` (the plugins), `Standalone/` (the same plugins as normal apps).
+Every plugin is its own download. You only ever fetch the plugin you want.
 
-A release only appears once a build has fully succeeded (compiled + all tests passed).
+1. Open https://github.com/Harmelsson/samplerrrrr/releases/latest
+   (or: the repo's front page → the **Releases** box on the right → the one marked **Latest**).
+2. The page lists one zip per plugin (`Seed-Windows.zip`, `Sane-Windows.zip`, `SampleRRRRR-Windows.zip`, ...)
+   and a small table saying which build each one is. Click the zip of the plugin you want.
+3. Unzip it. Inside: `VST3/` (the plugin), `Standalone/` (the same plugin as a normal app, if it has one),
+   and `BUILD.txt` (which version and build this is).
+
+A zip is only replaced when that plugin (or code it shares with others) changed, and only once its
+build has fully succeeded (compiled + all tests passed). Older builds stay available as releases
+named `<Plugin>-build-N`.
 To see a build that's still running: the **Actions** tab at the top of the repo page
 (yellow dot = running, green ✓ = done, red ✗ = failed — the agent fixes red ones).
 
@@ -15,11 +22,13 @@ To see a build that's still running: the **Actions** tab at the top of the repo 
    `C:\Program Files\Common Files\VST3\` (Windows asks for admin permission — allow it).
    Replacing an older version: overwrite it.
 3. Start FL Studio. First time only: **Options → Manage plugins → Find installed plugins**.
-   The plugins appear under the manufacturer **Partial**.
-4. Add it: Channel rack → **+** → search "Seed" (or "Sane", the drum plugin).
+   Seed and Sane appear under the manufacturer **Partial**, SampleRRRRR under **Harmelsson**.
+4. Add it: Channel rack → **+** → search "Seed" (or "Sane", the drum plugin). SampleRRRRR is an effect:
+   add it to a mixer insert.
 
 Check the tiny grey text in the bottom-right of the plugin window: `v0.1.0 · build N · abc1234`.
-**N must match the build number you downloaded** — otherwise FL is still using an old copy.
+**N must match the build number in `BUILD.txt`** — otherwise FL is still using an old copy.
+(SampleRRRRR does not show this label yet.)
 
 ## 3. Quick try without FL (optional)
 `Standalone/Seed.exe` runs Seed as its own app (pick your audio device in its Options menu).

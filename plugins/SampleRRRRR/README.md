@@ -4,8 +4,8 @@ A VST3 effect for FL Studio that works like Reaper's Global Sampler: drop it on 
 
 ## Install (Windows, FL Studio)
 
-1. Download `SampleRRRRR-VST3-Windows.zip` from the [latest release](../../releases/latest).
-2. Unzip it and copy the `SampleRRRRR.vst3` folder into `C:\Program Files\Common Files\VST3`.
+1. Download `SampleRRRRR-Windows.zip` from the [latest release](https://github.com/Harmelsson/samplerrrrr/releases/latest) (each plugin is its own zip there).
+2. Unzip it and copy the `SampleRRRRR.vst3` folder from `VST3/` into `C:\Program Files\Common Files\VST3`.
 3. In FL Studio: **Options > Manage plugins > Find more plugins** (or **Find installed plugins**), then tick **SampleRRRRR** so it shows up in the effects list.
 4. Add it to any mixer insert (or the master) as an effect.
 
@@ -28,14 +28,18 @@ The beat grid uses FL's song position while the transport is playing and extends
 
 Requires CMake 3.22+ and a C++17 compiler (Visual Studio 2022 on Windows). JUCE is downloaded automatically.
 
+From the repository's top folder:
+
 ```
-cmake -B build
+cmake -B build -DFACTORY_PLUGINS=SampleRRRRR
 cmake --build build --config Release
 ```
 
-The plugin ends up in `build/SampleRRRRR_artefacts/Release/VST3/`. Every push to `main` is built by GitHub Actions and published as the latest release.
+The plugin ends up in `build/plugins/SampleRRRRR/SampleRRRRR_artefacts/Release/VST3/`. When this plugin changes on `main`, GitHub Actions builds it and replaces its zip on the latest release.
 
 ## Layout
+
+Paths are inside `plugins/SampleRRRRR/`.
 
 - `Source/RollingBuffer.h` – lock-free circular recorder with a min/max peak summary for drawing.
 - `Source/PluginProcessor.*` – pass-through effect, parameters, tempo grid.

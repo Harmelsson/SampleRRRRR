@@ -425,3 +425,14 @@ bottom row above the keyboard". "Enjoy the task! ^^"
   output EQ tab, modulation row above the keyboard (VEL, KEY, RANDOM, ENV 1-2, LFO 1-4, MOD WHEEL, PRESSURE; editor; link list),
   knobs show white modulation rings. Row heights: 392 / 246 / 122 + keys 46 (fits 880 px).
 - CI run #24 (main, Sane v0.2.0) green on Windows; Release `build-24` published (build step ~22 min).
+
+## 2026-11-13 — VST Factory — repositories merged, per-plugin downloads
+**User:** renamed the cloud project to "VST Factory"; wants every plugin in one repository, but must not have to download all
+plugins when one changes.
+**Done:** `Harmelsson/Partial-VSTs` (main at `ceb3155`) merged into `Harmelsson/samplerrrrr` with full history (old repo left
+untouched). SampleRRRRR moved to `plugins/SampleRRRRR/`; tests moved from `tools/` into `plugins/<Name>/tests/`; top-level
+CMake finds every `plugins/*/` folder by itself (`-DFACTORY_PLUGINS=` builds a subset). SampleRRRRR now builds with the shared
+JUCE 8.0.15 / C++20 (was 8.0.4 / C++17), no code change needed. CI: one Windows job per CHANGED plugin, each published as its
+own zip on the rolling `latest-builds` release plus a `<Name>-build-N` release (details: CLAUDE.md "Downloads").
+**Verified here (Linux):** all three plugins compile, all tests pass; the change detection was tried with fake tags.
+**Not verifiable here:** the publish step (needs a run on `main`). Build numbers restart in this repo.
