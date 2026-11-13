@@ -436,3 +436,18 @@ JUCE 8.0.15 / C++20 (was 8.0.4 / C++17), no code change needed. CI: one Windows 
 own zip on the rolling `latest-builds` release plus a `<Name>-build-N` release (details: CLAUDE.md "Downloads").
 **Verified here (Linux):** all three plugins compile, all tests pass; the change detection was tried with fake tags.
 **Not verifiable here:** the publish step (needs a run on `main`). Build numbers restart in this repo.
+
+## 2026-11-13 — Strand v0.1.0 (new plugin: overtone sampler)
+**User request (voice note, summarised):** a sampler for recorded audio (singing / speech) that shows where the
+overtones are, spectrogram-style, with full control over them. First proof: a button that detects the partials and
+puts each one on 12-EDO. Later: other scales, link to the Seed / Sane calculator (told to wait), drawing overtones,
+a draw-it-yourself microtonal auto-tune. Free to add sampler ideas (stretching etc.); "weird" welcome.
+**Built:** sinusoidal model (FFT peaks -> tracked partials -> oscillator bank) + residual noise layer; N-EDO snap in
+two modes; per-partial hand edits; pitch-independent speed (freeze, reverse), loop; Spread; Width; demo voice.
+**Worked first time:** the whole chain compiled and 64 of 67 checks passed on the first run.
+**Failed / fixed:** (1) three test sines gave six partials: Hann side lobes (-31 dB) were tracked as partials ->
+Blackman window (-58 dB) + the existing -48 dB per-frame floor. (2) window length was fixed in samples, so a 22 kHz
+file got a 93 ms window (smeared speech) -> window now ~46 ms at any sample rate.
+**Numbers:** resynthesis vs source, 1/3-octave bands: within 0.8 dB (demo voice), 2.6 dB rms (espeak speech).
+Analysis of 7.4 s speech: 0.18 s. CPU: 8 voices, ~290 oscillators: ~6 % of one core (Linux).
+**Not verified:** by ear (no audio in the container), in FL Studio.

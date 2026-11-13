@@ -61,7 +61,7 @@ The user will not say "we're done". Any response might be the last one. Therefor
   change, so the user can confirm FL Studio loaded the new build.
   (SampleRRRRR predates these rules: no build label and no safety stage yet — it is a pure
   pass-through. Add both when it is next touched.)
-- **Never change a released plugin's `PLUGIN_CODE` / `PLUGIN_MANUFACTURER_CODE`** (Seed/Sane: `Prtl`,
+- **Never change a released plugin's `PLUGIN_CODE` / `PLUGIN_MANUFACTURER_CODE`** (Seed/Sane/Strand: `Prtl`,
   SampleRRRRR: `Hrml`): FL projects find the plugin by them.
 - **Verify before handing over.** The user can't debug code. Before a build goes to the user:
   it must compile, and DSP should be checked headlessly where possible (render to WAV / numeric
