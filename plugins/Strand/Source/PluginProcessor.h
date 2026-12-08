@@ -44,9 +44,15 @@ public:
     strand::EngineParams readParams() const;
 
     // ---- the sound -----------------------------------------------------------------------------
+    /// What the user did to one sound, as saved in the project: hand edits of partials, the drawn
+    /// partials and the drawn melody line. Re-applied once the analysis of the file is done.
+    struct SavedEdits
+    {
+        juce::String edits, drawn, tune;
+        bool isEmpty() const { return edits.isEmpty() && drawn.isEmpty() && tune.isEmpty(); }
+    };
     /// Load + analyse a file in the background ("" / non-existing file = the built-in demo sound).
-    /// `edits` (optional) = saved hand edits to re-apply once the analysis is done.
-    void loadFile (const juce::File& file, const juce::String& edits = {});
+    void loadFile (const juce::File& file, const SavedEdits& saved = {});
     void loadDemo() { loadFile ({}); }
     /// The current analysed sound (any thread except audio). Never null after the first analysis.
     std::shared_ptr<const strand::Model> getModel() const;
@@ -62,6 +68,17 @@ public:
 
     static juce::String editsToString (const strand::Model&);
     static void editsFromString (const strand::Model&, const juce::String&);
+    static juce::String drawnToString (const strand::Model&);
+    static void drawnFromString (const strand::Model&, const juce::String&);
+    static juce::String tuneToString (const strand::Model&);
+    static void tuneFromString (const strand::Model&, const juce::String&);
+
+    // ---- Scala scale (Scale = "Scala file") --------------------------------------------------------
+    /// Parse + use a .scl text (message thread). False (and nothing changes) if it is not a usable scale.
+    bool setScala (const juce::String& sclText, const juce::String& name);
+    juce::String scalaName() const { const juce::ScopedLock sl (sclLock); return sclName; }
+    /// A copy of the scale for the view: notes in octaves (first = 0), and the period.
+    void scalaNotes (std::vector<float>& notes, float& period) const;
 
     strand::Engine engine;
     juce::MidiKeyboardState uiKeys; // notes played from the editor's PLAY button
@@ -79,7 +96,7 @@ private:
     // Request for the analysis thread.
     juce::CriticalSection requestLock;
     juce::File requestedFile;
-    juce::String requestedEdits;
+    SavedEdits requestedEdits;
     std::atomic<bool> requestPending { false };
     std::atomic<bool> busy { false };
     std::atomic<float> progress { -1.0f };
@@ -92,6 +109,14 @@ private:
     mutable juce::SpinLock modelLock;
     std::shared_ptr<strand::Model> uiModel, pendingModel, audioModel;
     std::atomic<bool> hasPending { false };
+
+    // The Scala scale: written on the message thread, read by readParams() on the audio thread.
+    // Count is set to 0 while the notes change, so a half-written scale is never used.
+    std::array<std::atomic<float>, strand::kMaxScaleNotes> sclNotes;
+    std::atomic<int> sclCount { 0 };
+    std::atomic<float> sclPeriod { 1.0f };
+    mutable juce::CriticalSection sclLock;
+    juce::String sclText, sclName;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (StrandProcessor)
 };

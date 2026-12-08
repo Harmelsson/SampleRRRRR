@@ -29,6 +29,117 @@ struct AnalysisOptions
     float minHz = 45.0f, maxHz = 16000.0f;
 };
 
+/// The melody (v0.2.0): the fundamental's pitch at every frame, found from the partials with a
+/// "harmonic sieve". Candidates are the low partials themselves and 1/2, 1/3 of them (a missing
+/// fundamental, as in a phone voice). Each candidate scores the loudness of all partials that sit
+/// near one of its whole-number multiples. Lower candidates match just as well (every harmonic of
+/// 200 Hz is also a harmonic of 100 Hz), so the HIGHEST candidate within 85 % of the best score
+/// wins: that avoids "an octave too low" mistakes. Unclear frames hold the nearest clear value.
+inline void detectMelody (Model& m, const std::vector<std::vector<std::uint16_t>>& lists)
+{
+    const int n = m.numFrames;
+    m.f0.assign ((size_t) n, m.basePitch);
+    m.voiced.assign ((size_t) n, 0);
+    std::vector<float> raw ((size_t) n, 0.0f);
+    struct P { float pitch, amp; };
+    std::vector<P> ps;
+    std::vector<float> cands;
+    const float tolOct = 0.035f; // ~40 cents
+    for (int f = 0; f < n; ++f)
+    {
+        ps.clear();
+        float total = 0.0f, mx = 0.0f;
+        for (auto i : lists[(size_t) f])
+        {
+            const float a = m.tracks[i].ampAt (f);
+            if (a <= 0.0f) continue;
+            ps.push_back ({ m.tracks[i].pitchAt (f), a });
+            total += a; mx = std::max (mx, a);
+        }
+        if (ps.size() < 1 || mx <= 0.0f) continue;
+        std::sort (ps.begin(), ps.end(), [] (const P& a, const P& b) { return a.pitch < b.pitch; });
+        cands.clear();
+        int taken = 0;
+        for (const auto& p : ps)
+        {
+            if (p.amp < 0.1f * mx) continue;
+            for (int div = 1; div <= 3; ++div)
+            {
+                const float c = p.pitch - std::log2 ((float) div);
+                if (c >= std::log2 (40.0f)) cands.push_back (c);
+            }
+            if (++taken >= 6) break;
+        }
+        float best = 0.0f;
+        std::vector<std::pair<float, float>> scored; // candidate, score
+        for (float c : cands)
+        {
+            float sc = 0.0f;
+            for (const auto& p : ps)
+            {
+                const float r = std::exp2 (p.pitch - c);
+                const float h = std::round (r);
+                if (h < 1.0f || h > 24.0f) continue;
+                const float dev = std::abs (std::log2 (r / h));
+                if (dev < tolOct) sc += p.amp * (1.0f - dev / tolOct);
+            }
+            scored.push_back ({ c, sc });
+            best = std::max (best, sc);
+        }
+        if (best < 0.45f * total) continue; // no clear pitch (noise, chord, breath)
+        float pick = -1.0f;
+        for (auto& [c, sc] : scored)
+            if (sc >= 0.85f * best && c > pick) pick = c;
+        raw[(size_t) f] = pick;
+        m.voiced[(size_t) f] = 1;
+    }
+    // A "pitch" that lasts only a few frames is a breath or click that happened to look harmonic:
+    // pitched stretches shorter than ~25 ms are treated as unclear.
+    {
+        const int minRun = std::max (3, (int) std::ceil (0.025 * m.sampleRate / m.hop));
+        for (int f = 0; f < n;)
+        {
+            if (! m.voiced[(size_t) f]) { ++f; continue; }
+            int e = f;
+            while (e < n && m.voiced[(size_t) e]) ++e;
+            if (e - f < minRun) std::fill (m.voiced.begin() + f, m.voiced.begin() + e, (std::uint8_t) 0);
+            f = e;
+        }
+    }
+    // Remove single-frame octave jumps: median of 5 over the voiced frames.
+    for (int f = 0; f < n; ++f)
+    {
+        if (! m.voiced[(size_t) f]) continue;
+        float w[5]; int k = 0;
+        for (int d = -2; d <= 2; ++d)
+        {
+            const int g = f + d;
+            if (g >= 0 && g < n && m.voiced[(size_t) g]) w[k++] = raw[(size_t) g];
+        }
+        for (int x = 1; x < k; ++x) // insertion sort (at most 5 values)
+            for (int y = x; y > 0 && w[y - 1] > w[y]; --y) std::swap (w[y - 1], w[y]);
+        m.f0[(size_t) f] = w[k / 2];
+    }
+    // Fill unclear frames with the nearest clear value (held before / after).
+    int lastVoiced = -1;
+    for (int f = 0; f < n; ++f)
+    {
+        if (m.voiced[(size_t) f]) { lastVoiced = f; continue; }
+        if (lastVoiced >= 0) m.f0[(size_t) f] = m.f0[(size_t) lastVoiced];
+    }
+    // Centre of the melody (pivot of MELODY %): median over the clear frames.
+    {
+        std::vector<float> v;
+        for (int f = 0; f < n; ++f) if (m.voiced[(size_t) f]) v.push_back (m.f0[(size_t) f]);
+        if (! v.empty()) { std::nth_element (v.begin(), v.begin() + (long) (v.size() / 2), v.end()); m.melodyCentre = v[v.size() / 2]; }
+        else m.melodyCentre = m.basePitch;
+    }
+    int firstVoiced = -1;
+    for (int f = 0; f < n; ++f) if (m.voiced[(size_t) f]) { firstVoiced = f; break; }
+    if (firstVoiced > 0)
+        for (int f = 0; f < firstVoiced; ++f) m.f0[(size_t) f] = m.f0[(size_t) firstVoiced];
+}
+
 inline std::shared_ptr<Model> analyse (const float* x, int n, double sampleRate,
                                        const AnalysisOptions& opt = {},
                                        const std::function<bool()>& shouldStop = {},
@@ -302,7 +413,10 @@ inline std::shared_ptr<Model> analyse (const float* x, int n, double sampleRate,
             for (auto& l : lows) total += l.second;
             for (auto& l : lows) { acc += l.second; if (acc >= total * 0.5) { model->basePitch = l.first; break; } }
         }
+
+        detectMelody (*model, lists);
     }
+    model->allocateDrawing();
 
     // ---- pass 2: residual = the sound with every kept partial cut out of the spectrum --------------
     {
