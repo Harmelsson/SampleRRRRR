@@ -2,6 +2,12 @@
 
 _Last updated: 2026-11-13 (Strand v0.1.0 added)_
 
+## Sane v0.3 — IN PROGRESS (branch `claude/project-thread-azmk51`, 2026-12-08)
+Engine done + tested (71 checks pass): exciter attack/hold/decay, Random/Lock noise + seed, 3-band tone; Dyn EQ slot type
+(5 bands, in loop = dB per 50 ms) + output EQ (5 dynamic bands); per-voice modulation (11 sources, links in the state,
+legacy velocity/key knobs migrated to links). NEXT: UI (exciter, Dyn EQ editor, output EQ tab, modulation row above the
+keys), CPU optimisation, MANUAL.md, docs, PR.
+
 ## Repository merge (2026-11-13) — one repo for every plugin
 This repo now holds **Seed, Sane and SampleRRRRR** (the former `Partial-VSTs` repo was merged in with its history;
 the old repo is untouched). Each plugin has its own folder in `plugins/` and **its own download**:
