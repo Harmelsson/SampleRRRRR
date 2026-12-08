@@ -451,3 +451,27 @@ file got a 93 ms window (smeared speech) -> window now ~46 ms at any sample rate
 **Numbers:** resynthesis vs source, 1/3-octave bands: within 0.8 dB (demo voice), 2.6 dB rms (espeak speech).
 Analysis of 7.4 s speech: 0.18 s. CPU: 8 voices, ~290 oscillators: ~6 % of one core (Linux).
 **Not verified:** by ear (no audio in the container), in FL Studio.
+
+## 2026-12-08 — Strand v0.2.0 (draw the melody, draw partials, more scales)
+**User feedback (2026-12-08, first by-ear verdict on Strand):** "holy fuck it may be my favourite sound design tool as of
+yet... how easily i can get completely new sounds". Wants this direction ("make up sounds on the fly, a workflow
+booster"). UI: "shitty", flagged but not to fix yet. Asked whether Strand is finished per his wishes, and for a manual
+for a later voice tutorial.
+**Audit against the 2026-11-13 wishes:** done in v0.1.0 = spectrogram view of overtones, full control, auto 12-EDO snap,
+other scales (EDO only), sampler extras. Not done = draw overtones, drawn micro auto-tune, calculator link (user had said
+wait), non-EDO scales.
+**Built:** melody detection (harmonic sieve over the partials, highest candidate within 85 % of the best score to avoid
+octave-down errors, median-5, runs < 25 ms dropped, gaps held); MELODY PEN (absolute target line, every recorded partial
+shifted by line - f0); Drawn melody %; Melody % (around the median f0); What snaps = The melody; grids generalised
+(`gridPos` continuous step number → same hysteresis on every grid): EDO, Scala (.scl, also Seed's export), harmonics of
+the voice (root = moved melody per update), harmonics of the key; keyboard = 1 scale note per key for Scala, semitones
+for harmonic grids; PARTIAL PEN (64 fixed atomic slots per model, slot = kMaxTracks + d so edits / engine / view treat
+them like detected partials, heard live while drawing); sustain pedal; MANUAL.md.
+**Bugs found + fixed:** (1) getStateInformation during a pending analysis saved the OLD model's file/edits (FL asks for
+state right after restoring a project) → saves the requested file/edits now. (2) Edits of drawn partials were not saved.
+(3) A breath at the demo's start was taken as a 13-frame "melody" at 826 Hz (one partial alone = perfectly harmonic) →
+min run length. (4) Melody % first pivoted on the lowest partial: on a sound with a missing fundamental that shifted it
+an octave at 0 % → pivot = median f0.
+**Numbers:** 121 checks pass (was 74). Demo voice f0 within 35 c on > 95 % of frames. espeak speech: 137/137 compared frames
+within 50 c of an independent autocorrelation tracker. CPU unchanged (8 voices ~4 %).
+**Not verified:** by ear, in FL, Scala files from the wild (parser shared with Seed).

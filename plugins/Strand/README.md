@@ -16,11 +16,23 @@ separately, live.
 5. **LOAD AUDIO** (or drop a file on the window) to use your own recording (WAV / AIFF / FLAC / OGG /
    MP3, first 60 s).
 
+**Full manual (every control, how it works, recipes): [MANUAL.md](MANUAL.md).**
+
+## New in v0.2.0
+- **MELODY PEN** (header): draw the melody you want; the whole recording follows it (draw-it-yourself auto-tune).
+  Right-drag erases. *Drawn melody %* fades between sung and drawn.
+- **PARTIAL PEN**: draw new overtones anywhere; they behave like detected partials.
+- **What snaps = The melody**: classic auto-tune (only the fundamental snaps, the overtones follow).
+- **Melody %**: 0 = monotone, 200 = exaggerated, negative = melody upside down.
+- **Scale**: Equal steps / **Scala file** (LOAD .SCL; Seed exports .scl) / **Harmonics of the voice** /
+  **Harmonics of the key**. Sustain pedal works.
+
 ## Controls
-- **Snap row**: Amount (0–100 %), How to snap, Steps / octave (the scale: 12 = piano, try 5, 7, 19, 31;
-  the keyboard then plays one step per key), Glide (Every moment: how fast a partial slides to a new
-  note), Keep motion (Whole partial: 0 = perfectly flat lines), Spread (squeeze / pull apart the
-  overtones around the lowest tone).
+- **Snap row**: SNAP button, Amount (0–100 %), Scale, Steps / octave (12 = piano, try 5, 7, 19, 31; the
+  keyboard plays one step per key), LOAD .SCL, What snaps (every overtone / the melody).
+- **Feel row**: How to snap, Glide (Every moment: how fast a partial slides to a new note), Keep motion
+  (Whole partial: 0 = perfectly flat lines), Spread (squeeze / pull apart the overtones around the lowest
+  tone), Melody %, Drawn melody %, CLEAR MELODY LINE, DELETE DRAWN.
 - **Sampler row**: Start / End (also the two handles above the picture), Loop, Speed (never changes the
   pitch; 0 = frozen on Start, negative = backwards), Root key, Tune, Breath (everything that is not a
   partial: breath, consonants), Width (every other partial left / right), Attack, Release, Gain.
@@ -35,10 +47,13 @@ The FL project stores the file's *path*, all settings and all hand edits (not th
 the recording where it is.
 
 ## Code map
-- `Source/StrandModel.h` – the analysed sound (partials, residual, hand edits) + the pitch pipeline
-  (offset → spread → key → snap) shared by engine and view.
-- `Source/StrandAnalysis.h` – recording → partials (FFT peaks, tracking), residual, spectrogram; demo voice.
+- `Source/StrandModel.h` – the analysed sound (partials, residual, hand edits, melody, drawn line, drawn
+  partials) + the pitch pipeline (melody shift → offset → spread → key → snap onto a grid: EDO / Scala /
+  harmonics) shared by engine and view.
+- `Source/StrandAnalysis.h` – recording → partials (FFT peaks, tracking), melody (harmonic sieve), residual,
+  spectrogram; demo voice.
 - `Source/StrandEngine.h` – 8 voices × one oscillator per partial, residual grains, loop / speed.
 - `Source/PluginProcessor.*` – background analysis thread, lock-free hand-over to the audio thread, state.
 - `Source/PartialView.h`, `Source/PluginEditor.*` – picture, mouse editing, controls.
-- `tests/StrandTests.cpp` – 77 headless checks (`--wav dir`, `--render file dir`, `--snapshot png`, `--bench`).
+- `tests/StrandTests.cpp` – 121 headless checks (`--wav dir`, `--render file dir` (also writes f0.csv),
+  `--snapshot png [--snapshot-pen]`, `--bench`).

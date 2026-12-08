@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-11-13 (Strand v0.1.0 added)_
+_Last updated: 2026-12-08 (Strand v0.2.0)_
 
 ## Repository merge (2026-11-13) — one repo for every plugin
 This repo now holds **Seed, Sane and SampleRRRRR** (the former `Partial-VSTs` repo was merged in with its history;
@@ -10,26 +10,30 @@ Build numbers restart in this repo (the old `build-24` links below point to the 
 **User should check after the first build on main:** each zip installs and loads in FL as before (same plugin IDs, so
 existing FL projects keep working).
 
-## Strand v0.1.0 (NEW: overtone sampler) — waiting for the user's ears
-`plugins/Strand/` (instrument, manufacturer "Partial"). Loads a recording, finds its partials (sinusoidal
-modelling), shows them spectrogram-style and plays the sound with one oscillator per partial, so every
-overtone can be retuned. How to use: `plugins/Strand/README.md`. 77 headless checks pass (Linux).
-**Done:** SNAP to N-EDO (12 default; two modes: every moment / whole partial; amount, glide, keep motion),
-hand editing per partial (drag = retune, level, mute, solo, exclude from snap; saved in the project),
-sampler (keys transpose without changing the timing, speed incl. freeze and reverse, loop, start / end),
-Spread, Breath (residual noise layer), Width, built-in demo voice, safety stage, build label.
-**Not built (user asked to wait or named as later):** linking to the Seed / Sane calculator, drawing
-partials by hand, drawn auto-tune curves. Ideas: `docs/IDEAS.md` (Strand section).
-**Could not be tested here:** how it sounds (numeric checks only), FL Studio itself, file drag from Windows.
+## Strand v0.2.0 — the user's "later" wishes built (2026-12-08) — waiting for the user's ears
+`plugins/Strand/` (instrument, "Partial"). User 2026-12-08: "may be my favourite sound design tool yet", wants this
+direction (fast sound design / workflow booster); flagged the UI as ugly (not to fix yet).
+**Manual for every control (for the planned voice tutorial): `plugins/Strand/MANUAL.md`.**
+**v0.1.0 had:** partials found + drawn over a spectrogram, SNAP to N-EDO (two modes), hand edits per partial, sampler
+(keys, speed incl. freeze/reverse, loop), Spread, Breath, Width, demo voice.
+**v0.2.0 adds (the user's 2026-11-13 "later" wishes):** MELODY PEN (draw the melody, the whole voice follows = drawn
+auto-tune; Drawn melody %), PARTIAL PEN (draw new overtones, editable like detected ones, 64 per sound), melody
+detection (harmonic sieve), What snaps = The melody (classic auto-tune), Melody % (0 monotone, -100 upside down),
+Scale = Scala .scl (the Seed calculator link: Seed exports .scl) / Harmonics of the voice / Harmonics of the key,
+sustain pedal. **Fixed:** a project saved while a file was still analysing lost the file + edits.
+121 headless checks pass; melody tracker matched an independent tracker on espeak speech (137/137 frames < 50 c).
+**Still open from the wishes:** none of the named ones; a direct live link to Seed's calculator (beyond .scl) is
+possible later if the user wants it. UI redesign: user flagged, not started.
 
-### What to listen for (Strand v0.1.0)
-1. PLAY with the demo voice, snap off: should sound like a (synthetic) voice glide, no clicks.
-2. SNAP on while holding a note: the glide turns into steps, every overtone lands on a piano note.
-3. How to snap = Whole partial: softer; overtones keep sliding but are centred on notes. Keep motion 0 = organ-like flat tones.
-4. Steps / octave 5 or 7: obviously "wrong" scale; 19 / 31: subtle.
-5. LOAD AUDIO: own singing / speech. Is the un-snapped playback close to the recording? (Breath = consonants.)
-6. Speed 50 / 0 / -100: same pitch, different time. Speed 0 + move Start = scrubbing.
-7. Click a line, drag it; double-click to mute; select a few + SOLO.
+### What to listen for (Strand v0.2.0)
+1. Version label bottom right says v0.2.0.
+2. MELODY PEN on your own vocal: draw a new melody over the dotted line, PLAY. Same voice, new melody? Right-drag erases.
+3. Drawn melody % 0 → 100 while holding a note: morph from sung to drawn.
+4. What snaps = The melody + SNAP: natural auto-tune (compare with Every overtone = the weird timbre snap).
+5. Melody % 0 (robot monotone), -100 (melody upside down), 200 (exaggerated).
+6. PARTIAL PEN: draw a line, it plays at once; select it, Alt-drag level, RESET deletes.
+7. Scale = Harmonics of the key on a drum loop, SNAP on, play bass notes. Harmonics of the voice on a rough sound.
+8. LOAD .SCL (e.g. a .scl exported from Seed). Save the FL project, reopen: line, drawn partials, scale come back.
 
 ## Sane v0.2.0 (step 1 of the rework) — waiting for the user's ears
 **Download:** Release `build-24` (CI green on Windows incl. all tests): https://github.com/Harmelsson/Partial-VSTs/releases/tag/build-24
