@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-11-13 (Strand v0.1.0 added)_
+_Last updated: 2026-12-08 (Beef v0.1.0 added)_
 
 ## Repository merge (2026-11-13) — one repo for every plugin
 This repo now holds **Seed, Sane and SampleRRRRR** (the former `Partial-VSTs` repo was merged in with its history;
@@ -9,6 +9,22 @@ https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin
 Build numbers restart in this repo (the old `build-24` links below point to the old repo and still work).
 **User should check after the first build on main:** each zip installs and loads in FL as before (same plugin IDs, so
 existing FL projects keep working).
+
+## Beef v0.1.0 (NEW: sample beefer effect) — waiting for the user's ears
+`plugins/Beef/` (effect, manufacturer "Partial", code `Beef`). Any audio in -> heavy, bassy, analog. Manual (every knob explained):
+`plugins/Beef/README.md`. Knobs: BEEF (comp + tube drive + low lift), SUB (octave divider, 1 then 2 octaves down),
+GROWL (16-band vocoder, carrier = the sub-octave squares), TONE (dark <-> bite, also shifts vocoder formants),
+MELT (wavefold, then a feedback comb tuned to the octave below the input), MIX, OUTPUT. 4x oversampled at 44.1/48 kHz.
+393 headless checks pass (Linux). Demo renders (dry + 5 settings for drums / voice / speech / bass): project files `beef/demos/`.
+**Could not be tested here:** how it sounds by ear, FL Studio itself. User flagged the UIs in general look bad (fix later).
+
+### What to listen for (Beef v0.1.0)
+1. Defaults on a drum loop: heavier, denser, more low end — but not much louder (level is compensated).
+2. SUB 0 -> 50 on a kick or a sung line: an octave-down sub follows the pitch. Above 55 %: rumble 2 octaves down.
+3. GROWL 100 on a vocal (TONE dark 50): bassy robot / monster voice, still understandable?
+4. TONE full left / right: huge-and-soft vs. aggressive-mids.
+5. MELT 30 (buzzy fold) and 85 (ringing, gliding comb): weird enough? Does the ring stop after the sample ends?
+6. Twist every knob while audio plays: no clicks. Is any knob range useless (nothing happens in a big part)?
 
 ## Strand v0.1.0 (NEW: overtone sampler) — waiting for the user's ears
 `plugins/Strand/` (instrument, manufacturer "Partial"). Loads a recording, finds its partials (sinusoidal
@@ -45,18 +61,9 @@ CPU (Linux): default 12 voices ~28 %; extreme (Partials, 5 slots incl. freq shif
 Dyn EQ slot + output EQ (tab next to HIT), modulation row above the keys (11 sources, editor, link list, white rings on knobs).
 The per-note "velocity → X" bars are gone (replaced by modulation). **Next:** user verdict on mockup 3 → build v0.3.
 
-### What to listen for (v0.2.0) — the "FX feel flat" checklist
-1. **INIT** first. One Membrane hit = the plain loop. Now add one slot at a time and compare with INIT.
-2. **Saturate IN LOOP**, drive 50 %+: the ring gets denser and brighter the harder you hit, and decays "compressed".
-   Same slot **AFTER LOOP**: classic distortion on the output (the ring itself stays clean). Compare to any distortion plugin.
-3. **Freq Shift IN LOOP**: shift ±, range small (2–10 Hz): every pass moves the overtones → a rising / falling "laser" swirl;
-   SPREAD detunes each loop line differently. The tail should NOT get thin anymore at any setting.
-4. **Disperse**: amount up, colour bright → overtones stretch apart (metallic, bell); colour dark → they squeeze together.
-5. **Filter IN LOOP**: low-pass lower = the ring gets darker on every pass (felt / hand damping). Resonance up = a whistling mode.
-6. **Loop TIME**: switch to Hz / ms: all keys ring the same loop (classic delay); KEY TRACK brings the keys back.
-   Delay core + BPM + 1/8 + feedback ~60 %: a rhythmic echo drum that follows FL's tempo.
-7. **DIRECT**: off = only the loop; up = the stick / noise attack on top.
-8. Hover any control for its description; middle-click resets it.
+### What to listen for (Sane v0.2.0)
+INIT first, then add one slot at a time (Saturate / Freq Shift / Disperse / Filter IN vs AFTER LOOP), loop TIME in Hz / BPM,
+DIRECT, hover help. Full 8-point list: this file as of commit c8c3043 (`git show c8c3043:docs/STATUS.md`).
 
 ## Seed v0.7.0 — feedback batch 2 (drawn LFOs, modulate everything, locks, window scale)
 Design + HOW TO USE: `docs/PLAYGROUND.md` ("v0.7.0 changes"). 163 headless checks pass

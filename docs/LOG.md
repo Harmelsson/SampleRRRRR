@@ -451,3 +451,26 @@ file got a 93 ms window (smeared speech) -> window now ~46 ms at any sample rate
 **Numbers:** resynthesis vs source, 1/3-octave bands: within 0.8 dB (demo voice), 2.6 dB rms (espeak speech).
 Analysis of 7.4 s speech: 0.18 s. CPU: 8 voices, ~290 oscillators: ~6 % of one core (Linux).
 **Not verified:** by ear (no audio in the container), in FL Studio.
+
+## 2026-12-08 — Beef v0.1.0 (new plugin: sample beefer)
+**User (summarised):** Strand "may be my favourite sound design tool yet" — wants more workflow / sound-design boosters.
+Flags the UIs as bad (fix later). New idea: "just a sample beefer, nothing else" — a few knobs, makes any sample
+"BEEEEEF": analog, bassy, heavy, strong. A vocal should become "an extreme vocal beefer, sorta like heavy bassy vocoding",
+drums "heavy af", bass "melt my brain if I tweak it right". Mainly for samples. Wants a manual for a later voice tutorial.
+**Built:** `plugins/Beef/` — octave divider (analog-pedal style flip-flops on zero crossings of the low band) -> SUB;
+16-band channel vocoder with whitened carrier made of the divider squares -> GROWL; TONE (shelf / bell / LP + formant shift);
+MELT (level-normalised sine folder, then a comb with delay = 2x the detected period, tanh-bounded feedback);
+glue compressor with make-up + asymmetric tanh drive with a level-compensation table -> BEEF; MIX; OUTPUT; safety stage;
+4x / 2x oversampling (JUCE polyphase IIR, latency reported). Manual: `plugins/Beef/README.md`.
+**Worked first time:** compiled and 391 / 393 checks passed on the first run.
+**Failed / fixed:**
+1. GROWL sounded too much like the dry voice (correlation 0.75 with the input): the carrier was 40 % fuzz of the input,
+   which vocoded back into the same voice. -> 15 % fuzz, 85 % sub-octave stair.
+2. Hot drum loop (peaks -0.3 dBFS) came out 5 dB QUIETER at the defaults: 11 dB of compression with no make-up, and the
+   drive compensation was calibrated so a -12 dB RMS sine stays the same, so squashed drums sank below it. Not the limiter
+   (checked with a probe on the bare engine). -> make-up = 60 % of a full-scale peak's squash + up to +4 dB at BEEF 100.
+   Now drums / voice / bass change by -1 .. +4 dB across all settings (quiet inputs get lifted more).
+3. Click test for OUTPUT -24 -> +12 dB "failed" because the jump drove the safety limiter; the knob itself is smooth
+   (tested -24 -> 0 dB instead).
+**Numbers:** CPU (Linux, stereo 48 kHz, 4x oversampling): everything at 100 % ~8 %, defaults ~4 % of one core.
+**Not verified:** by ear, in FL Studio.
