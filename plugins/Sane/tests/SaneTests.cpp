@@ -798,12 +798,23 @@ int main (int argc, char** argv)
     testV03();
     testState();
     for (int i = 1; i + 1 < argc; ++i)
-        if (juce::String (argv[i]) == "--snapshot")
+        if (juce::String (argv[i]) == "--snapshot" || juce::String (argv[i]) == "--snapshot2")
         {
+            const bool alt = juce::String (argv[i]) == "--snapshot2";   // v0.3 parts: Dyn EQ slot, output EQ, an LFO with links
             Rig r;
+            if (alt)
+            {
+                r.set (ids::slot (3, "type"), (float) SlotDynEq);
+                r.set (ids::slotEq (3, 2, 'g'), -6.0f); r.set (ids::slotEq (3, 2, 'd'), 8.0f); r.set (ids::slotEq (3, 4, 'g'), 4.0f); r.set (ids::slotEq (3, 4, 'd'), -6.0f);
+                r.set (ids::outEq (1, 'g'), 4.0f); r.set (ids::outEq (3, 'g'), -5.0f); r.set (ids::outEq (3, 'd'), 6.0f); r.set (ids::outEq (5, 'g'), 3.0f);
+                r.set (ids::exNoise, (float) NoiseLock); r.set (ids::exAttack, 2.0f); r.set (ids::exHold, 3.0f); r.set (ids::exHigh, 6.0f); r.set (ids::exLow, -4.0f);
+                r.proc->addModLink (SrcLfo1, ids::coupling, 40.0f); r.proc->addModLink (SrcLfo1, ids::slot (3, "a"), -30.0f); r.proc->addModLink (SrcLfo1, ids::morph, 60.0f);
+                r.set (ids::lfo (1, "shape"), (float) LfoTriangle);
+            }
             r.render (0.3, 45, 0.9f);   // a hit, so the views have something to show
             r.render (0.2, 52, 0.6f);
             std::unique_ptr<juce::AudioProcessorEditor> ed (r.proc->createEditor());
+            if (alt) if (auto* se = dynamic_cast<SaneEditor*> (ed.get())) { se->showOutputEq (true); se->selectSource (SrcLfo1); }
             for (int k = 0; k < 20; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
             auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
             auto f = juce::File::getCurrentWorkingDirectory().getChildFile (argv[i + 1]);

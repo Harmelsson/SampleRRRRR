@@ -451,3 +451,22 @@ file got a 93 ms window (smeared speech) -> window now ~46 ms at any sample rate
 **Numbers:** resynthesis vs source, 1/3-octave bands: within 0.8 dB (demo voice), 2.6 dB rms (espeak speech).
 Analysis of 7.4 s speech: 0.18 s. CPU: 8 voices, ~290 oscillators: ~6 % of one core (Linux).
 **Not verified:** by ear (no audio in the container), in FL Studio.
+
+## 2026-12-09 — Sane v0.3.0 (exciter, Dyn EQ + output EQ, modulation row, CPU, manual)
+**Request (via coordinator, user 2026-12-08):** "anything to move forward with the other VSTs without need for my telling…
+please proceed". Scope taken from mockup 3 + the user's v0.1 wishes (constant vs random noise, envelope + 3-band filter on the
+noise before the loop, 5-band dynamic EQ, Seed-like modulation in a row above the keyboard, CPU). The user never gave an
+explicit verdict on mockup 3; it was built as drawn. Also asked: is everything logged for a later voice tutorial (yes: this
+log + new `plugins/Sane/MANUAL.md`, every control explained). User called the UI "shitty" but said it needn't be fixed yet.
+**Built:** exciter attack / hold / decay (energy-normalised), Random / Lock noise + seed + dice, 3-band tone before the loop;
+Dyn EQ slot type (shared `pvst::eq`; in loop gain = dB per 50 ms so it sets ring time per band; dynamic part from the voice's
+level); output EQ (5 bands, each band's dynamics from its own band-pass detector); per-voice modulation engine: 11 sources,
+up to 64 links saved in the state (`modLinks`), applied in normalised space at control rate, live on ringing notes; UI:
+exciter picture with A/H/D handles, tone curve, EQ editor (drag nodes, wheel = Q), output EQ tab, modulation row (chips with
+meters, env / LFO editor, link list), white rings + live dots on knobs. Old states: legacy stVel / stKey / exKeyColor /
+exVelRandom / exVelLength turned into equivalent links (test: v0.2 hit lands at 0.394 vs 0.393).
+**CPU (Linux, 12 voices, % of one core):** v0.2 23.6 default / 69.3 extreme; after features 24.6 / 75.0; after optimisation
+19.6 / 56.8 (per-type slot passes over live lines only, control-rate caches, smaller note-on buffer wipes).
+**Tests:** 71 checks pass (22 new in testV03). VST3 target compiles on Linux. Not verifiable here: sound by ear, FL Studio.
+**Failed / fixed:** -Wfloat-equal on cache keys (→ `dsp::sameValue`); UI overlaps found on headless snapshots (ring tiles,
+exciter labels, truncated "MID FREQ") fixed before handover.

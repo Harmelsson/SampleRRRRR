@@ -149,6 +149,19 @@ inline void drawSlotGraph (juce::Graphics& g, juce::Rectangle<float> r, int type
             }
             break;
         }
+        case SlotDynEq:   // an EQ-like curve with two dynamic bars (the real curve is in the slot editor)
+        {
+            for (int i = 0; i <= 60; ++i)
+            {
+                const float u = i / 60.0f;
+                pts.push_back ({ X (u), Y (0.5f - 0.22f * std::exp (-std::pow ((u - 0.3f) / 0.1f, 2.0f)) + 0.18f * std::exp (-std::pow ((u - 0.7f) / 0.12f, 2.0f))) });
+            }
+            g.setColour (paper); g.strokePath (polyline (pts), juce::PathStrokeType (lw));
+            g.setColour (ink);
+            g.fillRect (X (0.3f) - 1.5f, Y (0.28f), 3.0f, H * 0.2f);
+            g.fillRect (X (0.7f) - 1.5f, Y (0.68f), 3.0f, H * 0.2f);
+            break;
+        }
         default:
             g.setFont (look::sans (big ? 40.0f : 18.0f));
             g.drawText ("+", r, juce::Justification::centred, false);
@@ -157,6 +170,8 @@ inline void drawSlotGraph (juce::Graphics& g, juce::Rectangle<float> r, int type
 }
 
 // ------------------------------------------------------------------------------------------------
+/// v0.3: the burst of the last hit (white), the last 3 in black (RANDOM mode), and its envelope (dashed) with three
+/// handles: A = end of the attack, H = end of the hold, D = the decay. Drag them; the same maths as the engine.
 class ExciterView : public juce::Component, private juce::Timer
 {
 public:
@@ -166,64 +181,287 @@ public:
     {
         auto r = getLocalBounds();
         look::fillDisp (g, r);
-        const float W = (float) r.getWidth(), H = (float) r.getHeight(), cy = H * 0.5f;
-        g.setColour (paper.withAlpha (0.3f)); g.drawHorizontalLine ((int) cy, 0.0f, W);
-        for (size_t k = 0; k < ghosts.size(); ++k) { g.setColour (ink.withAlpha (0.5f)); g.strokePath (burstPath (ghosts[k], W, H, nullptr), juce::PathStrokeType (1.0f)); }
+        const float W = (float) r.getWidth(), H = (float) r.getHeight();
+        if (drag < 0) window = windowMs();
+        g.setColour (paper.withAlpha (0.3f)); g.drawHorizontalLine ((int) mid(), 0.0f, W);
+        const bool lock = (int) proc.value (ids::exNoise) == NoiseLock;
+        if (! lock)
+            for (auto sd : ghosts) { g.setColour (ink.withAlpha (0.45f)); g.strokePath (burstPath (sd, W), juce::PathStrokeType (1.0f)); }
+        g.setColour (paper);
+        g.strokePath (burstPath (lock ? lockSeed() : current, W), juce::PathStrokeType (1.4f));
+        // envelope + handles
         juce::Path env;
-        auto cur = burstPath (current, W, H, &env);
-        g.setColour (paper); g.strokePath (cur, juce::PathStrokeType (1.5f));
-        look::strokeDashed (g, env, 1.2f);
-        g.setColour (look::dispText);
-        g.setFont (look::mono (10.5f));
-        g.drawText ("this hit " + look::u8 ("\xc2\xb7 ") + juce::String (current.lengthMs, 1) + " ms", 6, 3, 180, 13, juce::Justification::left, false);
-        g.drawText ("black = last 3 hits", r.getWidth() - 136, 3, 130, 13, juce::Justification::right, false);
+        const auto s = settings (1);
+        for (int i = 0; i <= 160; ++i)
+        {
+            const float t = window * (float) i / 160.0f;
+            const float e = dsp::BurstGen::envelopeAt (s, 48000.0, (int) (t * 48.0f));
+            const juce::Point<float> pt (X (t), envY (e));
+            if (i == 0) env.startNewSubPath (pt); else env.lineTo (pt);
+        }
+        g.setColour (paper); look::strokeDashed (g, env, 1.3f);
+        const char* names[] = { "A", "H", "D" };
+        for (int k = 0; k < 3; ++k)
+        {
+            const auto h = handle (k);
+            g.setColour (ink); g.fillRect (h);
+            g.setColour (paper); g.drawRect (h, 1.2f);
+            g.setFont (look::mono (9.5f, true));
+            g.drawText (names[k], h.translated (k == 0 ? -9.0f : (k == 1 ? 9.0f : 0.0f), k == 2 ? 11.0f : 0.0f).toNearestInt(), juce::Justification::centred, false);
+        }
+        g.setColour (look::dispText); g.setFont (look::mono (10.0f));
+        g.drawText (lock ? "LOCK: same noise every hit (seed " + juce::String ((int) proc.value (ids::exSeed)) + ")"
+                         : juce::String ("RANDOM: new noise every hit") + (ghosts.empty() ? "" : look::u8 (" \xc2\xb7 black = last")),
+                    6, (int) H - 14, (int) W - 60, 12, juce::Justification::left, true);
+        g.drawText (juce::String (window, window < 10.0f ? 1 : 0) + " ms", (int) W - 56, (int) H - 14, 50, 12, juce::Justification::right, false);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        drag = -1;
+        for (int k = 2; k >= 0; --k) if (handle (k).expanded (5.0f).contains (e.position)) { drag = k; break; }
+        if (drag >= 0) param (drag).beginChangeGesture();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (drag < 0) return;
+        const float t = juce::jmax (0.0f, e.position.x / (float) getWidth() * window);
+        const float a = proc.value (ids::exAttack), h = proc.value (ids::exHold);
+        float v = drag == 0 ? t : (drag == 1 ? t - a : t - a - h);
+        auto& p = param (drag);
+        p.setValueNotifyingHost (p.convertTo0to1 (p.getNormalisableRange().snapToLegalValue (v)));
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent&) override { if (drag >= 0) param (drag).endChangeGesture(); drag = -1; repaint(); }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        bool over = false;
+        for (int k = 0; k < 3; ++k) over |= handle (k).expanded (5.0f).contains (e.position);
+        setMouseCursor (over ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
     }
 
 private:
-    juce::Path burstPath (const dsp::BurstSettings& s, float W, float H, juce::Path* env)
+    juce::RangedAudioParameter& param (int k) { return proc.param (k == 0 ? ids::exAttack : (k == 1 ? ids::exHold : ids::exLength)); }
+    float windowMs() const
+    {
+        const float a = proc.value (ids::exAttack), h = proc.value (ids::exHold), d = proc.value (ids::exLength);
+        return juce::jlimit (3.0f, 260.0f, (a + h + 2.4f * d) * 1.12f);
+    }
+    float X (float ms) const { return ms / window * (float) getWidth(); }
+    float mid() const { return 10.0f + ((float) getHeight() - 26.0f) * 0.5f; }
+    float envY (float e) const { return 10.0f + (1.0f - e) * ((float) getHeight() - 30.0f); }
+    juce::Rectangle<float> handle (int k) const
+    {
+        const float a = proc.value (ids::exAttack), h = proc.value (ids::exHold), d = proc.value (ids::exLength);
+        const float t = k == 0 ? a : (k == 1 ? a + h : a + h + d);
+        const float e = k < 2 ? 1.0f : std::exp (-1.0f / 0.45f);
+        return { juce::jlimit (0.0f, (float) getWidth() - 10.0f, X (t) - 5.0f), envY (e) - 5.0f, 10.0f, 10.0f };
+    }
+    dsp::BurstSettings settings (uint32_t seed) const
+    {
+        dsp::BurstSettings s;
+        s.seed = seed; s.lengthMs = proc.value (ids::exLength); s.color = proc.value (ids::exColor); s.grain = proc.value (ids::exGrain);
+        s.attackMs = proc.value (ids::exAttack); s.holdMs = proc.value (ids::exHold); s.level = 1.0f; s.spread = 0.0f;
+        return s;
+    }
+    uint32_t lockSeed() const { return (uint32_t) std::max (1, (int) proc.value (ids::exSeed)) * 2654435761u | 1u; }
+    juce::Path burstPath (uint32_t seed, float W)
     {
         dsp::BurstGen gen;
         constexpr double sr = 48000.0;
-        gen.start (s, sr);
-        // window follows the burst length (the burst fills ~2/3 of the view)
-        const double win = juce::jlimit (0.004, 0.25, (double) currentLength() * 0.001 * 4.0);
-        const int total = (int) (win * sr), step = std::max (1, total / (int) W);
+        gen.start (settings (seed), sr);
+        const int total = std::max (8, (int) (window * 0.001 * sr)), step = std::max (1, total / (int) W);
         juce::Path p;
-        const float cy = H * 0.5f, amp = H * 0.42f;
-        const double decay = std::exp (-1.0 / std::max (1.0, 0.001 * s.lengthMs * sr * 0.45));
-        double e = 0.0;
+        const float amp = ((float) getHeight() - 24.0f) * 0.42f;
         for (int i = 0, k = 0; i < total; ++i)
         {
             float l, rr;
             gen.next (l, rr);
-            e = i < 14 ? (i + 1) / 14.0 : e * decay;
             if (i % step != 0) continue;
-            const float x = (float) i / (float) total * W;
-            const float y = cy - juce::jlimit (-1.0f, 1.0f, l / std::max (0.05f, s.level)) * amp;
+            const float x = (float) i / (float) total * W, y = mid() - juce::jlimit (-1.0f, 1.0f, l * 0.9f) * amp;
             if (k++ == 0) p.startNewSubPath (x, y); else p.lineTo (x, y);
-            if (env != nullptr) { const float ey = cy - (float) e * amp * 1.05f; if (k == 1) env->startNewSubPath (x, ey); else env->lineTo (x, ey); }
         }
         return p;
     }
 
-    float currentLength() const { return std::max (current.lengthMs, 0.3f); }
-
     void timerCallback() override
     {
         const int c = proc.engine.report.counter.load();
-        if (c == seen) return;
-        seen = c;
-        if (seen > 1) { ghosts.insert (ghosts.begin(), current); if (ghosts.size() > 3) ghosts.pop_back(); }
-        auto& rp = proc.engine.report;
-        current.seed = rp.seed.load(); current.lengthMs = rp.burstLength.load(); current.color = rp.burstColor.load();
-        current.grain = rp.burstGrain.load(); current.level = 1.0f; current.spread = 0.0f;
+        if (c != seen)
+        {
+            seen = c;
+            if (current != 0) { ghosts.insert (ghosts.begin(), current); if (ghosts.size() > 3) ghosts.pop_back(); }
+            current = proc.engine.report.seed.load();
+        }
         repaint();
     }
 
     SaneProcessor& proc;
-    int seen = 0;
-    dsp::BurstSettings current;
-    std::vector<dsp::BurstSettings> ghosts;
+    int seen = 0, drag = -1;
+    float window = 20.0f;
+    uint32_t current = 0;
+    std::vector<uint32_t> ghosts;
+};
+
+// ------------------------------------------------------------------------------------------------
+/// v0.3: a small picture of the exciter's 3-band tone (what the noise looks like before it enters the loop).
+class ToneView : public juce::Component, private juce::Timer
+{
+public:
+    explicit ToneView (SaneProcessor& p) : proc (p) { startTimerHz (10); }
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds();
+        look::fillDisp (g, r);
+        dsp::Tone3 t;
+        t.set (proc.value (ids::exLow), proc.value (ids::exMid), proc.value (ids::exMidFreq), proc.value (ids::exHigh), 48000.0);
+        const float W = (float) r.getWidth(), H = (float) r.getHeight();
+        auto Y = [H] (double db) { return (float) (H * 0.5 - db / 20.0 * H * 0.45); };
+        g.setColour (paper.withAlpha (0.3f)); g.drawHorizontalLine ((int) Y (0.0), 0.0f, W);
+        juce::Path c;
+        for (int i = 0; i <= 80; ++i)
+        {
+            const double f = 20.0 * std::pow (1000.0, i / 80.0);
+            const juce::Point<float> pt ((float) i / 80.0f * W, Y (juce::jlimit (-19.0, 19.0, t.magnitudeDb (f, 48000.0))));
+            if (i == 0) c.startNewSubPath (pt); else c.lineTo (pt);
+        }
+        g.setColour (paper); g.strokePath (c, juce::PathStrokeType (1.6f));
+    }
+private:
+    void timerCallback() override { repaint(); }
+    SaneProcessor& proc;
+};
+
+// ------------------------------------------------------------------------------------------------
+/// v0.3: a 5-band EQ curve with draggable nodes (band 1 low shelf, 2-4 bells, 5 high shelf). Used by the Dyn EQ slot
+/// and the output EQ. Drag a node = frequency + gain, mouse wheel on it = Q, double-click = gain 0. Black bars show
+/// the dynamic range of each band; the output EQ also shows its live (dynamic) curve dashed.
+class EqView : public juce::Component, private juce::Timer
+{
+public:
+    EqView (SaneProcessor& p, std::function<juce::String (int, char)> idFn, bool liveCurve)
+        : proc (p), idOf (std::move (idFn)), live (liveCurve) { startTimerHz (20); }
+    std::function<void (int)> onSelect;
+    int selected = 2;   // 0-based band
+    void setIds (std::function<juce::String (int, char)> idFn) { idOf = std::move (idFn); repaint(); }
+    juce::String hint;
+
+    void paint (juce::Graphics& g) override
+    {
+        auto r = getLocalBounds();
+        look::fillDisp (g, r);
+        const float W = (float) r.getWidth(), H = (float) r.getHeight();
+        g.setColour (paper.withAlpha (0.16f));
+        for (double f : { 100.0, 1000.0, 10000.0 }) g.drawVerticalLine ((int) X (f), 0.0f, H);
+        g.setColour (paper.withAlpha (0.3f)); g.drawHorizontalLine ((int) Y (0.0), 0.0f, W);
+        // static curve
+        std::array<pvst::eq::Coefs, kEqBands> cs {};
+        for (int b = 0; b < kEqBands; ++b)
+        {
+            cs[(size_t) b].n = 1;
+            cs[(size_t) b].s[0] = pvst::eq::makeSection (dsp::eqBandType (b, kEqBands), val (b, 'f'), val (b, 'q'), val (b, 'g'), 48000.0);
+        }
+        g.setColour (paper); g.strokePath (curve (cs), juce::PathStrokeType (2.0f));
+        if (live)
+        {
+            bool any = false;
+            for (int b = 0; b < kEqBands; ++b)
+            {
+                const float lg = proc.engine.report.outEqGain[(size_t) b].load();
+                any |= std::abs (lg - val (b, 'g')) > 0.05f;
+                cs[(size_t) b].s[0] = pvst::eq::makeSection (dsp::eqBandType (b, kEqBands), val (b, 'f'), val (b, 'q'), lg, 48000.0);
+            }
+            if (any) { g.setColour (ink); look::strokeDashed (g, curve (cs), 1.6f, 3.0f, 3.0f); }
+        }
+        // nodes + dynamic bars
+        for (int b = 0; b < kEqBands; ++b)
+        {
+            const float x = X (val (b, 'f')), y = Y (val (b, 'g')), dy = Y (val (b, 'g') + val (b, 'd'));
+            if (std::abs (val (b, 'd')) > 0.05f) { g.setColour (ink); g.fillRect (x - 2.0f, std::min (y, dy), 4.0f, std::abs (dy - y)); }
+            const juce::Rectangle<float> n (x - 6.0f, y - 6.0f, 12.0f, 12.0f);
+            g.setColour (b == selected ? paper : ink); g.fillRect (n);
+            g.setColour (b == selected ? ink : paper); g.drawRect (n, 1.2f);
+            g.setFont (look::mono (9.0f, true));
+            g.drawText (juce::String (b + 1), n.toNearestInt(), juce::Justification::centred, false);
+        }
+        g.setColour (look::dispText); g.setFont (look::mono (10.0f));
+        if (hint.isNotEmpty()) g.drawText (hint, 6, 3, (int) W - 12, 12, juce::Justification::left, true);
+        g.drawText ("100", (int) X (100.0) + 3, (int) H - 13, 30, 12, juce::Justification::left, false);
+        g.drawText ("1k", (int) X (1000.0) + 3, (int) H - 13, 30, 12, juce::Justification::left, false);
+        g.drawText ("10k", (int) X (10000.0) + 3, (int) H - 13, 30, 12, juce::Justification::left, false);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        drag = nodeAt (e.position);
+        if (drag < 0) return;
+        select (drag);
+        proc.param (idOf (drag + 1, 'f')).beginChangeGesture();
+        proc.param (idOf (drag + 1, 'g')).beginChangeGesture();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (drag < 0) return;
+        const double f = 20.0 * std::pow (1000.0, juce::jlimit (0.0, 1.0, (double) e.position.x / getWidth()));
+        const double db = juce::jlimit (-18.0, 18.0, ((double) getHeight() * 0.5 - e.position.y) / ((double) getHeight() * 0.42) * 18.0);
+        setP (idOf (drag + 1, 'f'), (float) f);
+        setP (idOf (drag + 1, 'g'), (float) db);
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (drag < 0) return;
+        proc.param (idOf (drag + 1, 'f')).endChangeGesture();
+        proc.param (idOf (drag + 1, 'g')).endChangeGesture();
+        drag = -1;
+    }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        const int b = nodeAt (e.position);
+        if (b < 0) return;
+        auto& p = proc.param (idOf (b + 1, 'g'));
+        p.beginChangeGesture(); p.setValueNotifyingHost (p.convertTo0to1 (0.0f)); p.endChangeGesture();
+    }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        const int b = nodeAt (e.position) >= 0 ? nodeAt (e.position) : selected;
+        auto& p = proc.param (idOf (b + 1, 'q'));
+        p.beginChangeGesture(); p.setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, p.getValue() + w.deltaY * 0.1f)); p.endChangeGesture();
+    }
+    void mouseMove (const juce::MouseEvent& e) override { setMouseCursor (nodeAt (e.position) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor); }
+    void select (int b) { selected = b; if (onSelect) onSelect (b); repaint(); }
+
+private:
+    float val (int b, char f) const { return proc.value (idOf (b + 1, f)); }
+    void setP (const juce::String& id, float v) { auto& p = proc.param (id); p.setValueNotifyingHost (p.convertTo0to1 (p.getNormalisableRange().snapToLegalValue (v))); }
+    float X (double f) const { return (float) (std::log (std::max (20.0, f) / 20.0) / std::log (1000.0)) * (float) getWidth(); }
+    float Y (double db) const { return (float) ((double) getHeight() * 0.5 - juce::jlimit (-20.0, 20.0, db) / 18.0 * (double) getHeight() * 0.42); }
+    int nodeAt (juce::Point<float> p) const
+    {
+        for (int b = kEqBands - 1; b >= 0; --b)
+            if (juce::Rectangle<float> (X (val (b, 'f')) - 8.0f, Y (val (b, 'g')) - 8.0f, 16.0f, 16.0f).contains (p)) return b;
+        return -1;
+    }
+    juce::Path curve (const std::array<pvst::eq::Coefs, kEqBands>& cs) const
+    {
+        juce::Path c;
+        const float W = (float) getWidth();
+        for (int i = 0; i <= 160; ++i)
+        {
+            const double f = 20.0 * std::pow (1000.0, i / 160.0);
+            double m = 1.0;
+            for (auto& k : cs) m *= pvst::eq::magnitude (k, f, 48000.0);
+            const juce::Point<float> pt ((float) i / 160.0f * W, Y (20.0 * std::log10 (std::max (1e-9, m))));
+            if (i == 0) c.startNewSubPath (pt); else c.lineTo (pt);
+        }
+        return c;
+    }
+    void timerCallback() override { repaint(); }
+
+    SaneProcessor& proc;
+    std::function<juce::String (int, char)> idOf;
+    bool live;
+    int drag = -1;
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -247,8 +485,15 @@ public:
 
         // where hits land: pp .. ff along the base angle (for the last played key)
         const auto& rp = proc.engine.report;
-        const float key = (float) (rp.note.load() - 60) / 36.0f;
-        auto pos = [&] (float vel) { return juce::jlimit (0.0f, 0.96f, proc.value (ids::stBase) + proc.value (ids::stVel) * (vel - 0.5f) + proc.value (ids::stKey) * key); };
+        const float key = juce::jlimit (-1.0f, 1.0f, (float) (rp.note.load() - 60) / 36.0f);
+        // v0.3: velocity / key move the hit through modulation links on STRIKE POSITION (the same sum the engine does)
+        const auto links = proc.linksFor (ids::stBase);
+        auto pos = [&] (float vel) {
+            auto& bp = proc.param (ids::stBase);
+            float n = bp.getValue();
+            for (auto& l : links) n += l.amount * 0.01f * (l.src == SrcVel ? vel : (l.src == SrcKey ? key : 0.0f));
+            return juce::jlimit (0.0f, 0.96f, bp.convertFrom0to1 (juce::jlimit (0.0f, 1.0f, n)));
+        };
         const auto pp = at (pos (0.25f), baseAng), ff = at (pos (1.0f), baseAng);
         g.setColour (ink); g.drawLine ({ pp, ff }, 3.0f);
         g.setColour (look::dispText); g.setFont (look::mono (10.0f));
@@ -325,7 +570,7 @@ public:
         for (int s = 0; s < kNumSlots; ++s)
         {
             const float ang = juce::degreesToRadians (-45.0f + 45.0f * (float) s);
-            tiles[(size_t) s]->setBounds ((int) (c.x + rx() * std::cos (ang)) - 53, (int) (c.y + ry() * std::sin (ang)) - 31, 106, 62);
+            tiles[(size_t) s]->setBounds ((int) (c.x + rx() * std::cos (ang)) - 50, (int) (c.y + ry() * std::sin (ang)) - 24, 100, 48);
         }
     }
 
@@ -361,7 +606,7 @@ public:
             }
         }
         // the core in the middle
-        const float R = 58.0f;
+        const float R = 50.0f;
         g.setColour (disp); g.fillEllipse (c.x - R, c.y - R, 2 * R, 2 * R);
         g.setColour (ink); g.drawEllipse (c.x - R, c.y - R, 2 * R, 2 * R, 2.0f);
         const int core = (int) proc.value (ids::core);
@@ -369,7 +614,7 @@ public:
         if (core == CoreMembrane)
         {
             juce::Point<float> nodes[8];
-            for (int i = 0; i < 8; ++i) nodes[i] = { c.x + 25.0f * std::cos (i * 0.7854f), c.y - 10 + 25.0f * std::sin (i * 0.7854f) };
+            for (int i = 0; i < 8; ++i) nodes[i] = { c.x + 22.0f * std::cos (i * 0.7854f), c.y - 10 + 22.0f * std::sin (i * 0.7854f) };
             g.setColour (paper.withAlpha (0.35f));
             for (int i = 0; i < 8; ++i) for (int k = i + 1; k < 8; ++k) g.drawLine ({ nodes[i], nodes[k] }, 1.0f);
             g.setColour (paper);
@@ -385,7 +630,7 @@ public:
         }
         g.setFont (look::caps (11.0f));
         const juce::String names[] = { "MEMBRANE " + look::u8 ("\xc2\xb7 8"), "PARTIALS " + look::u8 ("\xc2\xb7 16"), "DELAY " + look::u8 ("\xc2\xb7 1") };
-        g.drawText (names[juce::jlimit (0, 2, core)], (int) c.x - 56, (int) c.y + 22, 112, 14, juce::Justification::centred, false);
+        g.drawText (names[juce::jlimit (0, 2, core)], (int) c.x - 56, (int) c.y + 18, 112, 14, juce::Justification::centred, false);
     }
 
     /// Swap two slots (type + knobs) — the slots are interchangeable.
@@ -425,8 +670,8 @@ private:
             {
                 juce::Path p; p.addRectangle (r.toFloat().reduced (0.75f));
                 look::strokeDashed (g, p, 1.5f, 4.0f, 3.0f);
-                g.setFont (look::sans (22.0f)); g.drawText ("+", r.withTrimmedBottom (18), juce::Justification::centred, false);
-                g.setFont (look::caps (10.5f)); g.drawText (juce::String (slot + 1) + "  ADD FX", r.withTrimmedTop (30), juce::Justification::centred, false);
+                g.setFont (look::sans (18.0f)); g.drawText ("+", r.withTrimmedBottom (16), juce::Justification::centred, false);
+                g.setFont (look::caps (10.5f)); g.drawText (juce::String (slot + 1) + "  ADD FX", r.withTrimmedTop (24), juce::Justification::centred, false);
             }
             else
             {
@@ -438,7 +683,7 @@ private:
                 g.drawText (look::u8 ("\xe2\x8b\xae\xe2\x8b\xae"), in.getX(), in.getY(), 10, 12, juce::Justification::left, false);
                 g.setColour (ink);
                 g.drawText (juce::String (slot + 1) + " " + slotTypeNames()[type].toUpperCase(), in.getX() + 10, in.getY(), in.getWidth() - 10, 12, juce::Justification::left, true);
-                auto gr = juce::Rectangle<int> (in.getX(), in.getY() + 15, in.getWidth(), 24);
+                auto gr = juce::Rectangle<int> (in.getX(), in.getY() + 14, in.getWidth(), in.getHeight() - 28);
                 look::fillDisp (g, gr);
                 drawSlotGraph (g, gr.toFloat().reduced (2.0f, 2.0f), type, owner.proc.value (ids::slot (slot + 1, "a")),
                                owner.proc.value (ids::slot (slot + 1, "b")), owner.proc.value (ids::slot (slot + 1, "c")), false);
@@ -498,9 +743,10 @@ private:
         for (auto& t : tiles) t->repaint();
     }
 
+    // v0.3: a flatter ring (row 1 got shorter for the modulation row) with smaller tiles
     juce::Point<float> centre() const { return { getWidth() * 0.5f, getHeight() * 0.5f + 4.0f }; }
-    float rx() const { return getWidth() * 0.5f - 70.0f; }
-    float ry() const { return getHeight() * 0.5f - 45.0f; }
+    float rx() const { return getWidth() * 0.5f - 62.0f; }
+    float ry() const { return getHeight() * 0.5f - 30.0f; }
 
     void timerCallback() override
     {
@@ -598,8 +844,19 @@ class SlotEditor : public juce::Component, private juce::Timer
 public:
     explicit SlotEditor (SaneProcessor& p) : proc (p),
         typeBtn (look::u8 ("type \xe2\x96\xbe"), [this] { picker = ! picker; layoutPicker(); repaint(); }),
-        removeBtn (look::u8 ("\xc3\x97 remove"), [this] { setType (SlotOff); })
+        removeBtn (look::u8 ("\xc3\x97 remove"), [this] { setType (SlotOff); }),
+        eq (p, [this] (int b, char f) { return ids::slotEq (slot + 1, b, f); }, false)
     {
+        addChildComponent (eq);
+        eq.hint = "IN LOOP: dB per 50 ms (+ rings on, - dies) " + look::u8 ("\xc2\xb7 drag \xe2\x96\xa0, wheel = Q");
+        eq.onSelect = [this] (int b) { attachBand (b); };
+        const char* bn[] = { "freq", "gain", "Q", "dynamic" };
+        const char fl[] = { 'f', 'g', 'q', 'd' };
+        for (int k = 0; k < 4; ++k)
+        {
+            bandKnobs[(size_t) k] = std::make_unique<Knob> (p.param (ids::slotEq (1, 3, fl[k])), bn[k]);
+            addChildComponent (*bandKnobs[(size_t) k]);
+        }
         typeBtn.setTooltip ("Choose the effect in this slot.");
         removeBtn.setTooltip ("Remove the effect from this slot (the slot becomes empty).");
         for (auto* b : { &typeBtn, &removeBtn }) addAndMakeVisible (*b);
@@ -623,9 +880,18 @@ public:
         startTimerHz (10);
     }
 
+    void attachBand (int b)
+    {
+        const char fl[] = { 'f', 'g', 'q', 'd' };
+        for (int k = 0; k < 4; ++k) bandKnobs[(size_t) k]->attach (proc.param (ids::slotEq (slot + 1, b + 1, fl[k])));
+        bandKnobs[0]->setLabel ("band " + juce::String (b + 1));
+        repaint();
+    }
+
     void setSlot (int s)
     {
         slot = s;
+        attachBand (eq.selected);
         for (int k = 0; k < kNumSlots; ++k) placeChips[(size_t) k]->setVisible (k == s);
         for (int k = 0; k < 3; ++k)
             knobs[(size_t) k]->attach (proc.param (ids::slot (s + 1, k == 0 ? "a" : (k == 1 ? "b" : "c"))));
@@ -641,10 +907,13 @@ public:
         auto r = getLocalBounds();
         auto top = r.removeFromTop (22);
         for (auto& pc : placeChips) pc->setBounds (getWidth() - pc->preferredWidth(), 0, pc->preferredWidth(), 22);
-        graph = r.removeFromTop (164).withTrimmedTop (6);
+        graph = r.removeFromTop (r.getHeight() - 75).withTrimmedTop (6);
+        eq.setBounds (graph);
         r.removeFromTop (4);
-        const int kw = 90;
+        const int kw = currentType() == SlotDynEq ? 74 : 90;
         for (int k = 0; k < 3; ++k) knobs[(size_t) k]->setBounds (r.removeFromLeft (kw).withHeight (71));
+        r.removeFromLeft (8);
+        for (auto& b : bandKnobs) b->setBounds (r.removeFromLeft (74).withHeight (71));
         layoutPicker();
     }
 
@@ -658,6 +927,12 @@ public:
         const int px = placeChips[(size_t) slot]->getX();
         look::drawLabel (g, "runs", juce::Rectangle<int> (px - 50, 0, 46, 22), juce::Justification::centredRight);
         look::fillDisp (g, graph);
+        if (! picker && type == SlotDynEq)
+        {
+            g.setColour (look::ink);
+            g.fillRect (bandKnobs[0]->getX() - 5, bandKnobs[0]->getY() + 6, 1, 60);
+            return;   // the EqView draws the graph; the band knobs fill the info area
+        }
         if (! picker && type != SlotOff)
         {
             drawSlotGraph (g, graph.toFloat().reduced (10.0f, 22.0f), type, val ("a"), val ("b"), val ("c"), true);
@@ -694,6 +969,11 @@ private:
         // fresh knob values that make sense for the new effect (no meaning carried over from the old one)
         const auto d = slotDefaults (t);
         set ("a", d.a); set ("b", d.b); set ("c", d.c);
+        if (t == SlotDynEq)   // a fresh Dyn EQ starts flat: band 1..5 at their default frequencies, 0 dB
+            for (int b = 1; b <= kEqBands; ++b)
+            {
+                for (char f : { 'g', 'd' }) { auto& p = proc.param (ids::slotEq (slot + 1, b, f)); p.beginChangeGesture(); p.setValueNotifyingHost (p.getDefaultValue()); p.endChangeGesture(); }
+            }
         picker = false;
         layoutPicker();
         repaint();
@@ -701,9 +981,9 @@ private:
 
     void layoutPicker()
     {
-        const int cols = 4, gap = 6;
+        const int cols = 6, gap = 5;
         auto area = graph.reduced (10).withTrimmedTop (18);
-        const int bw = (area.getWidth() - gap * (cols - 1)) / cols, bh = 28;
+        const int bw = (area.getWidth() - gap * (cols - 1)) / cols, bh = 26;
         for (size_t i = 0; i < typeButtons.size(); ++i)
         {
             auto& b = *typeButtons[i];
@@ -725,9 +1005,12 @@ private:
                 knobs[(size_t) k]->valueText = [t, k, pl] (float v) { return slotValueText (t, k, v, pl); };
                 knobs[(size_t) k]->setVisible (t != SlotOff);
             }
-            layoutPicker();
+            resized();
             repaint();
         }
+        const bool showEq = t == SlotDynEq && ! picker;
+        if (eq.isVisible() != showEq) eq.setVisible (showEq);
+        for (auto& b : bandKnobs) if (b->isVisible() != showEq) b->setVisible (showEq);
         repaint (graph);
     }
 
@@ -739,6 +1022,8 @@ private:
     std::vector<std::unique_ptr<Chips>> placeChips;
     std::array<std::unique_ptr<Knob>, 3> knobs;
     std::vector<std::unique_ptr<Button>> typeButtons;
+    EqView eq;
+    std::array<std::unique_ptr<Knob>, 4> bandKnobs;
 };
 
 // ------------------------------------------------------------------------------------------------

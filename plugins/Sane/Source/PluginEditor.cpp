@@ -5,7 +5,8 @@ namespace L = sane::look;
 
 namespace
 {
-constexpr int kHeader = 62, kLine = 2, kRow1 = 470, kRow2 = 290;
+// v0.3 grid (mockup 3): rows 392 / 246 / 122 + keys 46 = 880 with the 2 px lines
+constexpr int kHeader = 62, kLine = 2, kRow1 = 392, kRow2 = 246, kRow3 = 122;
 constexpr int kCol1 = 298, kCol2 = 558, kCol3 = 416;
 constexpr int kPad = 13;
 } // namespace
@@ -13,10 +14,17 @@ constexpr int kPad = 13;
 SaneEditor::SaneEditor (SaneProcessor& p)
     : AudioProcessorEditor (p), proc (p),
       initBtn ("init", [this] { initPatch(); }),
-      kitBtn (L::u8 ("kit \xc2\xb7 v0.2"), [] {}), tunedBtn ("tuned", [] {}), linkBtn (L::u8 ("link \xc2\xb7 v0.2"), [] {}),
+      kitBtn (L::u8 ("kit \xc2\xb7 later"), [] {}), tunedBtn ("tuned", [] {}), linkBtn (L::u8 ("link \xc2\xb7 later"), [] {}),
       scaleDown (L::u8 ("\xe2\x88\x92"), [this] { setUiScale (uiScale - 0.1f); }), scaleUp ("+", [this] { setUiScale (uiScale + 0.1f); }),
-      noiseBtn ("noise", [] {}), audioBtn (L::u8 ("audio in \xc2\xb7 later"), [] {}),
-      exciter (p),
+      noiseChips (p.param (ids::exNoise), { "random", "lock" }, 10.5f),
+      diceBtn (L::u8 ("dice \xe2\x9f\xb3"), [this] {
+          // a new fixed noise for LOCK (switches to LOCK, so the click is heard at once)
+          auto& s = proc.param (ids::exSeed);
+          s.beginChangeGesture(); s.setValueNotifyingHost (s.convertTo0to1 ((float) juce::Random::getSystemRandom().nextInt ({ 1, 10000 }))); s.endChangeGesture();
+          auto& m = proc.param (ids::exNoise);
+          m.beginChangeGesture(); m.setValueNotifyingHost (m.convertTo0to1 ((float) NoiseLock)); m.endChangeGesture();
+      }),
+      exciter (p), tone (p),
       coreChips (p.param (ids::core), { "membrane", "partials", "delay" }),
       timeChips (p.param (ids::loopMode), { "keys", "hz", "ms", "bpm" }),
       ring (p, [this] (int s) { slotEditor.setSlot (s); }),
@@ -25,47 +33,73 @@ SaneEditor::SaneEditor (SaneProcessor& p)
       srcBChips (p.param (ids::srcB), { "physical", "calc", "file", "linked" }, 10.5f),
       modes (p),
       morphBar (p.param (ids::morph), L::u8 ("morph A \xe2\x86\x92 B")),
-      strike (p), slotEditor (p), hit (p), keys (p)
+      strike (p), slotEditor (p), hit (p),
+      hitTab ("hit", [this] { showOutputEq (false); }), eqTab ("output eq", [this] { showOutputEq (true); }),
+      outEq (p, [] (int b, char f) { return ids::outEq (b, f); }, true),
+      eqOnChips (p.param (ids::oeqOn), { "off", "on" }, 10.5f),
+      modEditor (p), linkList (p), keys (p)
 {
     setLookAndFeel (&lnf);
     tunedBtn.on = true;
     kitBtn.isEnabled = linkBtn.isEnabled = false;
-    noiseBtn.on = true; audioBtn.isEnabled = false;
-    initBtn.setTooltip ("INIT: a neutral patch. Nothing random, no velocity / key effects, no slots, plain membrane.");
-    for (auto* c : std::initializer_list<juce::Component*> { &initBtn, &timeChips, &kitBtn, &tunedBtn, &linkBtn, &scaleDown, &scaleUp, &noiseBtn, &audioBtn, &exciter,
-                                                             &coreChips, &ring, &tableChips, &srcAChips, &srcBChips, &modes, &morphBar,
-                                                             &strike, &slotEditor, &hit, &keys })
+    initBtn.setTooltip ("INIT: a neutral patch. Locked noise, no modulation, no slots, flat EQ, plain membrane.");
+    diceBtn.setTooltip ("DICE: pick a new fixed noise for LOCK (and switch to LOCK).");
+    hitTab.setTooltip ("The last hit: waveform, drawn pitch drop and length.");
+    eqTab.setTooltip ("OUTPUT EQ: 5 dynamic bands after everything (before the output).");
+    for (auto* c : std::initializer_list<juce::Component*> { &initBtn, &timeChips, &kitBtn, &tunedBtn, &linkBtn, &scaleDown, &scaleUp, &noiseChips, &diceBtn,
+                                                             &exciter, &tone, &coreChips, &ring, &tableChips, &srcAChips, &srcBChips, &modes, &morphBar,
+                                                             &strike, &slotEditor, &hit, &hitTab, &eqTab, &modEditor, &linkList, &keys })
         addAndMakeVisible (c);
+    addChildComponent (outEq);
+    addChildComponent (eqOnChips);
 
-    auto knob = [&] (std::vector<std::unique_ptr<ui::Knob>>& v, const char* id, const juce::String& label) {
+    auto knob = [&] (std::vector<std::unique_ptr<ui::Knob>>& v, const juce::String& id, const juce::String& label, bool compact = false) {
         v.push_back (std::make_unique<ui::Knob> (p.param (id), label));
+        v.back()->compact = compact;
         addAndMakeVisible (*v.back());
     };
-    knob (excKnobs, ids::exColor, "colour"); knob (excKnobs, ids::exLength, "length"); knob (excKnobs, ids::exGrain, "grain");
-    knob (excKnobs, ids::exLevel, L::u8 ("\xe2\x86\x92 loop")); knob (excKnobs, ids::exDirect, "direct");
+    knob (excKnobs, ids::exAttack, "attack", true); knob (excKnobs, ids::exHold, "hold", true); knob (excKnobs, ids::exLength, "decay", true);
+    knob (excKnobs, ids::exColor, "colour", true); knob (excKnobs, ids::exGrain, "grain", true); knob (excKnobs, ids::exSpread, "stereo", true);
+    knob (excKnobs2, ids::exRandom, "random amt", true); knob (excKnobs2, ids::exSeed, "seed", true);
+    knob (excKnobs2, ids::exLevel, L::u8 ("\xe2\x86\x92 loop"), true); knob (excKnobs2, ids::exDirect, "direct", true);
+    knob (toneKnobs, ids::exLow, "low", true); knob (toneKnobs, ids::exMid, "mid", true); knob (toneKnobs, ids::exMidFreq, "freq", true);
+    knob (toneKnobs, ids::exHigh, "high", true);
     knob (loopKnobs, ids::feedback, "feedback"); knob (loopKnobs, ids::damp, "damp"); knob (loopKnobs, ids::tension, "tension");
     knob (loopKnobs, ids::coupling, "coupling"); knob (loopKnobs, ids::width, "width");
     knob (modeKnobs, ids::calcSeed, "seed"); knob (modeKnobs, ids::rolloff, "rolloff"); knob (modeKnobs, ids::tune, "tune");
     knob (modeKnobs, ids::fine, "fine"); knob (modeKnobs, ids::bendRange, "bend"); knob (modeKnobs, ids::gain, "output");
+    knob (eqKnobs, ids::outEq (3, 'f'), "freq", true); knob (eqKnobs, ids::outEq (3, 'g'), "gain", true); knob (eqKnobs, ids::outEq (3, 'q'), "Q", true);
+    knob (eqKnobs, ids::outEq (3, 'd'), "dynamic", true); knob (eqKnobs, ids::oeqThr, "threshold", true); knob (eqKnobs, ids::oeqSpeed, "speed", true);
+    for (auto& k : eqKnobs) k->setVisible (false);
+    outEq.hint = L::u8 ("drag \xe2\x96\xa0 = freq + gain \xc2\xb7 wheel = Q \xc2\xb7 bars = dynamic range \xc2\xb7 dashed = now");
+    outEq.onSelect = [this] (int b) {
+        const char fl[] = { 'f', 'g', 'q', 'd' };
+        for (int k = 0; k < 4; ++k) eqKnobs[(size_t) k]->attach (proc.param (ids::outEq (b + 1, fl[k])));
+        eqKnobs[0]->setLabel ("band " + juce::String (b + 1));
+    };
+    outEq.select (2);
 
     auto bar = [&] (std::vector<std::unique_ptr<ui::Bar>>& v, const char* id, const juce::String& label) {
         v.push_back (std::make_unique<ui::Bar> (p.param (id), label));
         addAndMakeVisible (*v.back());
     };
-    bar (excBars, ids::exRandom, "random per note"); bar (excBars, ids::exVelRandom, L::u8 ("velocity \xe2\x86\x92 random"));
-    bar (excBars, ids::exVelLength, L::u8 ("velocity \xe2\x86\x92 length")); bar (excBars, ids::exKeyColor, L::u8 ("key \xe2\x86\x92 colour"));
-    bar (excBars, ids::exSpread, "stereo spread");
-    bar (strikeBars, ids::stBase, "base position"); bar (strikeBars, ids::stVel, L::u8 ("velocity \xe2\x86\x92 pos"));
-    bar (strikeBars, ids::stKey, L::u8 ("key \xe2\x86\x92 pos")); bar (strikeBars, ids::stRandom, "random pos");
+    bar (strikeBars, ids::stBase, "base position"); bar (strikeBars, ids::stRandom, "random pos");
     morphBar.labelWidth = 104;
 
-    // Linked has no link groups yet: it uses the Calc partials meanwhile — still selectable.
     coreChips.onChange = [this] { repaint(); };
     timeKnob = std::make_unique<ui::Knob> (p.param (ids::loopHz), "time");
     keyTrackKnob = std::make_unique<ui::Knob> (p.param (ids::keyTrack), "key track");
     addAndMakeVisible (*timeKnob); addAndMakeVisible (*keyTrackKnob);
     timeChips.onChange = [this] { updateTimeKnob(); resized(); repaint(); };
     updateTimeKnob();
+
+    // modulation row
+    for (int s = 0; s < kNumModSources; ++s)
+    {
+        modChips.push_back (std::make_unique<ui::ModChip> (p, s, [this] (int src) { selectSource (src); }, [this] { return selectedSrc; }));
+        addAndMakeVisible (*modChips.back());
+    }
+    selectSource (SrcVel);
 
     // 90 % by default so the window fits a laptop screen inside FL; the user's choice is remembered in the project
     uiScale = (float) proc.apvts.state.getProperty ("uiScale", 0.9f);
@@ -75,6 +109,42 @@ SaneEditor::SaneEditor (SaneProcessor& p)
 }
 
 SaneEditor::~SaneEditor() { setLookAndFeel (nullptr); }
+
+void SaneEditor::selectSource (int src)
+{
+    selectedSrc = juce::jlimit (0, kNumModSources - 1, src);
+    modEditor.setSource (selectedSrc);
+    linkList.setSource (selectedSrc);
+    for (auto& c : modChips) c->repaint();
+    repaint();   // knob rings change colour (white = the selected source)
+}
+
+void SaneEditor::showOutputEq (bool eq)
+{
+    eqShown = eq;
+    hit.setVisible (! eq);
+    outEq.setVisible (eq);
+    eqOnChips.setVisible (eq);
+    for (auto& k : eqKnobs) k->setVisible (eq);
+    hitTab.on = ! eq; eqTab.on = eq;
+    hitTab.repaint(); eqTab.repaint();
+    repaint (cHit);
+}
+
+void SaneEditor::modDrop (int src, const juce::String& id)
+{
+    // a new link starts at +50 % (or is ignored if this source already drives this knob); the source becomes selected
+    // so its ring shows white and the link list shows the new row
+    proc.addModLink (src, id, 50.0f);
+    selectSource (src);
+}
+
+std::vector<std::pair<int, float>> SaneEditor::modLinksOf (const juce::String& id)
+{
+    std::vector<std::pair<int, float>> r;
+    for (auto& l : proc.modLinks()) if (l.paramId == id) r.push_back ({ l.src, l.amount });
+    return r;
+}
 
 void SaneEditor::setUiScale (float s)
 {
@@ -104,25 +174,28 @@ void SaneEditor::initPatch()
         {
             rp->beginChangeGesture(); rp->setValueNotifyingHost (rp->getDefaultValue()); rp->endChangeGesture();
         }
-    // ... then neutral: nothing random, nothing velocity / key dependent, no slots, no drawn pitch drop
+    // ... then neutral: locked noise (nothing random), no modulation, no slots, no drawn pitch drop
     auto set = [this] (const juce::String& id, float v) {
         auto& p = proc.param (id);
         p.beginChangeGesture(); p.setValueNotifyingHost (p.convertTo0to1 (v)); p.endChangeGesture();
     };
-    for (auto* id : { ids::exRandom, ids::exVelRandom, ids::exVelLength, ids::exKeyColor, ids::exSpread, ids::stVel, ids::stKey,
-                      ids::stRandom, ids::pitchAmt, ids::tension })
+    for (auto* id : { ids::exRandom, ids::exSpread, ids::stRandom, ids::pitchAmt, ids::tension })
         set (id, 0.0f);
+    set (ids::exNoise, (float) NoiseLock);
     set (ids::exDirect, -60.0f);
+    set (ids::stBase, 0.4f);
     for (int sl = 1; sl <= kNumSlots; ++sl) set (ids::slot (sl, "type"), 0.0f);
+    proc.clearModLinks();
 }
 
 void SaneEditor::resized()
 {
     const int x1 = kLine, x2 = x1 + kCol1 + kLine, x3 = x2 + kCol2 + kLine;
-    const int y1 = kLine + kHeader + kLine, y2 = y1 + kRow1 + kLine, y3 = y2 + kRow2 + kLine;
+    const int y1 = kLine + kHeader + kLine, y2 = y1 + kRow1 + kLine, y3 = y2 + kRow2 + kLine, y4 = y3 + kRow3 + kLine;
     cExc = { x1, y1, kCol1, kRow1 };   cLoop = { x2, y1, kCol2, kRow1 };  cModes = { x3, y1, kCol3, kRow1 };
     cStrike = { x1, y2, kCol1, kRow2 }; cSlot = { x2, y2, kCol2, kRow2 }; cHit = { x3, y2, kCol3, kRow2 };
-    cKeys = { x1, y3, kW - 2 * kLine, kH - kLine - y3 };
+    cMod = { x1, y3, kW - 2 * kLine, kRow3 };
+    cKeys = { x1, y4, kW - 2 * kLine, kH - kLine - y4 };
 
     // header (right side)
     {
@@ -138,16 +211,25 @@ void SaneEditor::resized()
     {
         auto r = cExc.reduced (kPad);
         auto top = r.removeFromTop (22);
-        audioBtn.setBounds (top.removeFromRight (audioBtn.preferredWidth())); top.removeFromRight (4);
-        noiseBtn.setBounds (top.removeFromRight (noiseBtn.preferredWidth()));
-        r.removeFromTop (6);
-        exciter.setBounds (r.removeFromTop (104));
+        diceBtn.setBounds (top.removeFromRight (diceBtn.preferredWidth())); top.removeFromRight (4);
+        noiseChips.setBounds (top.removeFromRight (noiseChips.preferredWidth()));
+        r.removeFromTop (5);
+        exciter.setBounds (r.removeFromTop (96));
+        r.removeFromTop (4);
+        auto k1 = r.removeFromTop (58);
+        const int kw = k1.getWidth() / 6;
+        for (auto& k : excKnobs) k->setBounds (k1.removeFromLeft (kw));
+        r.removeFromTop (2);
+        auto k2 = r.removeFromTop (58);
+        for (auto& k : excKnobs2) k->setBounds (k2.removeFromLeft (kw));
         r.removeFromTop (8);
-        auto kr = r.removeFromTop (71);
-        const int kw = kr.getWidth() / (int) excKnobs.size();
-        for (auto& k : excKnobs) k->setBounds (kr.removeFromLeft (kw));
-        r.removeFromTop (30); // separator + "new noise on every note"
-        for (auto& b : excBars) { b->labelWidth = 128; b->setBounds (r.removeFromTop (24)); }
+        toneY = r.getY();
+        r.removeFromTop (16);
+        auto tr = r.removeFromTop (58);
+        tone.setBounds (tr.removeFromLeft (84).reduced (0, 8));
+        tr.removeFromLeft (6);
+        const int tw = tr.getWidth() / 4;
+        for (auto& k : toneKnobs) k->setBounds (tr.removeFromLeft (tw));
     }
     // loop
     {
@@ -160,9 +242,9 @@ void SaneEditor::resized()
         tr.removeFromLeft (70);
         timeChips.setBounds (tr.removeFromLeft (timeChips.preferredWidth()));
         r.removeFromTop (2);
-        ring.setBounds (r.removeFromTop (318));
-        r.removeFromTop (2);
-        auto kr = r.removeFromTop (71);
+        auto kr = r.removeFromBottom (71);
+        r.removeFromBottom (2);
+        ring.setBounds (r);
         for (auto& k : loopKnobs) k->setBounds (kr.removeFromLeft (74));
         timeKnob->setBounds (kr.removeFromLeft (74));
         keyTrackKnob->setBounds (kr.removeFromLeft (74));
@@ -173,33 +255,57 @@ void SaneEditor::resized()
         auto top = r.removeFromTop (22);
         tableChips.setBounds (top.removeFromRight (tableChips.preferredWidth()));
         r.removeFromTop (6);
-        modes.setBounds (r.removeFromTop (228));
-        r.removeFromTop (8);
-        auto a = r.removeFromTop (22); a.removeFromLeft (34); srcAChips.setBounds (a.removeFromLeft (srcAChips.preferredWidth()));
-        r.removeFromTop (5);
-        auto b = r.removeFromTop (22); b.removeFromLeft (34); srcBChips.setBounds (b.removeFromLeft (srcBChips.preferredWidth()));
-        r.removeFromTop (6);
-        morphBar.setBounds (r.removeFromTop (24));
-        r.removeFromTop (4);
-        auto kr = r.removeFromTop (71);
+        auto kr = r.removeFromBottom (71);
+        r.removeFromBottom (4);
+        morphBar.setBounds (r.removeFromBottom (24));
+        r.removeFromBottom (6);
+        auto b = r.removeFromBottom (22); b.removeFromLeft (34); srcBChips.setBounds (b.removeFromLeft (srcBChips.preferredWidth()));
+        r.removeFromBottom (5);
+        auto a = r.removeFromBottom (22); a.removeFromLeft (34); srcAChips.setBounds (a.removeFromLeft (srcAChips.preferredWidth()));
+        r.removeFromBottom (8);
+        modes.setBounds (r);
         const int kw = kr.getWidth() / 6;
         for (auto& k : modeKnobs) k->setBounds (kr.removeFromLeft (kw));
     }
     // strike
     {
         auto r = cStrike.reduced (kPad);
-        r.removeFromTop (28);
-        strike.setBounds (r.removeFromTop (140));
-        r.removeFromTop (6);
-        for (auto& b : strikeBars) { b->labelWidth = 128; b->setBounds (r.removeFromTop (22)); }
+        r.removeFromTop (26);
+        auto bars = r.removeFromBottom (48);
+        strike.setBounds (r.withTrimmedBottom (4));
+        for (auto& b : strikeBars) { b->labelWidth = 118; b->setBounds (bars.removeFromTop (24)); }
     }
     slotEditor.setBounds (cSlot.reduced (kPad));
+    // hit / output eq
     {
         auto r = cHit.reduced (kPad);
-        r.removeFromTop (28);
-        hit.setBounds (r.removeFromTop (196));
+        auto top = r.removeFromTop (22);
+        top.removeFromLeft (52);
+        hitTab.setBounds (top.removeFromLeft (hitTab.preferredWidth())); top.removeFromLeft (4);
+        eqTab.setBounds (top.removeFromLeft (eqTab.preferredWidth()));
+        eqOnChips.setBounds (top.removeFromRight (eqOnChips.preferredWidth()));
+        r.removeFromTop (6);
+        hit.setBounds (r.withTrimmedBottom (16));
+        auto kr = r.removeFromBottom (58);
+        r.removeFromBottom (4);
+        outEq.setBounds (r);
+        const int kw = kr.getWidth() / (int) eqKnobs.size();
+        for (auto& k : eqKnobs) k->setBounds (kr.removeFromLeft (kw));
+    }
+    // modulation row
+    {
+        auto r = cMod.reduced (kPad, 8);
+        r.removeFromTop (18);
+        auto chips = r.removeFromLeft (6 * 82);
+        for (int i = 0; i < (int) modChips.size(); ++i)
+            modChips[(size_t) i]->setBounds (chips.getX() + (i % 6) * 82, chips.getY() + (i / 6) * 38, 78, 34);
+        r.removeFromLeft (18);
+        modEditor.setBounds (r.removeFromLeft (430).withTop (cMod.getY() + 8));
+        r.removeFromLeft (16);
+        linkList.setBounds (r.withTop (cMod.getY() + 8));
     }
     keys.setBounds (cKeys.withTrimmedLeft (130).reduced (0, 4).withTrimmedRight (14));
+    showOutputEq (eqShown);
 }
 
 void SaneEditor::paint (juce::Graphics& g)
@@ -213,6 +319,7 @@ void SaneEditor::paint (juce::Graphics& g)
     g.fillRect (cLoop.getRight(), cLoop.getY(), kLine, kRow1 + kLine + kRow2);
     g.fillRect (0, cExc.getBottom(), kW, kLine);
     g.fillRect (0, cStrike.getBottom(), kW, kLine);
+    g.fillRect (0, cMod.getBottom(), kW, kLine);
 
     // header
     g.setColour (L::ink);
@@ -229,9 +336,10 @@ void SaneEditor::paint (juce::Graphics& g)
     // exciter
     L::drawTitle (g, "exciter", cExc.getX() + kPad, cExc.getY() + kPad + 3);
     {
-        const int y = excKnobs.front()->getBottom() + 10;
-        g.setColour (L::ink); g.fillRect (cExc.getX() + kPad, y, cExc.getWidth() - 2 * kPad, 1);
-        L::drawLabel (g, "new noise on every note, varied by:", { cExc.getX() + kPad, y + 6, cExc.getWidth() - 2 * kPad, 14 }, juce::Justification::left, L::ink);
+        g.setColour (L::ink); g.fillRect (cExc.getX() + kPad, toneY, cExc.getWidth() - 2 * kPad, 1);
+        L::drawLabel (g, "tone", { cExc.getX() + kPad, toneY + 3, 40, 13 }, juce::Justification::left, L::ink);
+        g.setColour (L::dim); g.setFont (L::mono (10.0f));
+        g.drawText ("3 bands on the noise, before the loop", cExc.getX() + kPad + 42, toneY + 3, cExc.getWidth() - 2 * kPad - 42, 13, juce::Justification::left, true);
     }
     // loop
     L::drawTitle (g, "loop", cLoop.getX() + kPad, cLoop.getY() + kPad + 3);
@@ -248,7 +356,7 @@ void SaneEditor::paint (juce::Graphics& g)
         g.setColour (L::dim); g.setFont (L::mono (11.0f));
         g.drawText (timeHint, timeChips.getRight() + 10, timeChips.getY(), cLoop.getRight() - kPad - timeChips.getRight() - 10, 22, juce::Justification::centredLeft, true);
         coreChips.setTooltip (juce::String ("LOOP CORE\n") + hints[juce::jlimit (0, 2, core)]);
-        L::drawLabel (g, "loop gain", { cLoop.getRight() - kPad - 170, cLoop.getY() + kPad, 90, 22 }, juce::Justification::centredRight);
+        L::drawLabel (g, "decay", { cLoop.getRight() - kPad - 170, cLoop.getY() + kPad, 90, 22 }, juce::Justification::centredRight);
         g.setColour (L::ink); g.setFont (L::mono (12.0f, true));
         g.drawText (proc.param (ids::feedback).getCurrentValueAsText(), cLoop.getRight() - kPad - 76, cLoop.getY() + kPad, 76, 22, juce::Justification::centredRight, false);
         g.setColour (L::dim); g.setFont (L::mono (10.5f));
@@ -265,7 +373,7 @@ void SaneEditor::paint (juce::Graphics& g)
             {
                 case SrcPhysical: return tableNames()[(int) proc.value (ids::table)].toLowerCase() + " table";
                 case SrcCalc: return "calc " + L::u8 ("\xc2\xb7 seed ") + juce::String (proc.value (ids::calcSeed), 3);
-                case SrcFile: return "demo list (import: v0.2)";
+                case SrcFile: return "demo list (import: later)";
                 default: return L::u8 ("not linked \xe2\x86\x92 calc");
             }
         };
@@ -281,20 +389,29 @@ void SaneEditor::paint (juce::Graphics& g)
         g.setColour (L::dim); g.setFont (L::mono (10.0f));
         g.drawText (as[juce::jlimit (0, 2, core)], cStrike.getX() + 90, cStrike.getY() + kPad + 3, cStrike.getWidth() - 90 - kPad, 14, juce::Justification::right, true);
     }
-    // hit
-    L::drawTitle (g, "hit", cHit.getX() + kPad, cHit.getY() + kPad + 3);
+    // hit / output eq
     {
-        auto& rp = proc.engine.report;
-        const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-        const int n = rp.note.load();
-        g.setColour (L::ink); g.setFont (L::mono (10.5f));
-        g.drawText ("last: vel " + juce::String (juce::roundToInt (rp.velocity.load() * 127.0f)) + L::u8 (" \xc2\xb7 ") + names[n % 12] + juce::String (n / 12 - 1)
-                        + L::u8 (" \xc2\xb7 strike ") + juce::String (rp.strikeR.load(), 2),
-                    cHit.getX() + 60, cHit.getY() + kPad + 3, cHit.getWidth() - 60 - kPad, 14, juce::Justification::right, false);
-        g.setColour (L::dim); g.setFont (L::mono (10.0f));
-        g.drawText (L::u8 ("drag \xe2\x96\xa0: pitch drop (below 0 = rising) \xc2\xb7 time \xc2\xb7 length"),
-                    cHit.getX() + kPad, hit.getBottom() + 6, cHit.getWidth() - 2 * kPad, 13, juce::Justification::left, true);
+        g.setColour (L::ink); g.fillRect (cHit.getX() + kPad, cHit.getY() + kPad + 7, 8, 8);
+        if (! eqShown)
+        {
+            auto& rp = proc.engine.report;
+            const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            const int n = rp.note.load();
+            g.setColour (L::ink); g.setFont (L::mono (10.5f));
+            g.drawText ("vel " + juce::String (juce::roundToInt (rp.velocity.load() * 127.0f)) + L::u8 (" \xc2\xb7 ") + names[n % 12] + juce::String (n / 12 - 1)
+                            + L::u8 (" \xc2\xb7 strike ") + juce::String (rp.strikeR.load(), 2),
+                        eqTab.getRight() + 6, cHit.getY() + kPad + 4, cHit.getRight() - kPad - eqTab.getRight() - 6, 14, juce::Justification::right, false);
+            g.setColour (L::dim); g.setFont (L::mono (10.0f));
+            g.drawText (L::u8 ("drag \xe2\x96\xa0: pitch drop (below 0 = rising) \xc2\xb7 time \xc2\xb7 length"),
+                        cHit.getX() + kPad, hit.getBottom() + 3, cHit.getWidth() - 2 * kPad, 13, juce::Justification::left, true);
+        }
     }
+    // modulation
+    L::drawTitle (g, "modulation", cMod.getX() + kPad, cMod.getY() + 6);
+    g.setColour (L::dim); g.setFont (L::mono (10.5f));
+    g.drawText (L::u8 ("drag a chip onto any knob \xc2\xb7 white ring = range"),
+                cMod.getX() + kPad + 140, cMod.getY() + 7, 6 * 82 - 140, 14, juce::Justification::right, true);
+    g.setColour (L::ink); g.fillRect (modEditor.getX() - 9, cMod.getY() + 10, 1, kRow3 - 20); g.fillRect (linkList.getX() - 8, cMod.getY() + 10, 1, kRow3 - 20);
     // keys
     L::drawLabel (g, L::u8 ("tuned \xc2\xb7 12-edo"), { cKeys.getX() + 14, cKeys.getY() + 8, 112, 14 }, juce::Justification::left, L::ink);
     g.setColour (L::dim); g.setFont (L::mono (9.5f));
@@ -303,9 +420,11 @@ void SaneEditor::paint (juce::Graphics& g)
 
 void SaneEditor::timerCallback()
 {
-    // header/cell texts that follow parameters (core hint, loop gain, A/B descriptions, last hit)
+    // header/cell texts that follow parameters (core hint, decay, A/B descriptions, last hit)
     repaint (cLoop.withHeight (60));
-    repaint (cModes.withTrimmedTop (260).withHeight (60));
+    repaint (cModes.withTrimmedTop (srcAChips.getY() - cModes.getY()).withHeight (60));
     repaint (cStrike.withHeight (30));
-    repaint (cHit.withHeight (30));
+    repaint (cHit.withHeight (36));
+    for (auto& c : modChips) c->repaint();
+    if (proc.linksVersion() != seenLinks) { seenLinks = proc.linksVersion(); repaint(); }
 }
