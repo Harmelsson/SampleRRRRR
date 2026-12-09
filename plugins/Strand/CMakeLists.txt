@@ -5,7 +5,7 @@ juce_add_plugin(Strand
     PLUGIN_MANUFACTURER_CODE Prtl      # shared with Seed and Sane; never change after release
     PLUGIN_CODE Strd                   # unique per plugin, never change after release
     PRODUCT_NAME "Strand"
-    VERSION 0.1.0
+    VERSION 0.2.0
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE

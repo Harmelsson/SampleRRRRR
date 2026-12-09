@@ -10,6 +10,7 @@
 #include <iostream>
 #include "PluginProcessor.h"
 #include "StrandAnalysis.h"
+#include "PartialView.h"
 
 using namespace strand;
 
@@ -395,6 +396,246 @@ int main (int argc, char** argv)
         if (wavDir != juce::File()) { auto f = writeWav (src, 44100.0, "strand_demo_source.wav"); f.copyFileTo (wavDir.getChildFile ("0_source.wav")); }
     }
 
+    // ---- 7. v0.2.0: melody detection ------------------------------------------------------------
+    {
+        // The demo voice's real pitch is known (see makeDemoSound): compare frame by frame.
+        auto m = r.proc->getModel();
+        int voicedFrames = 0, good = 0;
+        for (int f = 0; f < m->numFrames; ++f)
+        {
+            const double t = (double) f * m->hop / m->sampleRate;
+            if (t < 0.3 || t > 3.1 || ! m->voiced[(size_t) f]) continue;
+            const double u = t / 3.5;
+            const double semis = 0.35 + 7.3 * (0.5 - 0.5 * std::cos (u * juce::MathConstants<double>::pi)) + 0.25 * std::sin (2.0 * juce::MathConstants<double>::pi * 5.2 * t) * std::min (1.0, t);
+            const double want = std::log2 (110.0 * std::exp2 (semis / 12.0));
+            ++voicedFrames;
+            if (std::abs (m->f0[(size_t) f] - want) * 1200.0 < 35.0) ++good;
+        }
+        const int total = (int) std::round ((3.1 - 0.3) * m->sampleRate / m->hop);
+        check (voicedFrames > total * 8 / 10, "melody: demo voice is found to be pitched (" + juce::String (voicedFrames) + " of " + juce::String (total) + " frames)");
+        check (good > voicedFrames * 95 / 100, "melody: demo voice pitch within 35 cents (" + juce::String (good) + " of " + juce::String (voicedFrames) + ")");
+    }
+
+    const auto harm200 = writeWav (sines ({ { 200.0, 0.3 }, { 400.0, 0.2 }, { 600.0, 0.1 } }, 1.2), 44100.0, "strand_test_h200.wav");
+    r.load (harm200);
+    {
+        auto m = r.proc->getModel();
+        int f = m->numFrames / 2;
+        approx (std::exp2 (m->f0[(size_t) f]), 200.0, 0.5, "melody: 200/400/600 Hz -> fundamental 200");
+
+        // MELODY PEN: a line drawn at 250 Hz over the whole sound moves every partial by 250/200.
+        for (int k = 0; k < m->numFrames; ++k) m->tuneLine[(size_t) k].store (std::log2 (250.0f));
+        r.on();
+        auto y = r.render (1.0);
+        approx (peakHz (y, 9600, 28800, 150, 300), 250.0, 0.4, "melody pen: fundamental follows the drawn line");
+        approx (peakHz (y, 9600, 28800, 650, 850), 750.0, 0.8, "melody pen: overtones move with it (600 -> 750)");
+        r.silence();
+        // Drawn melody 50 % = half way (in pitch). Changed while the note is held (dynamic rule).
+        r.set (ids::loop, 1.0f);
+        r.on();
+        r.render (0.4);
+        r.set (ids::tuneAmt, 50.0f);
+        y = r.render (0.8);
+        approx (peakHz (y, 9600, 24000, 150, 300), std::sqrt (200.0 * 250.0), 0.5, "melody pen at 50 %, changed on a held note");
+        r.silence();
+        r.set (ids::tuneAmt, 100.0f);
+        r.set (ids::loop, 0.0f);
+
+        // State: the drawn line is saved and comes back.
+        juce::MemoryBlock state;
+        r.proc->getStateInformation (state);
+        Rig r2;
+        r2.proc->setStateInformation (state.getData(), (int) state.getSize());
+        r2.settle();
+        approx (std::exp2 (r2.proc->getModel()->tuneAt (r2.proc->getModel()->numFrames / 2)), 250.0, 0.01, "state: drawn melody line restored");
+        for (int k = 0; k < m->numFrames; ++k) m->tuneLine[(size_t) k].store (0.0f);
+
+        // PARTIAL PEN: a drawn 500 Hz partial plays, live on a held note, and is saved.
+        r.set (ids::loop, 1.0f);
+        r.on();
+        r.render (0.3);
+        auto& dp = m->drawn[0];
+        for (int k = 10; k < m->numFrames - 10; ++k) dp.pitch[(size_t) k].store (std::log2 (500.0f));
+        dp.level.store (0.1f);
+        dp.end.store (m->numFrames - 11);
+        dp.start.store (10);
+        m->updateDrawnCentre (0);
+        y = r.render (0.8);
+        float a = 0.0f;
+        approx (peakHz (y, 9600, 24000, 450, 550, &a), 500.0, 0.4, "partial pen: drawn partial sounds (added on a held note)");
+        approx (a, 0.1, 0.02, "partial pen: at its level");
+        // ...and can be snapped like any other: 500 Hz -> B4 493.88.
+        r.set (ids::snap, 1.0f);
+        y = r.render (0.8);
+        approx (peakHz (y, 9600, 24000, 450, 550), 493.883, 0.5, "partial pen: drawn partial snaps to 12-EDO");
+        r.set (ids::snap, 0.0f);
+        r.silence();
+        r.set (ids::loop, 0.0f);
+        m->edits.gain[(size_t) kMaxTracks].store (0.5f);
+        r.proc->getStateInformation (state);
+        Rig r3;
+        r3.proc->setStateInformation (state.getData(), (int) state.getSize());
+        r3.settle();
+        auto m3 = r3.proc->getModel();
+        check (m3->drawn[0].live() && m3->drawn[0].start.load() == 10 && std::abs (std::exp2 (m3->pitchOf (kMaxTracks, 100)) - 500.0) < 0.01, "state: drawn partial restored");
+        approx (m3->edits.gain[(size_t) kMaxTracks].load(), 0.5, 0.001, "state: hand edit of a drawn partial restored");
+        m->edits.gain[(size_t) kMaxTracks].store (1.0f);
+        dp.clear();
+
+        // Sustain pedal: a released key keeps sounding while the pedal is down.
+        r.set (ids::speed, 0.0f);
+        r.set (ids::start, 50.0f);
+        r.on();
+        r.midi.addEvent (juce::MidiMessage::controllerEvent (1, 64, 127), 10);
+        r.midi.addEvent (juce::MidiMessage::noteOff (1, 60), 20);
+        y = r.render (1.0);
+        check (rms (y, 40000, 4000) > 0.05f, "sustain pedal holds a released note");
+        r.midi.addEvent (juce::MidiMessage::controllerEvent (1, 64, 0), 0);
+        y = r.render (1.0);
+        check (rms (y, 40000, 4000) < 1.0e-4f, "pedal up releases it");
+        r.silence();
+        r.set (ids::speed, 100.0f);
+        r.set (ids::start, 0.0f);
+    }
+
+    // MELODY % : two notes (200 Hz, then 300 Hz, each with overtones). 0 % = both on one pitch.
+    {
+        std::vector<float> x ((size_t) (1.6 * 44100.0), 0.0f);
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            const double t = (double) i / 44100.0, f = t < 0.8 ? 200.0 : 300.0;
+            for (int h = 1; h <= 3; ++h) x[i] += (float) (0.3 / h * std::sin (2.0 * juce::MathConstants<double>::pi * f * h * t));
+        }
+        const auto twoNotes = writeWav (x, 44100.0, "strand_test_two.wav");
+        r.load (twoNotes);
+        r.set (ids::melody, 0.0f);
+        r.on();
+        auto y = r.render (1.6);
+        const double p1 = peakHz (y, 4800, 24000, 150, 400), p2 = peakHz (y, 48000, 24000, 150, 400);
+        check (std::abs (std::log2 (p1 / p2)) * 1200.0 < 15.0, "melody 0 %: both notes on one pitch (" + juce::String (p1, 1) + " / " + juce::String (p2, 1) + " Hz)");
+        r.silence();
+        r.set (ids::melody, -100.0f);
+        r.on();
+        y = r.render (1.6);
+        const double q1 = peakHz (y, 4800, 24000, 100, 500), q2 = peakHz (y, 48000, 24000, 100, 500);
+        check (q1 > q2 * 1.3, "melody -100 %: the melody goes the other way (" + juce::String (q1, 1) + " then " + juce::String (q2, 1) + " Hz)");
+        r.silence();
+        r.set (ids::melody, 100.0f);
+        twoNotes.deleteFile();
+    }
+
+    // ---- 8. v0.2.0: scales ------------------------------------------------------------------------
+    {
+        // THE MELODY snap: only the fundamental is snapped (230 -> A#3 233.08), the overtones keep
+        // their exact ratios (690 -> 699.25, not to the nearest note F5 698.46).
+        const auto h230 = writeWav (sines ({ { 230.0, 0.3 }, { 460.0, 0.2 }, { 690.0, 0.1 } }, 1.2), 44100.0, "strand_test_h230.wav");
+        r.load (h230);
+        r.set (ids::snap, 1.0f);
+        r.set (ids::snapWhat, 1.0f);
+        r.on();
+        auto y = r.render (1.0);
+        approx (peakHz (y, 9600, 28800, 150, 300), 233.082, 0.3, "melody snap: fundamental on A#3");
+        approx (peakHz (y, 9600, 28800, 650, 750), 3.0 * 233.082, 0.3, "melody snap: overtone moves with it (stays harmonic)");
+        r.silence();
+        r.set (ids::snapWhat, 0.0f);
+        r.on();
+        y = r.render (1.0);
+        approx (peakHz (y, 9600, 28800, 650, 750), 698.456, 0.3, "every-overtone snap: overtone on its own nearest note");
+        r.silence();
+        h230.deleteFile();
+
+        // Harmonics of the voice: slightly-off overtones are pulled onto exact multiples of the melody.
+        const auto off = writeWav (sines ({ { 200.0, 0.3 }, { 405.0, 0.2 }, { 590.0, 0.1 } }, 1.2), 44100.0, "strand_test_off.wav");
+        r.load (off);
+        r.set (ids::scale, (float) gridHarmVoice);
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            r.set (ids::snapMode, (float) mode);
+            r.on();
+            y = r.render (1.0);
+            approx (peakHz (y, 9600, 28800, 350, 450), 400.0, 0.4, juce::String ("harmonics of the voice (mode ") + juce::String (mode) + "): 405 -> 400");
+            approx (peakHz (y, 9600, 28800, 550, 650), 600.0, 0.5, juce::String ("harmonics of the voice (mode ") + juce::String (mode) + "): 590 -> 600");
+            r.silence();
+        }
+        off.deleteFile();
+
+        // Harmonics of the key: at the root key C5 (261.63 Hz), 255 -> 261.63 and 530 -> 523.25.
+        const auto nearC = writeWav (sines ({ { 255.0, 0.3 }, { 530.0, 0.2 } }, 1.2), 44100.0, "strand_test_nearc.wav");
+        r.load (nearC);
+        r.set (ids::scale, (float) gridHarmKey);
+        r.on();
+        y = r.render (1.0);
+        approx (peakHz (y, 9600, 28800, 200, 300), 261.626, 0.3, "harmonics of the key: 255 -> C5");
+        approx (peakHz (y, 9600, 28800, 480, 580), 523.251, 0.4, "harmonics of the key: 530 -> 2 x C5");
+        r.silence();
+        nearC.deleteFile();
+
+        // Scala: a 3-note just scale (5/4, 3/2, 2/1). 1000 Hz -> nearest = 2 x C5 (1046.5).
+        r.load (threeSines);
+        check (r.proc->setScala ("! test.scl\nJust triad\n3\n5/4\n3/2\n2/1\n", "triad"), "scala: scale accepted");
+        check (! r.proc->setScala ("garbage", "x"), "scala: garbage refused");
+        r.set (ids::scale, (float) gridScala);
+        r.on();
+        y = r.render (1.0);
+        approx (peakHz (y, 9600, 28800, 800, 1200), 1046.502, 0.5, "scala snap: 1000 -> 2/1 above C5");
+        approx (peakHz (y, 9600, 28800, 150, 280), 261.626 * 0.75, 0.3, "scala snap: 220 -> 3/2 below C5 (196.2)");
+        r.silence();
+        // One key = one scale note: key +1 = 5/4 up (snap off, 220 -> 275).
+        r.set (ids::snap, 0.0f);
+        r.on (61);
+        y = r.render (1.0);
+        approx (peakHz (y, 9600, 28800, 240, 300), 275.0, 0.4, "scala keyboard: one key = one scale note");
+        r.silence();
+        juce::MemoryBlock state;
+        r.proc->getStateInformation (state);
+        Rig r2;
+        r2.proc->setStateInformation (state.getData(), (int) state.getSize());
+        r2.settle();
+        check (r2.proc->scalaName() == "triad", "state: scala scale restored");
+        r.set (ids::scale, (float) gridEdo);
+    }
+
+    // ---- 9. saving while a file is still being analysed keeps the new file ---------------------------
+    {
+        const auto longFile = writeWav (sines ({ { 220.0, 0.2 }, { 440.0, 0.1 } }, 20.0), 44100.0, "strand_test_long.wav");
+        r.proc->loadFile (longFile);
+        juce::MemoryBlock state;
+        r.proc->getStateInformation (state);
+        auto xml = juce::AudioProcessor::getXmlFromBinary (state.getData(), (int) state.getSize());
+        check (xml != nullptr && xml->getStringAttribute ("file") == longFile.getFullPathName(), "state saved during analysis names the new file");
+        r.settle();
+        longFile.deleteFile();
+    }
+
+    // ---- 10. v0.2.0 on the demo voice: no NaN, sane levels ---------------------------------------------
+    {
+        r.proc->loadDemo();
+        r.settle();
+        struct Case { const char* name; std::function<void()> setup; };
+        const Case cases[] = {
+            { "8_harmonics_of_voice.wav", [&] { r.set (ids::snap, 1.0f); r.set (ids::scale, (float) gridHarmVoice); } },
+            { "9_harmonics_of_key_A3.wav", [&] { r.set (ids::scale, (float) gridHarmKey); } },
+            { "10_melody_snap_12edo.wav", [&] { r.set (ids::scale, (float) gridEdo); r.set (ids::snapWhat, 1.0f); } },
+            { "11_melody_flat.wav", [&] { r.set (ids::snap, 0.0f); r.set (ids::snapWhat, 0.0f); r.set (ids::melody, 0.0f); } },
+            { "12_melody_upside_down.wav", [&] { r.set (ids::melody, -100.0f); } },
+        };
+        for (const auto& c : cases)
+        {
+            c.setup();
+            r.on (juce::String (c.name).contains ("key") ? 57 : 60);
+            std::vector<float> right;
+            auto y = r.render (3.8, &right);
+            float peak = 0.0f;
+            check (allFinite (y, &peak) && allFinite (right), juce::String (c.name) + ": no NaN");
+            check (peak <= pvst::SafetyStage::kCeiling + 1.0e-4f, juce::String (c.name) + ": below the safety ceiling");
+            const float e = rms (y, 24000, 96000);
+            check (e > 0.02f && e < 0.5f, juce::String (c.name) + ": level in range (" + juce::String (e, 3) + ")");
+            if (wavDir != juce::File()) saveWav (wavDir, c.name, y, right);
+            r.silence();
+        }
+        r.set (ids::melody, 100.0f);
+    }
+
     // --render in.wav outdir : original + snapped renders of any file (for listening / numpy).
     for (int i = 1; i + 2 < argc; ++i)
         if (juce::String (argv[i]) == "--render")
@@ -405,6 +646,14 @@ int main (int argc, char** argv)
             std::cout << "render: " << m->name << ": " << m->lengthSeconds() << " s, " << m->tracks.size() << " partials, base "
                       << std::exp2 (m->basePitch) << " Hz, analysed in " << (juce::Time::getMillisecondCounterHiRes() - t0) << " ms" << std::endl;
             const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile (argv[i + 2]);
+            {
+                // The detected melody, for comparing with other pitch trackers: time, Hz, clear (1/0).
+                dir.createDirectory();
+                juce::String csv;
+                for (int f = 0; f < m->numFrames; ++f)
+                    csv << juce::String ((double) f * m->hop / m->sampleRate, 4) << ',' << juce::String (std::exp2 (m->f0[(size_t) f]), 2) << ',' << (int) m->voiced[(size_t) f] << '\n';
+                dir.getChildFile ("f0.csv").replaceWithText (csv);
+            }
             for (int k = 0; k < 3; ++k)
             {
                 r.set (ids::snap, k > 0 ? 1.0f : 0.0f);
@@ -438,10 +687,28 @@ int main (int argc, char** argv)
 
     if (snapshot.isNotEmpty())
     {
+        r.proc->loadDemo();
+        r.settle();
+        {
+            // Show the v0.2.0 pens in the picture: a drawn melody line (a wavy tune over the middle)
+            // and one drawn partial.
+            auto m = r.proc->getModel();
+            for (int f = m->numFrames / 4; f < m->numFrames * 3 / 4; ++f)
+                m->tuneLine[(size_t) f].store (m->f0[(size_t) f] + 0.12f * std::sin ((float) f * 0.02f));
+            auto& dp = m->drawn[0];
+            for (int f = 40; f < m->numFrames - 60; ++f) dp.pitch[(size_t) f].store (std::log2 (1500.0f) + 0.3f * std::sin ((float) f * 0.01f));
+            dp.level.store (0.05f); dp.end.store (m->numFrames - 61); dp.start.store (40);
+            m->updateDrawnCentre (0);
+        }
         r.set (ids::snap, 1.0f);
         r.on();
         r.render (1.2);
         std::unique_ptr<juce::AudioProcessorEditor> ed (r.proc->createEditor());
+        // --snapshot-pen: show the MELODY PEN tool (detected melody dotted).
+        for (int i = 1; i < argc; ++i)
+            if (juce::String (argv[i]) == "--snapshot-pen")
+                for (auto* c : ed->getChildren())
+                    if (auto* pv = dynamic_cast<PartialView*> (c)) pv->setTool (PartialView::Tool::melodyPen);
         for (int k = 0; k < 20; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
         auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
         auto f = juce::File::getCurrentWorkingDirectory().getChildFile (snapshot);
@@ -452,6 +719,7 @@ int main (int argc, char** argv)
     }
 
     threeSines.deleteFile();
+    harm200.deleteFile();
     std::cout << checks << " checks, " << (failures == 0 ? juce::String ("ALL PASSED") : juce::String (failures) + " FAILED") << std::endl;
     return failures;
 }

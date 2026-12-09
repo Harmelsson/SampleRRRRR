@@ -5,7 +5,7 @@ using namespace strand;
 
 namespace
 {
-constexpr int kW = 1120, kH = 730, kPad = 12, kHeader = 46, kSelBar = 30, kRowH = 49;
+constexpr int kW = 1180, kH = 790, kPad = 12, kHeader = 46, kSelBar = 30, kRowH = 49;
 }
 
 pvst::ScrubBox& StrandEditor::box (const char* id, const juce::String& label, int intDigits, int decimals, double step,
@@ -47,6 +47,18 @@ StrandEditor::StrandEditor (StrandProcessor& p) : AudioProcessorEditor (p), proc
     };
     for (auto* b : { &loadBtn, &demoBtn, &playBtn, &snapBtn }) addAndMakeVisible (b);
 
+    // ---- tools (v0.2.0) ------------------------------------------------------------------------
+    selectTool.setTooltip ("SELECT: click / drag the partials to select, move, make louder or quieter (the normal mode).");
+    melodyTool.setTooltip ("MELODY PEN: draw the melody you want, right over the picture. The dotted line is the melody that was sung; "
+                           "the whole sound follows your line (every overtone moves together, so it stays the same voice). "
+                           "Right-drag (or Alt-drag) erases. DRAWN MELODY % fades between the sung and your drawn melody.");
+    partialTool.setTooltip ("PARTIAL PEN: draw a brand-new overtone (a pure sine) anywhere, as long and as curvy as you like. "
+                            "It plays at once and can be selected, moved, muted and snapped like the detected ones. RESET deletes it.");
+    selectTool.onClick = [this] { setTool (PartialView::Tool::select); };
+    melodyTool.onClick = [this] { setTool (PartialView::Tool::melodyPen); };
+    partialTool.onClick = [this] { setTool (PartialView::Tool::partialPen); };
+    for (auto* b : { &selectTool, &melodyTool, &partialTool }) addAndMakeVisible (b);
+
     // ---- selection bar ---------------------------------------------------------------------
     muteBtn.setTooltip ("Mute / unmute the selected partials (also: double-click a partial).");
     muteBtn.onClick = [this] { view.toggleFlagOnSelection (Edits::mute); };
@@ -70,14 +82,56 @@ StrandEditor::StrandEditor (StrandProcessor& p) : AudioProcessorEditor (p), proc
 
     // ---- snap row ----------------------------------------------------------------------------
     box (ids::snapAmt, "Amount %", 3, 1, 5.0, "How far the partials are pulled onto the scale. 100 = exactly on the notes, 50 = half way, 0 = as recorded.", snapRow);
+    scaleChoice = std::make_unique<pvst::ChoiceBox> (proc.param (ids::scale), "Scale", juce::StringArray { "Equal steps", "Scala file", "Harmonics of the voice", "Harmonics of the key" });
+    scaleChoice->setTooltip ("What the snap pulls onto.\n"
+                             "EQUAL STEPS: STEPS / OCTAVE equal notes per octave (12 = piano).\n"
+                             "SCALA FILE: any scale from a .scl file (LOAD .SCL). Seed can export its scales as .scl, so this is how a Seed scale gets into Strand. One key = one scale note.\n"
+                             "HARMONICS OF THE VOICE: every overtone is pulled onto a whole-number multiple of the sound's own melody, moment by moment: rough or noisy sounds become pure and organ-like.\n"
+                             "HARMONICS OF THE KEY: every overtone is pulled onto the overtones of the key you play: any sound turns into that note.");
+    addAndMakeVisible (*scaleChoice);
+    box (ids::edo, "Steps / octave", 2, 0, 1.0, "EQUAL STEPS scale: how many equal steps per octave. 12 = normal piano tuning. Try 5, 7, 19, 24, 31... The grid in the picture follows. The keyboard plays one step per key.", snapRow);
+    sclBtn.setTooltip ("Load a Scala scale (.scl) and switch SCALE to it. Thousands of scales: huygens-fokker.org/scala. Seed's EXPORT .SCL makes one from a Seed scale.");
+    sclBtn.onClick = [this]
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Choose a Scala scale", juce::File(), "*.scl");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (! f.existsAsFile()) return;
+            if (proc.setScala (f.loadFileAsString(), f.getFileNameWithoutExtension()))
+            {
+                auto& prm = proc.param (ids::scale);
+                prm.beginChangeGesture();
+                prm.setValueNotifyingHost (prm.convertTo0to1 ((float) gridScala));
+                prm.endChangeGesture();
+            }
+            else
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Strand", "That file is not a usable Scala scale.");
+        });
+    };
+    addAndMakeVisible (sclBtn);
+    whatChoice = std::make_unique<pvst::SegmentedChoice> (proc.param (ids::snapWhat), "What snaps", juce::StringArray { "Every overtone", "The melody" });
+    whatChoice->setTooltip ("EVERY OVERTONE: each partial is snapped on its own (the weird one: the timbre itself gets tuned, voices turn into chords and bells).\n"
+                            "THE MELODY: only the voice's fundamental is snapped and all its overtones move with it: a classic auto-tune that keeps the voice natural. "
+                            "Works together with the MELODY PEN (draw roughly, the snap makes it exact).");
+    addAndMakeVisible (*whatChoice);
+
+    // ---- feel row ------------------------------------------------------------------------------
     modeChoice = std::make_unique<pvst::SegmentedChoice> (proc.param (ids::snapMode), "How to snap", juce::StringArray { "Whole partial", "Every moment" });
     modeChoice->setTooltip ("WHOLE PARTIAL: each partial is shifted as one piece so that its average lands on a note; its slides and vibrato stay (see KEEP MOTION).\n"
-                            "EVERY MOMENT: each partial is forced onto the nearest note at every instant, so slides become stairs (hard auto-tune, but for every overtone separately).");
+                            "EVERY MOMENT: each partial is forced onto the nearest note at every instant, so slides become stairs (hard auto-tune, but for every overtone separately).\n"
+                            "(WHAT SNAPS = THE MELODY always snaps moment by moment; GLIDE sets how hard.)");
     addAndMakeVisible (*modeChoice);
-    box (ids::edo, "Steps / octave", 2, 0, 1.0, "The scale: how many equal steps per octave. 12 = normal piano tuning. Try 5, 7, 19, 24, 31... The grid in the picture follows. The keyboard plays one step per key.", snapRow);
-    box (ids::glide, "Glide ms", 3, 1, 5.0, "EVERY MOMENT mode: how quickly a partial moves when it changes to another note. 0 = hard steps, higher = it slides.", snapRow);
-    box (ids::motion, "Keep motion %", 3, 1, 5.0, "WHOLE PARTIAL mode: how much of each partial's own movement (slides, vibrato) is kept. 0 = every partial becomes a perfectly flat line on its note.", snapRow);
-    box (ids::spread, "Spread %", 3, 1, 5.0, "Distance between the partials. 100 = as recorded. Below 100 squeezes the overtones together, above 100 pulls them apart (around the sound's lowest tone). With SNAP on, the result still lands on the scale.", snapRow);
+    box (ids::glide, "Glide ms", 3, 1, 5.0, "EVERY MOMENT mode (and THE MELODY): how quickly a partial moves when it changes to another note. 0 = hard steps (robot), higher = it slides.", feelRow);
+    box (ids::motion, "Keep motion %", 3, 1, 5.0, "WHOLE PARTIAL mode: how much of each partial's own movement (slides, vibrato) is kept. 0 = every partial becomes a perfectly flat line on its note.", feelRow);
+    box (ids::spread, "Spread %", 3, 1, 5.0, "Distance between the partials. 100 = as recorded. Below 100 squeezes the overtones together, above 100 pulls them apart (around the sound's lowest tone). With SNAP on, the result still lands on the scale.", feelRow);
+    box (ids::melody, "Melody %", 3, 1, 5.0, "Size of the melody's moves. 100 = as sung, 0 = one flat pitch (monotone robot), 200 = every interval twice as big, negative = the melody upside down. The voice's own timbre stays.", feelRow);
+    box (ids::tuneAmt, "Drawn melody %", 3, 1, 5.0, "How much the MELODY PEN line is followed. 100 = exactly your drawn line, 0 = the sung melody, in between = part way. Automate it to morph between the two.", feelRow);
+    clearLineBtn.setTooltip ("Erase the whole drawn melody line (the sound goes back to its own melody).");
+    clearLineBtn.onClick = [this] { view.clearMelodyLine(); };
+    clearDrawnBtn.setTooltip ("Delete every partial drawn with the PARTIAL PEN.");
+    clearDrawnBtn.onClick = [this] { view.deleteDrawnPartials(); };
+    for (auto* b : { &clearLineBtn, &clearDrawnBtn }) addAndMakeVisible (b);
 
     // ---- sampler row -----------------------------------------------------------------------
     box (ids::start, "Start %", 3, 2, 1.0, "Where playback starts (also: drag the left handle above the picture). With SPEED 0 this is the frozen moment: move it to scrub through the sound.", samplerRow);
@@ -96,8 +150,20 @@ StrandEditor::StrandEditor (StrandProcessor& p) : AudioProcessorEditor (p), proc
     box (ids::gain, "Gain dB", 2, 1, 1.0, "Output level. (A safety limiter at -1 dB is always on.)", samplerRow);
 
     setSize (kW, kH);
+    setTool (PartialView::Tool::select);
     startTimerHz (20);
     timerCallback();
+}
+
+void StrandEditor::setTool (PartialView::Tool t)
+{
+    view.setTool (t);
+    view.setMouseCursor (t == PartialView::Tool::select ? juce::MouseCursor::NormalCursor : juce::MouseCursor::CrosshairCursor);
+    selectTool.setActive (t == PartialView::Tool::select);
+    melodyTool.setActive (t == PartialView::Tool::melodyPen);
+    partialTool.setActive (t == PartialView::Tool::partialPen);
+    selectionLine = view.selectionText();
+    repaint();
 }
 
 StrandEditor::~StrandEditor() { setPlaying (false); }
@@ -131,7 +197,15 @@ void StrandEditor::timerCallback()
 
     const bool snapOn = proc.value (ids::snap) > 0.5f;
     snapBtn.setActive (snapOn);
-    snapBtn.setText ((snapOn ? "SNAPPED TO " : "SNAP TO ") + juce::String ((int) proc.value (ids::edo)) + "-EDO");
+    juce::String target;
+    switch ((int) proc.value (ids::scale))
+    {
+        case gridScala:     target = proc.scalaName().isNotEmpty() ? proc.scalaName().toUpperCase() : juce::String ((int) proc.value (ids::edo)) + "-EDO (NO .SCL)"; break;
+        case gridHarmVoice: target = "HARMONICS"; break;
+        case gridHarmKey:   target = "KEY HARMONICS"; break;
+        default:            target = juce::String ((int) proc.value (ids::edo)) + "-EDO"; break;
+    }
+    snapBtn.setText ((snapOn ? "SNAPPED TO " : "SNAP TO ") + target);
 
     // The PLAY button pops back up when the sound has run to its end.
     if (playing && ++playTicks > 6 && proc.engine.uiPlayhead.load() < 0.0f) setPlaying (false);
@@ -160,7 +234,7 @@ void StrandEditor::paint (juce::Graphics& g)
     g.drawText ("STRAND", kPad, 8, 150, 30, juce::Justification::centredLeft);
     g.setColour (th::dim());
     g.setFont (th::sans (13.0f));
-    g.drawText (headerText, 150, 8, loadBtn.getX() - 160, 30, juce::Justification::centredLeft);
+    g.drawFittedText (headerText, 150, 8, selectTool.getX() - 160, 30, juce::Justification::centredLeft, 1, 0.8f);
 
     // Selection line (left of the selection buttons).
     g.setColour (th::text());
@@ -169,6 +243,7 @@ void StrandEditor::paint (juce::Graphics& g)
 
     // Row titles.
     th::drawSectionTitle (g, "Snap", { kPad, snapBtn.getY() - 2, 80, 14 });
+    th::drawSectionTitle (g, "Feel", { kPad, modeChoice->getY() - 2, 80, 14 });
     th::drawSectionTitle (g, "Sampler", { kPad, loopToggle->getY() - 2, 80, 14 });
 
     g.setColour (th::mix (0.42f));
@@ -195,7 +270,10 @@ void StrandEditor::resized()
     auto header = r.removeFromTop (kHeader).reduced (0, 9);
     playBtn.setBounds (header.removeFromRight (90)); header.removeFromRight (6);
     demoBtn.setBounds (header.removeFromRight (110)); header.removeFromRight (6);
-    loadBtn.setBounds (header.removeFromRight (120));
+    loadBtn.setBounds (header.removeFromRight (120)); header.removeFromRight (22);
+    partialTool.setBounds (header.removeFromRight (104)); header.removeFromRight (4);
+    melodyTool.setBounds (header.removeFromRight (104)); header.removeFromRight (4);
+    selectTool.setBounds (header.removeFromRight (74));
 
     auto bottom = r.removeFromBottom (18);
     juce::ignoreUnused (bottom);
@@ -203,13 +281,23 @@ void StrandEditor::resized()
     // Two control rows at the bottom.
     auto place = [] (juce::Rectangle<int>& row, juce::Component& c, int w) { c.setBounds (row.removeFromLeft (w)); row.removeFromLeft (11); };
     auto samplerArea = r.removeFromBottom (kRowH); r.removeFromBottom (8);
+    auto feelArea = r.removeFromBottom (kRowH); r.removeFromBottom (8);
     auto snapArea = r.removeFromBottom (kRowH); r.removeFromBottom (10);
 
     snapArea.removeFromLeft (76);
-    snapBtn.setBounds (snapArea.removeFromLeft (190).withTrimmedTop (4)); snapArea.removeFromLeft (18);
+    snapBtn.setBounds (snapArea.removeFromLeft (230).withTrimmedTop (4)); snapArea.removeFromLeft (18);
     place (snapArea, *snapRow[0], snapRow[0]->preferredWidth());            // amount
-    place (snapArea, *modeChoice, 230);
-    for (size_t i = 1; i < snapRow.size(); ++i) place (snapArea, *snapRow[i], juce::jmax (snapRow[i]->preferredWidth(), 92));
+    place (snapArea, *scaleChoice, 200);
+    place (snapArea, *snapRow[1], juce::jmax (snapRow[1]->preferredWidth(), 92)); // steps / octave
+    sclBtn.setBounds (snapArea.removeFromLeft (92).withTrimmedTop (20)); snapArea.removeFromLeft (18);
+    place (snapArea, *whatChoice, 240);
+
+    feelArea.removeFromLeft (76);
+    place (feelArea, *modeChoice, 230);
+    for (auto* b : feelRow) place (feelArea, *b, juce::jmax (b->preferredWidth(), 92));
+    feelArea.removeFromLeft (8);
+    clearLineBtn.setBounds (feelArea.removeFromLeft (140).withTrimmedTop (20)); feelArea.removeFromLeft (6);
+    clearDrawnBtn.setBounds (feelArea.removeFromLeft (110).withTrimmedTop (20));
 
     samplerArea.removeFromLeft (76);
     place (samplerArea, *samplerRow[0], samplerRow[0]->preferredWidth());   // start

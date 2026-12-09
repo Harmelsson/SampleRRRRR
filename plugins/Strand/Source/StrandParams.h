@@ -4,7 +4,7 @@
 
 namespace strand
 {
-inline constexpr const char* kVersion = "0.1.0";
+inline constexpr const char* kVersion = "0.2.0";
 
 namespace ids
 {
@@ -26,6 +26,11 @@ namespace ids
     inline constexpr const char* attack = "attack";     // ms
     inline constexpr const char* release = "release";   // ms
     inline constexpr const char* gain = "gain";         // dB
+    // v0.2.0
+    inline constexpr const char* scale = "scale";       // GridKind: EDO / Scala file / harmonics of the voice / of the key
+    inline constexpr const char* snapWhat = "snapWhat"; // 0 every overtone, 1 the melody (whole voice)
+    inline constexpr const char* tuneAmt = "tuneAmt";   // % how much the drawn melody line is followed
+    inline constexpr const char* melody = "melody";     // % size of the melody's intervals (100 = as sung)
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

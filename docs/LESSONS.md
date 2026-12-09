@@ -151,3 +151,10 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - **Don't name a test helper `near`** (or `far`): Windows headers define them as macros.
 - **Handing a big object to the audio thread:** the audio thread only swaps `shared_ptr`s under a try-lock
   (`StrandProcessor::processBlock`); allocation and freeing happen on the analysis / UI threads.
+- **Hosts ask for the state right after restoring it** (2026-12-08): if loading is asynchronous, `getStateInformation`
+  must save what was REQUESTED while the load is pending, or a save straight after opening loses the file + edits.
+- **Pitch detection from partials** (2026-12-08): a frame with ONE partial is "perfectly harmonic" → breaths/clicks
+  become notes. Require a pitched run of >= ~25 ms. Pick the highest candidate close to the best score (lower octaves
+  explain the same harmonics). Pivot anything "around the melody" on the median f0, not on the lowest partial.
+- **Snapping onto non-uniform grids** (2026-12-08): map pitch to a continuous step number (linear in pitch between
+  neighbouring notes); then rounding = nearest note and one hysteresis threshold works for EDO, Scala and harmonics.

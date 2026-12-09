@@ -38,6 +38,14 @@ struct EngineParams
     float width = 0.0f;     // 0..1
     float attackMs = 5.0f, releaseMs = 80.0f;
     float gainDb = 0.0f;
+    // v0.2.0
+    int   grid = gridEdo;                       // GridKind
+    std::array<float, kMaxScaleNotes> scl {};   // gridScala: one period, octaves, scl[0] = 0
+    int   sclCount = 0;
+    float sclPeriod = 1.0f;
+    int   snapWhat = 0;                         // 0 = every overtone on its own, 1 = the melody (whole voice moves)
+    float tuneAmt = 1.0f;                       // Drawn tune, 0..1
+    float melody = 1.0f;                        // Melody %, /100
 };
 
 class Engine
@@ -77,6 +85,8 @@ public:
         // position's list), so no click.
         pick->active = true;
         pick->releasing = false;
+        pick->sustained = false;
+        pick->melState.valid = false;
         pick->note = note;
         pick->velocity = 0.25f + 0.75f * velocity;
         pick->age = ++ageCounter;
@@ -90,7 +100,21 @@ public:
 
     void noteOff (int note)
     {
-        for (auto& v : voices) if (v.active && v.note == note) v.releasing = true;
+        for (auto& v : voices)
+            if (v.active && v.note == note)
+            {
+                if (sustainDown) v.sustained = true; // the sustain pedal holds it
+                else v.releasing = true;
+            }
+    }
+
+    /// Sustain pedal (MIDI CC 64): while down, released keys keep sounding.
+    void setSustain (bool down)
+    {
+        sustainDown = down;
+        if (! down)
+            for (auto& v : voices)
+                if (v.active && v.sustained) { v.sustained = false; v.releasing = true; }
     }
 
     void allNotesOff (bool immediately = false)
@@ -125,7 +149,7 @@ public:
 private:
     struct Voice
     {
-        bool active = false, releasing = false, ended = false;
+        bool active = false, releasing = false, ended = false, sustained = false;
         int note = 60;
         float velocity = 1.0f;
         unsigned age = 0;
@@ -134,6 +158,7 @@ private:
         // Per partial (index = track number).
         std::vector<float> c, s, lastAmp, lastW;
         std::vector<StepState> step;
+        StepState melState; // the melody's note (snap mode "The melody")
         std::vector<unsigned> stamp;
         std::vector<std::uint16_t> activeList, nextList;
         unsigned counter = 1;
@@ -144,16 +169,17 @@ private:
 
         void allocate()
         {
-            c.assign (kMaxTracks, 1.0f); s.assign (kMaxTracks, 0.0f);
-            lastAmp.assign (kMaxTracks, 0.0f); lastW.assign (kMaxTracks, 0.0f);
-            step.assign (kMaxTracks, {});
-            stamp.assign (kMaxTracks, 0u);
-            activeList.clear(); activeList.reserve (kMaxTracks);
-            nextList.clear(); nextList.reserve (kMaxTracks);
+            c.assign (kMaxSlots, 1.0f); s.assign (kMaxSlots, 0.0f);
+            lastAmp.assign (kMaxSlots, 0.0f); lastW.assign (kMaxSlots, 0.0f);
+            step.assign (kMaxSlots, {});
+            stamp.assign (kMaxSlots, 0u);
+            activeList.clear(); activeList.reserve (kMaxSlots);
+            nextList.clear(); nextList.reserve (kMaxSlots);
         }
         void hardReset()
         {
-            active = releasing = ended = false;
+            active = releasing = ended = sustained = false;
+            melState.valid = false;
             env = 0.0f;
             std::fill (lastAmp.begin(), lastAmp.end(), 0.0f);
             std::fill (stamp.begin(), stamp.end(), 0u);
@@ -202,6 +228,16 @@ private:
         t.spread = spreadSm;
         t.pivot = m.basePitch;
         t.glideCoef = glideCoefFor (params.glideMs, (double) len / sr);
+        t.grid = params.grid;
+        t.scl = params.scl.data();
+        t.sclCount = std::clamp (params.sclCount, 0, kMaxScaleNotes);
+        t.sclPeriod = params.sclPeriod;
+        tuneAmtSm += (params.tuneAmt - tuneAmtSm) * sm;
+        melodySm += (params.melody - melodySm) * sm;
+        const MelodySettings ms { tuneAmtSm, melodySm };
+        // "The melody" mode: the voice's fundamental is snapped and every partial moves with it.
+        // Drawn partials have no melody, so they always snap one by one.
+        const bool melodySnap = params.snapWhat == 1;
 
         const double framesPerSample = m.sampleRate / ((double) m.hop * sr); // at speed 1
         const float a = regionStart(), b = regionEnd();
@@ -245,9 +281,27 @@ private:
             // ---- partials at this position -----------------------------------------------------
             const int f0 = std::clamp ((int) v.pos, 0, m.numFrames - 2);
             const float frac = (float) std::clamp (v.pos - f0, 0.0, 1.0);
-            t.transpose = ((float) (v.note - params.rootKey)) / (float) t.edo + (params.tuneSemis + bendSemis) / 12.0f;
+            t.transpose = keyTranspose (v.note - params.rootKey, t) + (params.tuneSemis + bendSemis) / 12.0f;
             ++v.counter;
             v.nextList.clear();
+
+            // ---- the melody at this position (moves every recorded partial together) --------------
+            const float mDet = m.f0At (f0) + (m.f0At (f0 + 1) - m.f0At (f0)) * frac;
+            const float mWant = melodyTarget (m, f0, ms) + (melodyTarget (m, f0 + 1, ms) - melodyTarget (m, f0, ms)) * frac;
+            const float voiceShift = mWant - mDet;   // octaves, added to every recorded partial
+            const float melPre = prePitch (mWant, 0.0f, t);
+            // Harmonic grids: the fundamental the overtones are pulled onto.
+            if (t.grid == gridHarmVoice) t.harmRoot = melPre;
+            else if (t.grid == gridHarmKey) t.harmRoot = std::log2 (440.0f) + ((float) (v.note - 69) + params.tuneSemis + bendSemis) / 12.0f;
+            float melSnapShift = 0.0f;
+            if (melodySnap)
+            {
+                Tuning tm = t;
+                tm.mode = 1; // the melody is always snapped moment by moment (GLIDE smooths the steps)
+                melSnapShift = tunedPitch (melPre, melPre, false, tm, v.melState) - melPre;
+            }
+            else
+                v.melState.valid = false;
 
             for (int q = m.frameOffsets[(size_t) f0]; q < m.frameOffsets[(size_t) f0 + 1]; ++q)
             {
@@ -260,19 +314,38 @@ private:
                 float amp = tr.ampAt (f0) + (tr.ampAt (f0 + 1) - tr.ampAt (f0)) * frac;
                 amp *= (flags & Edits::mute) ? 0.0f : m.edits.gain[ui].load (std::memory_order_relaxed);
 
-                const float raw = tr.pitchAt (f0) + (tr.pitchAt (f0 + 1) - tr.pitchAt (f0)) * frac;
+                const float raw = tr.pitchAt (f0) + (tr.pitchAt (f0 + 1) - tr.pitchAt (f0)) * frac + voiceShift;
                 const float off = m.edits.offset[ui].load (std::memory_order_relaxed);
                 const float pre = prePitch (raw, off, t);
-                const float centrePre = prePitch (tr.centre, off, t);
+                const float centrePre = prePitch (tr.centre + voiceShift, off, t);
                 if (v.lastAmp[ui] <= 0.0f) v.step[ui].valid = false; // a new start: no glide from an old note
-                const float pitch = tunedPitch (pre, centrePre, (flags & Edits::noSnap) != 0, t, v.step[ui]);
-                float w = std::exp2 (pitch) * wPerHz;
-                if (w > nyquistW || w < 1.0e-4f) { amp = 0.0f; w = std::min (w, nyquistW); }
+                const bool excluded = (flags & Edits::noSnap) != 0;
+                const float pitch = melodySnap ? (excluded ? pre : pre + melSnapShift)
+                                               : tunedPitch (pre, centrePre, excluded, t, v.step[ui]);
+                playPartial (v, ui, pitch, amp, tr.phase0, tr.bus, wPerHz, nyquistW, len);
+            }
 
-                if (amp <= 0.0f && v.lastAmp[ui] <= 0.0f) continue;
-                if (v.lastAmp[ui] <= 0.0f) { v.c[ui] = std::cos (tr.phase0); v.s[ui] = std::sin (tr.phase0); }
-                runOsc (v, ui, w, amp, tr.bus == 0 ? busA : busB, len);
-                if (amp > 0.0f) v.nextList.push_back ((std::uint16_t) i);
+            // ---- hand-drawn partials (PARTIAL PEN) --------------------------------------------------
+            for (int d = 0; d < kMaxDrawn; ++d)
+            {
+                const auto& dp = m.drawn[(size_t) d];
+                const int s0 = dp.start.load (std::memory_order_acquire), e0 = dp.end.load (std::memory_order_acquire);
+                if (s0 < 0 || e0 < s0 || f0 + 1 < s0 || f0 > e0 + 1) continue;
+                const int i = kMaxTracks + d;
+                const size_t ui = (size_t) i;
+                v.stamp[ui] = v.counter;
+                const int flags = m.edits.flags[ui].load (std::memory_order_relaxed);
+                float amp = m.ampOf (i, f0) + (m.ampOf (i, f0 + 1) - m.ampOf (i, f0)) * frac;
+                amp *= (flags & Edits::mute) ? 0.0f : m.edits.gain[ui].load (std::memory_order_relaxed);
+                const float raw = m.pitchOf (i, f0) + (m.pitchOf (i, f0 + 1) - m.pitchOf (i, f0)) * frac;
+                const float off = m.edits.offset[ui].load (std::memory_order_relaxed);
+                const float pre = prePitch (raw, off, t);
+                const float centrePre = prePitch (dp.centre.load (std::memory_order_relaxed), off, t);
+                if (v.lastAmp[ui] <= 0.0f) v.step[ui].valid = false;
+                Tuning td = t;
+                if (td.grid == gridHarmVoice) td.harmRoot = melPre;
+                const float pitch = tunedPitch (pre, centrePre, (flags & Edits::noSnap) != 0, td, v.step[ui]);
+                playPartial (v, ui, pitch, amp, m.phaseOf (i), m.busOf (i), wPerHz, nyquistW, len);
             }
             // Partials that sounded a moment ago but are not at the new position (loop jump, end
             // of life, voice re-used): fade them out over this update instead of cutting them.
@@ -280,7 +353,7 @@ private:
             {
                 const size_t ui = idx;
                 if (v.stamp[ui] == v.counter || v.lastAmp[ui] <= 0.0f) continue;
-                runOsc (v, ui, v.lastW[ui], 0.0f, m.tracks[ui].bus == 0 ? busA : busB, len);
+                runOsc (v, ui, v.lastW[ui], 0.0f, m.busOf ((int) ui) == 0 ? busA : busB, len);
             }
             std::swap (v.activeList, v.nextList);
             activeCount += (int) v.activeList.size();
@@ -309,6 +382,17 @@ private:
             }
         }
         uiActivePartials.store (activeCount, std::memory_order_relaxed);
+    }
+
+    /// One partial for this update: frequency from its final pitch, silent above Nyquist.
+    void playPartial (Voice& v, size_t ui, float pitch, float amp, float phase0, int bus, float wPerHz, float nyquistW, int len) noexcept
+    {
+        float w = std::exp2 (pitch) * wPerHz;
+        if (w > nyquistW || w < 1.0e-4f || ! std::isfinite (w)) { amp = 0.0f; w = std::isfinite (w) ? std::clamp (w, 0.0f, nyquistW) : 0.0f; }
+        if (amp <= 0.0f && v.lastAmp[ui] <= 0.0f) return;
+        if (v.lastAmp[ui] <= 0.0f) { v.c[ui] = std::cos (phase0); v.s[ui] = std::sin (phase0); }
+        runOsc (v, ui, w, amp, bus == 0 ? busA : busB, len);
+        if (amp > 0.0f) v.nextList.push_back ((std::uint16_t) ui);
     }
 
     /// One oscillator for `len` samples: fixed frequency, loudness ramped from its last value.
@@ -379,6 +463,8 @@ private:
     const Model* model = nullptr;
     EngineParams params;
     float bendSemis = 0.0f;
+    bool sustainDown = false;
+    float tuneAmtSm = 1.0f, melodySm = 1.0f;
     std::array<Voice, kVoices> voices;
     Voice* newest = nullptr;
     unsigned ageCounter = 0;

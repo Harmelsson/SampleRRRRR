@@ -28,6 +28,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (std::make_unique<F> (pid (ids::attack), "Attack", skewed (0.0f, 2000.0f, 0.1f, 200.0f), 5.0f));
     l.add (std::make_unique<F> (pid (ids::release), "Release", skewed (1.0f, 5000.0f, 0.1f, 500.0f), 80.0f));
     l.add (std::make_unique<F> (pid (ids::gain), "Gain", R (-36.0f, 12.0f, 0.1f), 0.0f));
+    // v0.2.0 (added at the end: ids and order of the old ones stay as they were)
+    l.add (std::make_unique<juce::AudioParameterChoice> (pid (ids::scale), "Scale", juce::StringArray { "Equal steps", "Scala file", "Harmonics of the voice", "Harmonics of the key" }, 0));
+    l.add (std::make_unique<juce::AudioParameterChoice> (pid (ids::snapWhat), "What snaps", juce::StringArray { "Every overtone", "The melody" }, 0));
+    l.add (std::make_unique<F> (pid (ids::tuneAmt), "Drawn melody", R (0.0f, 100.0f, 0.1f), 100.0f));
+    l.add (std::make_unique<F> (pid (ids::melody), "Melody size", R (-200.0f, 300.0f, 0.1f), 100.0f));
     return l;
 }
 } // namespace strand

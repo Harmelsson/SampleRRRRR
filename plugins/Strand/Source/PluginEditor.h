@@ -28,13 +28,20 @@ private:
 
     StrandProcessor& proc;
     PartialView view;
+    void setTool (PartialView::Tool);
+
     pvst::FlatButton loadBtn { "LOAD AUDIO" }, demoBtn { "DEMO VOICE" }, playBtn { "PLAY" }, snapBtn { "SNAP TO 12-EDO" };
+    // v0.2.0
+    pvst::FlatButton selectTool { "SELECT" }, melodyTool { "MELODY PEN" }, partialTool { "PARTIAL PEN" };
+    pvst::FlatButton sclBtn { "LOAD .SCL" }, clearLineBtn { "CLEAR MELODY LINE" }, clearDrawnBtn { "DELETE DRAWN" };
+    std::unique_ptr<pvst::ChoiceBox> scaleChoice;
+    std::unique_ptr<pvst::SegmentedChoice> whatChoice;
     pvst::FlatButton muteBtn { "MUTE" }, soloBtn { "SOLO" }, quieterBtn { "QUIETER" }, louderBtn { "LOUDER" }, freeBtn { "NO SNAP" },
         resetBtn { "RESET" }, allBtn { "SELECT ALL" }, unmuteBtn { "UNMUTE ALL" }, zoomBtn { "RESET ZOOM" };
     std::unique_ptr<pvst::SegmentedChoice> modeChoice;
     std::unique_ptr<pvst::SegmentedToggle> loopToggle;
     juce::OwnedArray<pvst::ScrubBox> boxes;
-    std::vector<pvst::ScrubBox*> snapRow, samplerRow;
+    std::vector<pvst::ScrubBox*> snapRow, feelRow, samplerRow;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TooltipWindow tooltipWindow { this, 600 };
 

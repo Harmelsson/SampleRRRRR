@@ -59,9 +59,10 @@ cross-note consonance `R ≈ (m/n)^S`.
 | # | Idea | Status |
 |---|---|---|
 | S1 | Snap partials to N-EDO, per-partial hand edits | **shipped v0.1.0** |
-| S2 | Scales from the Seed / Sane calculator (dissonance curve, .scl import) as the snap grid | idea (user: wait with linking) |
-| S3 | Draw partials / draw a pitch curve the partials follow ("draw-it-yourself auto-tune") | idea (user: later) |
-| S4 | Snap to the harmonic series of a chosen root (pull a voice INTO pure overtones, or onto another sound's partials) | idea |
+| S2 | Scales from the Seed / Sane calculator (dissonance curve, .scl import) as the snap grid | **shipped v0.2.0** as .scl import (Seed exports .scl); live link = later if wanted |
+| S3 | Draw partials / draw a pitch curve the partials follow ("draw-it-yourself auto-tune") | **shipped v0.2.0** (PARTIAL PEN, MELODY PEN) |
+| S4 | Snap to the harmonic series of a chosen root (pull a voice INTO pure overtones, or onto another sound's partials) | **shipped v0.2.0** (harmonics of the voice / of the key); "onto another sound's partials" still idea |
+| S10 | Melody snap (classic auto-tune), Melody % (monotone / upside down) | **shipped v0.2.0** |
 | S5 | Keep formants when transposing (loudness taken from the spectral envelope at the new frequency) | idea |
 | S6 | Per-partial time: each partial with its own speed / delay (the sound "unravels") | idea 🔴 |
 | S7 | Record straight into Strand from the mixer (now: load a file; SampleRRRRR clips work) | idea |
