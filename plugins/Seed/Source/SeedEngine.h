@@ -168,6 +168,15 @@ public:
         return n;
     }
 
+    /// Which MIDI keys are held right now (not releasing): one bit per key, for the keyboard strip.
+    void heldKeyBits (uint64_t& lo, uint64_t& hi) const
+    {
+        lo = hi = 0;
+        for (auto& v : voices)
+            if (v.active && v.stage != Voice::Release && v.note >= 0 && v.note < 128)
+                (v.note < 64 ? lo : hi) |= 1ull << (v.note & 63);
+    }
+
     /// Notes struck since the last call, as cents above the Fundamental (same meaning as
     /// heldNoteCents). Lets the UI light up notes that were shorter than one screen refresh.
     int takeHits (float* out, int maxOut)

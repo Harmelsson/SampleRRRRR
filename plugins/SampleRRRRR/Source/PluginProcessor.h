@@ -11,6 +11,10 @@ namespace ParamIDs
     inline constexpr auto snap       = "snap";         // see SnapMode
 }
 
+// Shown in the window together with the CI build number, so the user can check that FL Studio
+// loaded the newest build. Bump on every change (and VERSION in CMakeLists.txt with it).
+inline constexpr const char* kVersion = "0.2.0";
+
 enum class SnapMode { off = 0, bar, beat, halfBeat, step };
 
 // Tempo information used to draw the beat grid and snap selections.
@@ -61,7 +65,7 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
 
-    const juce::String getName() const override { return JucePlugin_Name; }
+    const juce::String getName() const override { return "SampleRRRRR"; } // not JucePlugin_Name: tests compile this file without the plugin target
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
@@ -95,6 +99,9 @@ public:
     SnapMode getSnapMode() const noexcept;
     juce::String describeWindow() const;
 
+    /// How many non-finite samples (NaN / Inf) arrived from upstream and were replaced by silence.
+    int scrubbedSamples() const noexcept { return scrubbed.load(); }
+
     juce::AudioProcessorValueTreeState params;
 
 private:
@@ -108,6 +115,7 @@ private:
     std::atomic<int> sigNumerator { 4 }, sigDenominator { 4 };
     std::atomic<bool> frozen { false };
     std::atomic<int64_t> visibleFloor { 0 };
+    std::atomic<int> scrubbed { 0 };
 
     // Grid anchor, written by the audio thread when it can take the lock without waiting.
     juce::SpinLock anchorLock;

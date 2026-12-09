@@ -118,6 +118,15 @@ void SampleRRRRREditor::paint (juce::Graphics& g)
     g.setColour (juce::Colours::white);
     g.setFont (juce::Font (juce::FontOptions (17.0f, juce::Font::bold)));
     g.drawText ("SampleRRRRR", 12, 8, 140, 28, juce::Justification::centredLeft);
+
+    // Version + build label (factory rule): the user compares the build number with BUILD.txt to be
+    // sure FL Studio loaded the newest copy. "\xc2\xb7" is a middle dot (UTF-8; JUCE reads plain
+    // const char* as Latin-1, so it has to go through fromUTF8).
+    const auto dot = juce::String::fromUTF8 (" \xc2\xb7 ");
+    g.setColour (juce::Colours::white.withAlpha (0.35f));
+    g.setFont (juce::Font (juce::FontOptions (10.5f)));
+    g.drawText (juce::String ("v") + kVersion + dot + "build " + PVST_BUILD_NUMBER + dot + PVST_GIT_HASH,
+                getLocalBounds().reduced (10, 3).withTrimmedRight (16).removeFromBottom (13), juce::Justification::bottomRight, false); // clear of the resize corner
 }
 
 void SampleRRRRREditor::resized()
@@ -150,7 +159,7 @@ void SampleRRRRREditor::resized()
     area.removeFromBottom (6);
 
     statusLabel.setBounds (bottom.removeFromLeft (std::max (300, bottom.getWidth() / 2)));
-    hintLabel.setBounds (bottom);
+    hintLabel.setBounds (bottom.withTrimmedBottom (12)); // the version label sits under it (paint)
 
     waveform.setBounds (area);
 }

@@ -151,3 +151,14 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - **Don't name a test helper `near`** (or `far`): Windows headers define them as macros.
 - **Handing a big object to the audio thread:** the audio thread only swaps `shared_ptr`s under a try-lock
   (`StrandProcessor::processBlock`); allocation and freeing happen on the analysis / UI threads.
+
+## 2026-12-09
+- **A fresh container has no JUCE Linux deps** (configure fails on `X11/extensions/Xrandr.h`). Run the apt line above first;
+  a full Seed + Sane + SampleRRRRR build then takes ~25 min on 4 cores (LTO).
+- **Default modulator depth 0 % made new links silent** ("drag a chip, nothing happens"). Defaults must make the first
+  gesture audible; Seed now sets 10 % on the first drop.
+- **Editor snapshots with LFOs on calculator values are not consistent snapshots**: the worker keeps producing scales after
+  the audio thread stops, so UI and engine can show different scales. Check UI-vs-engine agreement in a test without
+  modulation, not from a picture.
+- **Pass-through plugins and the safety rule**: the limiter/DC part of `pvst::SafetyStage` would colour a recorder on the
+  master; SampleRRRRR keeps only the NaN/Inf scrub (documented in CLAUDE.md).

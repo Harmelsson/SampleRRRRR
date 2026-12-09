@@ -59,8 +59,10 @@ The user will not say "we're done". Any response might be the last one. Therefor
   random spectra) blows up easily; the user listens on headphones/laptop audio. Never bypassable.
 - **Every plugin shows its version + build id in its UI**, and the version is bumped on every
   change, so the user can confirm FL Studio loaded the new build.
-  (SampleRRRRR predates these rules: no build label and no safety stage yet — it is a pure
-  pass-through. Add both when it is next touched.)
+  (SampleRRRRR, a pure pass-through recorder usually on the master, has the label but only the NaN/Inf
+  part of the safety stage: a limiter there would change the user's mix. Decided 2026-12-09.)
+- **Every plugin has a `plugins/<Name>/MANUAL.md`**: every control, what it does, how it works. Keep it
+  current when controls change (the user wants voice tutorials from it).
 - **Never change a released plugin's `PLUGIN_CODE` / `PLUGIN_MANUFACTURER_CODE`** (Seed/Sane/Strand: `Prtl`,
   SampleRRRRR: `Hrml`): FL projects find the plugin by them.
 - **Verify before handing over.** The user can't debug code. Before a build goes to the user:

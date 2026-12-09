@@ -1,14 +1,27 @@
 # Status
 
-_Last updated: 2026-11-13 (Strand v0.1.0 added)_
+_Last updated: 2026-12-09 (Seed v0.8.0, SampleRRRRR v0.2.0, manuals)_
 
-## Repository merge (2026-11-13) — one repo for every plugin
-This repo now holds **Seed, Sane and SampleRRRRR** (the former `Partial-VSTs` repo was merged in with its history;
-the old repo is untouched). Each plugin has its own folder in `plugins/` and **its own download**:
-https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin; only a plugin that changed gets a new build.
-Build numbers restart in this repo (the old `build-24` links below point to the old repo and still work).
-**User should check after the first build on main:** each zip installs and loads in FL as before (same plugin IDs, so
-existing FL projects keep working).
+**Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
+**Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
+SampleRRRRR written 2026-12-09; Strand / Sane / Beef manuals belong to their own threads.
+
+## Seed v0.8.0 + SampleRRRRR v0.2.0 (2026-12-09, "move the other plugins forward") — waiting for the user's ears
+Done without new user input (user: "anything to move forward with the other VSTs without need for my telling"):
+- **Seed: keyboard strip** along the bottom (user backlog 2026-10-17): every piano key shows the scale note it plays (same
+  number as the Scale table, cents under it), a bar where each new period starts, orange line on the Base key; keys light while
+  played and fade; click = play, wheel = octave, double-click = default range. Window +84 px tall. Checked key by key against
+  the engine (11 keys, seed 2.5 with hand edits: 0.0000 c apart).
+- **Seed: a dropped modulator chip is heard at once**: if the modulator's depth is still 0 % (the default) it becomes 10 %.
+- Seed tooltips no longer mention the removed key modes. 176 headless checks pass.
+- **SampleRRRRR: version label** (bottom right) and the **NaN/Inf scrub** (not the limiter: it sits on the master; see CLAUDE.md).
+  New `SampleRRRRRTests` (runs in CI): pass-through bit-identical incl. +6 dBFS peaks, NaN/Inf -> silence, recording clean.
+  WAV writer moved to the JUCE 8 API (clip check: exact length, 24-bit, error 1.2e-7).
+### What to listen for
+1. Seed: the strip at the bottom. Scale method EDO 7 (or Dissonance): the numbers repeat every 7 keys, not every 12.
+   Play from FL: keys light and fade. Move the seed while holding: the labels follow the scale.
+2. Seed: drag modulator chip 1 onto Tilt: it moves right away (depth jumped to 10 %).
+3. SampleRRRRR: works exactly as before; bottom right shows `v0.2.0 · build N`.
 
 ## Strand v0.1.0 (NEW: overtone sampler) — waiting for the user's ears
 `plugins/Strand/` (instrument, manufacturer "Partial"). Loads a recording, finds its partials (sinusoidal
@@ -58,12 +71,9 @@ The per-note "velocity → X" bars are gone (replaced by modulation). **Next:** 
 7. **DIRECT**: off = only the loop; up = the stick / noise attack on top.
 8. Hover any control for its description; middle-click resets it.
 
-## Seed v0.7.0 — feedback batch 2 (drawn LFOs, modulate everything, locks, window scale)
-Design + HOW TO USE: `docs/PLAYGROUND.md` ("v0.7.0 changes"). 163 headless checks pass
-(`plugins/Seed/tests/SeedTests.cpp`; `--bench` CPU, `--release` release-shape probe).
-**Download: the newest Release on the repo's front page (built by CI from the pushed commit).**
-Not yet tested in FL by the user — see "User should test". Two things could NOT be tested here and are
-the first to check: the keyboard-focus fix (Windows only) and the window scale inside FL.
+## Seed v0.7.0 (v0.8.0 adds the keyboard strip, see top) — feedback batch 2 (drawn LFOs, modulate everything, locks, window scale)
+Design: `docs/PLAYGROUND.md` ("v0.7.0 changes"); every control: `plugins/Seed/MANUAL.md`. Not yet tested in FL by the
+user. First to check (could not be tested here): the keyboard-focus fix (Windows) and the window scale inside FL.
 
 ## What exists
 - **Seed playground** (`plugins/Seed/`): calculator (Dissonance / Consonance / Imported .scl /
@@ -71,14 +81,12 @@ the first to check: the keyboard-focus fix (Windows only) and the window scale i
   synth (the keyboard always plays the scale from the **base key**; life, glide, chords, pitch + freq shift,
   additive tools, **5-band key-tracked EQ**, **12-slot FX rack**, presets All/Tuning/Sound). Every
   setting is a host parameter (≈ 800). Tabs: Keys & pitch · Envelope · Timbre · FX.
-- **Modulator column** (right side): 8 modulators; drag a numbered chip onto ANY float number box
-  to link it (one modulator → many fields, each link with its own amount). Hz-or-BPM in one
-  control; divisions come as straight / triplet / dotted (4/16, 4/16t, 4/16.).
+  Right column: 8 modulators, drag a chip onto any control. Bottom: keyboard strip (v0.8).
 - **Shared kit** (`shared/`): `xen/` Stretch, Dissonance, Consonance, CalcModel, CalculatorWorker,
   Scala; `ui/` Theme, Controls (ScrubBox, RateControl…), SquareLattice, CalculatorViews,
   EnvelopeView; `dsp/` SafetyStage, Modulator, **Eq**, PartialDelay, RoughReverb, ChirpReverb.
 - **SampleRRRRR** (`plugins/SampleRRRRR/`): rolling-buffer sampler effect (always recording, drag the last bars out).
-  Does not use `shared/` yet (plain pass-through, own look).
+  Plain pass-through with its own look; links `shared/` only for the build label.
 - Pipeline: GitHub Actions builds only the changed plugins (Windows), runs their tests, and on `main` publishes
   one zip per plugin (see `docs/TESTING.md`).
 
