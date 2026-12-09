@@ -210,7 +210,7 @@ public:
             {
                 auto& ln = vc.lines[(size_t) l];
                 ln.buf = l == 0 ? longPool.data() + (size_t) (v * longSize) : linePool.data() + (size_t) ((v * kMaxLines + l) * lineSize);
-                ln.mask = (l == 0 ? longSize : lineSize) - 1;
+                ln.mask = lineSize - 1;   // line 0 grows to its long buffer only when a voice needs it (growLine0)
                 ln.spread = 0.0f;
                 for (int s = 0; s < kNumSlots; ++s)
                 {
@@ -392,6 +392,9 @@ private:
         int mask = 0;                        // buffer size - 1 (line 0 has a long buffer)
         float spread = 0.0f;                 // -1..+1 across the lines (slots with SPREAD detune each line differently)
         bool live = true;                    // v0.3: false = the mode is above Nyquist (silent): skipped entirely
+        float cF = -1.0f, cDamp = -1.0f;     // v0.3: cache key of the filter maths in control()
+        int cCore = -1;
+        double cPhase = 0.0, cT60 = -1.0, cL = -1.0, cG = 0.0;
         std::array<dsp::InsertState, kNumSlots> ins;
     };
 
@@ -429,16 +432,24 @@ private:
         std::array<double, kMaxLines> ratios {};
         dsp::Tone3 tone;
         float norm = 1.0f, direct = 0.0f, rc = 1.0f, rs = 0.0f, outGain = 1.0f;
-        int nLines = 8;
+        int nLines = 8, nLive = 0;
+        std::array<int, kMaxLines> liveIdx {};
+        bool longLine = false;                // line 0 uses the long (2 s) buffer (Delay core with a fixed loop time)
 
         void reset (int lineSize)
         {
             active = muting = false;
             jump = true;
             env = 0.0f; peak = 1e-6f; muteGain = 1.0f; gov = 1.0f; quietCtrl = 0; t = 0.0; ctrlLeft = 0;
+            nLive = 0;
+            longLine = false;
             for (auto& ln : lines)
             {
+                // (v0.3 CPU) only the part of the buffer the line uses: line 0's 2-second buffer is wiped only when a
+                // voice actually used it as a long echo loop (that wipe was ~0.5 MB of memset on every new note)
                 if (ln.buf != nullptr) std::fill (ln.buf, ln.buf + ln.mask + 1, 0.0f);
+                ln.mask = std::min (ln.mask, lineSize - 1);
+                ln.cF = -1.0f;
                 ln.w = 0; ln.lpState = 0.0f; ln.hpX1 = ln.hpY1 = 0.0f; ln.bpX1 = ln.bpX2 = ln.bpY1 = ln.bpY2 = 0.0f; ln.exX1 = ln.exX2 = ln.exY1 = ln.exY2 = 0.0f; ln.Lstep = 0.0f; ln.gStep = 0.0f;
                 for (auto& is : ln.ins) is.clear();
             }
@@ -664,7 +675,7 @@ private:
             const bool inLoop = p.slotPlace[(size_t) s] == PlaceLoop;
             auto& key = v.scKey[(size_t) s];
             const float kt = (float) (type * 2 + (inLoop ? 0 : 1));
-            if (type != SlotDynEq && key[0] == kt && key[1] == p.slotA[(size_t) s] && key[2] == p.slotB[(size_t) s] && key[3] == p.slotC[(size_t) s])
+            if (type != SlotDynEq && dsp::sameValue (key[0], kt) && dsp::sameValue (key[1], p.slotA[(size_t) s]) && dsp::sameValue (key[2], p.slotB[(size_t) s]) && dsp::sameValue (key[3], p.slotC[(size_t) s]))
                 continue;   // unchanged: keep the coefficients (saves the tan / pow per control block)
             key = { kt, p.slotA[(size_t) s], p.slotB[(size_t) s], p.slotC[(size_t) s] };
             v.sc[(size_t) s] = dsp::makeSlotCoeffs (type, p.slotA[(size_t) s], p.slotB[(size_t) s], p.slotC[(size_t) s], sr, inLoop);
@@ -712,6 +723,7 @@ private:
         const double fMin = p.core == CoreDelay ? 1.0 / (kMaxLoopSeconds - 0.05) : 16.0;
         const double f0 = std::clamp (fBase * std::pow (2.0, offset / 12.0), fMin, 0.45 * sr);
         v.f0 = (float) f0;
+        if (! v.longLine && sr / f0 + 16.0 > (double) lineSize) growLine0 (v);
 
         // ---- per-voice output values (v0.3: modulatable) ----
         const bool partials = p.core == CorePartials;
@@ -761,43 +773,52 @@ private:
             // a mode above Nyquist is silent: skip the line entirely once its loop has rung down (CPU)
             ln.live = ok || std::abs (ln.g) > 1e-4f;
 
-            // damping low-pass (Delay / Membrane): cutoff tied to the line's frequency. Its gain and phase
-            // at f are compensated, so the mode itself keeps its pitch and decay; only the line's harmonics die.
-            double lpPhaseDelay = 0.0, comp = 1.0, a = 1.0;
-            if (! partials)
+            // (v0.3 CPU) the filters below depend only on (f, damp, core): a steady note reuses last block's results
+            const bool same = dsp::sameValue (ln.cF, (float) f) && dsp::sameValue (ln.cDamp, p.damp) && ln.cCore == p.core;
+            double lpPhaseDelay = ln.cPhase;
+            if (! same)
             {
-                // long (echo) loops: tie the damping to an absolute cutoff instead (else a 2 Hz loop would be muffled)
-                const double fc = std::min (0.45 * sr, f < 40.0 ? dampLongFc : f * dampRel);
-                a = 1.0 - std::exp (-2.0 * dsp::kPi * fc / sr);
-                const double re = 1.0 - (1.0 - a) * std::cos (w), im = (1.0 - a) * std::sin (w);
-                const double mag = a / std::sqrt (re * re + im * im);
-                comp = 1.0 / std::max (0.05, mag);
-                lpPhaseDelay = std::atan2 (im, re) / std::max (1e-9, w);
-            }
-            // DC guard inside the loop: a gentle one-pole high-pass far below f (max 5 Hz). Without it a loop gain > 1
-            // (self-oscillation, biased saturation) latches onto DC. Its tiny gain loss and phase lead at f are compensated.
-            // (Any high-pass in a loop also creates a weak "phantom" mode far below the pitch; the per-voice output
-            // high-pass below removes it, outside the loop, where it can't touch tuning or stability.)
-            {
-                const double fc = std::min (5.0, f * 0.03);
-                const double R = std::exp (-2.0 * dsp::kPi * fc / sr);
-                const std::complex<double> z1 = std::polar (1.0, -w);
-                const auto h = (1.0 - z1) / (1.0 - R * z1);
-                comp /= std::max (0.5, std::abs (h));
-                lpPhaseDelay -= std::arg (h) / std::max (1e-9, w);
-                ln.hpR = (float) R;
-            }
-            ln.lpCoef = (float) a;
-            ln.lpComp = (float) comp;
+                ln.cF = (float) f; ln.cDamp = p.damp; ln.cCore = p.core;
+                // damping low-pass (Delay / Membrane): cutoff tied to the line's frequency. Its gain and phase
+                // at f are compensated, so the mode itself keeps its pitch and decay; only the line's harmonics die.
+                double comp = 1.0, a = 1.0;
+                lpPhaseDelay = 0.0;
+                if (! partials)
+                {
+                    // long (echo) loops: tie the damping to an absolute cutoff instead (else a 2 Hz loop would be muffled)
+                    const double fc = std::min (0.45 * sr, f < 40.0 ? dampLongFc : f * dampRel);
+                    a = 1.0 - std::exp (-2.0 * dsp::kPi * fc / sr);
+                    const double re = 1.0 - (1.0 - a) * std::cos (w), im = (1.0 - a) * std::sin (w);
+                    const double mag = a / std::sqrt (re * re + im * im);
+                    comp = 1.0 / std::max (0.05, mag);
+                    lpPhaseDelay = std::atan2 (im, re) / std::max (1e-9, w);
+                }
+                // DC guard inside the loop: a gentle one-pole high-pass far below f (max 5 Hz). Without it a loop gain > 1
+                // (self-oscillation, biased saturation) latches onto DC. Its tiny gain loss and phase lead at f are compensated.
+                // (Any high-pass in a loop also creates a weak "phantom" mode far below the pitch; the per-voice output
+                // high-pass below removes it, outside the loop, where it can't touch tuning or stability.)
+                {
+                    const double fc = std::min (5.0, f * 0.03);
+                    const double R = std::exp (-2.0 * dsp::kPi * fc / sr);
+                    const std::complex<double> z1 = std::polar (1.0, -w);
+                    const auto h = (1.0 - z1) / (1.0 - R * z1);
+                    comp /= std::max (0.5, std::abs (h));
+                    lpPhaseDelay -= std::arg (h) / std::max (1e-9, w);
+                    ln.hpR = (float) R;
+                }
+                ln.lpCoef = (float) a;
+                ln.lpComp = (float) comp;
 
-            // band-pass inside the loop (Partials): zero phase at f, so no pitch error.
-            if (partials && ok)
-            {
-                const double q = 9.0;
-                const double alpha = std::sin (w) / (2.0 * q), a0 = 1.0 + alpha;
-                ln.bpB0 = (float) (alpha / a0);
-                ln.bpA1 = (float) (-2.0 * std::cos (w) / a0);
-                ln.bpA2 = (float) ((1.0 - alpha) / a0);
+                // band-pass inside the loop (Partials): zero phase at f, so no pitch error.
+                if (partials && ok)
+                {
+                    const double q = 9.0;
+                    const double alpha = std::sin (w) / (2.0 * q), a0 = 1.0 + alpha;
+                    ln.bpB0 = (float) (alpha / a0);
+                    ln.bpA1 = (float) (-2.0 * std::cos (w) / a0);
+                    ln.bpA2 = (float) ((1.0 - alpha) / a0);
+                }
+            ln.cPhase = lpPhaseDelay;
             }
 
             const double Ltarget = std::clamp (sr / f - lpPhaseDelay, 2.5, (double) ln.mask - 6.0);
@@ -806,7 +827,10 @@ private:
 
             // per-line decay: higher modes die faster with DAMP
             const double t60i = t60 / (1.0 + p.damp * 2.5 * std::max (0.0, ratio - 1.0));
-            double g = selfOsc ? over : std::pow (10.0, -3.0 * (Ltarget / sr) / std::max (0.005, t60i));
+            double g;
+            if (selfOsc) g = over;
+            else if (same && dsp::sameValue (ln.cT60, t60i) && dsp::sameValue (ln.cL, Ltarget)) g = ln.cG;   // steady: no pow
+            else { g = std::pow (10.0, -3.0 * (Ltarget / sr) / std::max (0.005, t60i)); ln.cT60 = t60i; ln.cL = Ltarget; ln.cG = g; }
             g *= v.gov * v.muteGain;
             if (! ok) g = 0.0;
             ln.gStep = (float) ((g - ln.g) / n);
@@ -828,14 +852,63 @@ private:
             ln.panL = (float) std::cos (pan * dsp::kPi * 0.5);
             ln.panR = (float) std::sin (pan * dsp::kPi * 0.5);
         }
+        v.nLive = 0;
+        for (int i = 0; i < nLines; ++i) if (v.lines[(size_t) i].live) v.liveIdx[(size_t) v.nLive++] = i;
         v.t += (double) n / sr;
         v.jump = false;
+    }
+
+    /// Line 0 switches from its short ring to the long (2 s) buffer when a loop longer than the short ring is asked for
+    /// (Delay core, Hz / ms / BPM). The audio already in the short ring is kept in place (positions are remapped), so
+    /// switching while a note rings doesn't click. Back to short only when the voice is reset.
+    void growLine0 (Voice& v)
+    {
+        auto& ln = v.lines[0];
+        const int w = ln.w;
+        for (int i = 0; i <= w; ++i) ln.buf[i + lineSize] = ln.buf[i];
+        std::fill (ln.buf, ln.buf + w + 1, 0.0f);
+        std::fill (ln.buf + w + lineSize + 1, ln.buf + longSize, 0.0f);
+        ln.w = w + lineSize;
+        ln.mask = longSize - 1;
+        v.longLine = true;
+    }
+
+    /// One in-loop slot over all live lines of a voice: the slot type is decided once here (v0.3 CPU work).
+    template <int T>
+    static void runSlotT (Voice& v, int slot, float* s)
+    {
+        const auto& c = v.sc[(size_t) slot];
+        for (int q = 0; q < v.nLive; ++q)
+        {
+            const int l = v.liveIdx[(size_t) q];
+            auto& ln = v.lines[(size_t) l];
+            s[l] = ln.ins[(size_t) slot].template proc<T> (s[l], c, ln.L, ln.inc, ln.spread);
+        }
+    }
+    static void runSlot (Voice& v, int slot, float* s)
+    {
+        switch (v.sc[(size_t) slot].type)
+        {
+            case 1: runSlotT<1> (v, slot, s); break;
+            case 2: runSlotT<2> (v, slot, s); break;
+            case 3: runSlotT<3> (v, slot, s); break;
+            case 4: runSlotT<4> (v, slot, s); break;
+            case 5: runSlotT<5> (v, slot, s); break;
+            case 6: runSlotT<6> (v, slot, s); break;
+            case 7: runSlotT<7> (v, slot, s); break;
+            case 8: runSlotT<8> (v, slot, s); break;
+            case 9: runSlotT<9> (v, slot, s); break;
+            case 10: runSlotT<10> (v, slot, s); break;
+            default: break;
+        }
     }
 
     void renderVoice (Voice& v, float* outL, float* outR, int numSamples, bool scope)
     {
         const int mask = lineSize - 1;
         float y[kMaxLines];
+        float linePeak = 0.0f;
+        struct PeakOut { float& dst; float& src; ~PeakOut() { dst = std::max (dst, src); } } peakOut { dbgLinePeak, linePeak };
 
         for (int i = 0; i < numSamples; ++i)
         {
@@ -870,11 +943,12 @@ private:
                 eR -= 0.8f * del;
             }
 
-            // read all lines (3rd-order Lagrange fractional delay)
-            for (int l = 0; l < nLines; ++l)
+            // read all lines (3rd-order Lagrange fractional delay); a silent line (mode above Nyquist) reads 0
+            for (int l = 0; l < nLines; ++l) y[l] = 0.0f;
+            for (int q = 0; q < v.nLive; ++q)
             {
+                const int l = v.liveIdx[(size_t) q];
                 auto& ln = v.lines[(size_t) l];
-                if (! ln.live) { y[l] = 0.0f; continue; }
                 ln.L += ln.Lstep;
                 const float D = ln.L;
                 const int di = (int) D;
@@ -890,7 +964,7 @@ private:
             // coupling = lossless mixing: Givens rotations between neighbouring lines, in two staggered stages
             // ((0,1),(2,3)... then (1,2),(3,4)...,(N-1,0)). Orthogonal, so it only MOVES energy between modes, never removes it
             // (a plain I - c*Householder mix would leak energy for 0 < c < 1 and kill the ring).
-            if (nLines > 1 && v.rs != 0.0f)
+            if (nLines > 1 && std::abs (v.rs) > 1e-9f)
             {
                 const float rc = v.rc, rs = v.rs;
                 for (int l = 0; l + 1 < nLines; l += 2)
@@ -906,11 +980,15 @@ private:
                 }
             }
 
-            float oL = 0.0f, oR = 0.0f;
-            for (int l = 0; l < nLines; ++l)
+            // v0.3 (CPU): three passes over the live lines instead of one long per-line chain: (1) the hit enters,
+            // (2) every in-loop slot runs over all lines with its type decided ONCE (no switch per line per sample),
+            // (3) DC guard, the loop's filter, gain, guard, write back.
+            float s[kMaxLines];
+            const int nLive = v.nLive;
+            for (int q = 0; q < nLive; ++q)
             {
+                const int l = v.liveIdx[(size_t) q];
                 auto& ln = v.lines[(size_t) l];
-                if (! ln.live) continue;
                 // the hit enters HERE, before the in-loop slots and the loop's filter: the effects shape it from the very
                 // first pass, so the raw noise is never heard (only via DIRECT); the output is tapped after the filter.
                 float ex = (l % 2 == 0) ? eL : eR;
@@ -920,31 +998,37 @@ private:
                     ln.exX2 = ln.exX1; ln.exX1 = ex; ln.exY2 = ln.exY1; ln.exY1 = b;
                     ex = b;
                 }
-                float s = y[l] + ex * ln.inj;
-                const float period = ln.L;
-                for (int k = 0; k < nActive; ++k)
-                    s = ln.ins[(size_t) active[k]].process (s, v.sc[(size_t) active[k]], period, ln.inc, ln.spread);
+                s[l] = y[l] + ex * ln.inj;
+            }
+            for (int k = 0; k < nActive; ++k) runSlot (v, active[k], s);
+
+            float oL = 0.0f, oR = 0.0f;
+            for (int q = 0; q < nLive; ++q)
+            {
+                const int l = v.liveIdx[(size_t) q];
+                auto& ln = v.lines[(size_t) l];
+                float x = s[l];
                 {
-                    const float hp = s - ln.hpX1 + ln.hpR * ln.hpY1;
-                    ln.hpX1 = s; ln.hpY1 = hp;
-                    s = hp;
+                    const float hp = x - ln.hpX1 + ln.hpR * ln.hpY1;
+                    ln.hpX1 = x; ln.hpY1 = hp;
+                    x = hp;
                 }
                 if (partials)
                 {
-                    const float b = ln.bpB0 * (s - ln.bpX2) - ln.bpA1 * ln.bpY1 - ln.bpA2 * ln.bpY2;
-                    ln.bpX2 = ln.bpX1; ln.bpX1 = s; ln.bpY2 = ln.bpY1; ln.bpY1 = b;
-                    s = b * ln.lpComp;
+                    const float b = ln.bpB0 * (x - ln.bpX2) - ln.bpA1 * ln.bpY1 - ln.bpA2 * ln.bpY2;
+                    ln.bpX2 = ln.bpX1; ln.bpX1 = x; ln.bpY2 = ln.bpY1; ln.bpY1 = b;
+                    x = b * ln.lpComp;
                 }
                 else
                 {
-                    ln.lpState += ln.lpCoef * (s - ln.lpState);
-                    s = ln.lpState * ln.lpComp;
+                    ln.lpState += ln.lpCoef * (x - ln.lpState);
+                    x = ln.lpState * ln.lpComp;
                 }
-                const float tap = s;
+                const float tap = x;
                 ln.g += ln.gStep;
-                s = dsp::guard (s * ln.g);
-                ln.buf[ln.w] = s;
-                dbgLinePeak = std::max (dbgLinePeak, std::abs (s));
+                x = dsp::guard (x * ln.g);
+                ln.buf[ln.w] = x;
+                linePeak = std::max (linePeak, std::abs (x));
                 ln.w = (ln.w + 1) & ln.mask;
                 oL += tap * ln.panL;
                 oR += tap * ln.panR;

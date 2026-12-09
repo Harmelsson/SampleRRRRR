@@ -26,6 +26,10 @@ inline constexpr int kMaxModes = 16;
 // Small helpers
 // ------------------------------------------------------------------------------------------------
 
+/// Exact float equality without -Wfloat-equal noise (used for "did this setting change?" caches).
+inline bool sameValue (float a, float b) noexcept { return ! (a < b) && ! (b < a); }
+inline bool sameValue (double a, double b) noexcept { return ! (a < b) && ! (b < a); }
+
 /// Cheap tanh (Pade), exact enough for saturation; clamps beyond +-3.
 inline float fastTanh (float x) noexcept
 {
@@ -275,7 +279,7 @@ struct Tone3
     /// Recomputes the three sections only when a setting changed (called at control rate).
     void set (float lowDb, float midDb, float midHz, float highDb, double sr) noexcept
     {
-        if (lowDb == lastLow && midDb == lastMid && midHz == lastFreq && highDb == lastHigh) return;
+        if (sameValue (lowDb, lastLow) && sameValue (midDb, lastMid) && sameValue (midHz, lastFreq) && sameValue (highDb, lastHigh)) return;
         lastLow = lowDb; lastMid = midDb; lastFreq = midHz; lastHigh = highDb;
         on = std::abs (lowDb) > 0.01f || std::abs (midDb) > 0.01f || std::abs (highDb) > 0.01f;
         sec[0] = pvst::eq::makeSection (pvst::eq::LowShelf, 250.0, 0.7071, lowDb, sr);
@@ -335,7 +339,7 @@ struct SlotCoeffs
     // disperse
     float apCoef = 0.0f; int apStages = 1;
     // saturate / fold
-    float drive = 1.0f, bias = 0.0f, biasOut = 0.0f;
+    float drive = 1.0f, bias = 0.0f, biasOut = 0.0f, invDrive = 1.0f, invDriveAfter = 1.0f;
     // freq shift
     float shiftInc = 0.0f;
     // ring mod
@@ -367,6 +371,7 @@ struct InsertState
     // delay buffer (fine delay / chorus)
     float* buf = nullptr;
     int mask = 0, w = 0;
+    bool used = false;   // v0.3 (CPU): the delay buffer was written since the last clear (only then clear() wipes it)
     Rng rng { 12345 };
 
     void clear() noexcept
@@ -378,7 +383,8 @@ struct InsertState
         hDelay = 0.0f;
         rot = Phasor();
         for (auto& e : eqs) e = {};
-        if (buf != nullptr) std::fill (buf, buf + mask + 1, 0.0f);
+        if (buf != nullptr && used) std::fill (buf, buf + mask + 1, 0.0f);
+        used = false;
         w = 0;
     }
 
@@ -392,11 +398,14 @@ struct InsertState
     }
 
     /// One sample through the slot. `period` = this line's period in samples (for "follow pitch"),
-    /// `lineInc` = this line's frequency as phase increment (cycles/sample), `lfoOffset` decorrelates lines.
-    float process (float x, const SlotCoeffs& c, float period, float lineInc, float spread) noexcept
+    /// `lineInc` = this line's frequency as phase increment (cycles/sample), `spread` (-1..1) decorrelates lines.
+    /// v0.3 (CPU): templated on the slot type, so the engine can run one slot over ALL lines with the type decided once
+    /// (instead of a switch per line per sample); `process` below is the plain dispatcher for single calls.
+    template <int T>
+    float proc (float x, const SlotCoeffs& c, float period, float lineInc, float spread) noexcept
     {
         float y = x;
-        switch (c.type)
+        switch (T)
         {
             case 1: // filter: TPT SVF, blend LP / BP(normalised) / HP
             {
@@ -413,6 +422,7 @@ struct InsertState
             case 2: // fine delay
             {
                 if (buf == nullptr) break;
+                used = true;
                 buf[w] = x;
                 float d = c.followPeriods > 0.0f ? c.followPeriods * period : c.delaySamples;
                 lfo += c.lfoInc; if (lfo >= 1.0f) lfo -= 1.0f;
@@ -436,8 +446,8 @@ struct InsertState
             }
             case 4: // saturate. In the loop: small-signal gain 1 (else the loop explodes), loud parts squashed — the loop
                     // level is calibrated to ~1.0, so DRIVE really bites. After the loop: drive pushes the (quieter) output.
-                if (c.inLoop) y = (fastTanh (c.drive * x + c.bias) - c.biasOut) / c.drive;
-                else y = (fastTanh (c.drive * x * 3.0f + c.bias) - c.biasOut) / (3.0f * std::sqrt (c.drive));
+                if (c.inLoop) y = (fastTanh (c.drive * x + c.bias) - c.biasOut) * c.invDrive;
+                else y = (fastTanh (c.drive * x * 3.0f + c.bias) - c.biasOut) * c.invDriveAfter;
                 y = x + c.mix * (y - x);
                 break;
             case 5: // freq shift: Hilbert pair (Niemitalo coefficients) + complex rotation
@@ -465,6 +475,7 @@ struct InsertState
             case 6: // chorus: moving delay around `depth`
             {
                 if (buf == nullptr) break;
+                used = true;
                 buf[w] = x;
                 lfo += c.lfoInc * (1.0f + 0.6f * c.spreadAmt * spread); if (lfo >= 1.0f) lfo -= 1.0f;
                 const float d = 1.0f + c.wobbleSamples * (1.0f + fastSin2Pi (lfo));
@@ -478,7 +489,7 @@ struct InsertState
                 const float v = c.drive * x + c.bias;
                 const float t = v * 0.25f + 0.25f;
                 const float fl = 4.0f * std::abs (t - std::floor (t + 0.5f)) - 1.0f; // triangle in [-1, 1], = v near 0
-                const float folded = (-fl - c.biasOut) / c.drive;
+                const float folded = (-fl - c.biasOut) * c.invDrive;
                 y = x + c.mix * (folded - x);
                 break;
             }
@@ -501,6 +512,24 @@ struct InsertState
             default: break;
         }
         return y;
+    }
+
+    float process (float x, const SlotCoeffs& c, float period, float lineInc, float spread) noexcept
+    {
+        switch (c.type)
+        {
+            case 1: return proc<1> (x, c, period, lineInc, spread);
+            case 2: return proc<2> (x, c, period, lineInc, spread);
+            case 3: return proc<3> (x, c, period, lineInc, spread);
+            case 4: return proc<4> (x, c, period, lineInc, spread);
+            case 5: return proc<5> (x, c, period, lineInc, spread);
+            case 6: return proc<6> (x, c, period, lineInc, spread);
+            case 7: return proc<7> (x, c, period, lineInc, spread);
+            case 8: return proc<8> (x, c, period, lineInc, spread);
+            case 9: return proc<9> (x, c, period, lineInc, spread);
+            case 10: return proc<10> (x, c, period, lineInc, spread);
+            default: return x;
+        }
     }
 };
 
@@ -537,6 +566,8 @@ inline SlotCoeffs makeSlotCoeffs (int type, float a, float b, float c, double sr
             break;
         case 4:
             k.drive = 1.0f + 39.0f * a * a;
+            k.invDrive = 1.0f / k.drive;
+            k.invDriveAfter = 1.0f / (3.0f * std::sqrt (k.drive));
             k.bias = (b - 0.5f) * 1.2f;
             k.biasOut = fastTanh (k.bias);
             k.mix = c;
@@ -558,6 +589,7 @@ inline SlotCoeffs makeSlotCoeffs (int type, float a, float b, float c, double sr
         case 7:
         {
             k.drive = 1.0f + 19.0f * a;
+            k.invDrive = 1.0f / k.drive;
             k.bias = (b - 0.5f) * 1.6f;
             const float t = k.bias * 0.25f + 0.25f;
             k.biasOut = -(4.0f * std::abs (t - std::floor (t + 0.5f)) - 1.0f);
