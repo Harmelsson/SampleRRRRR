@@ -79,6 +79,23 @@ void SampleRRRRRProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
         buffer.clear (ch, 0, buffer.getNumSamples());
 
+    // Safety, pass-through edition. The factory rule is "every plugin ends in pvst::SafetyStage"
+    // (NaN scrub, DC block, limiter, -1 dBFS ceiling). SampleRRRRR generates no sound of its own and
+    // usually sits on the master, where a limiter at -2 dBFS would audibly change the user's mix.
+    // So it keeps only the part that can never colour normal audio: a non-finite sample from
+    // upstream (NaN / Inf) becomes silence, both in the output and in the recording, so a broken
+    // plugin before it can't blast the speakers through it or poison a dragged-out clip.
+    // Everything else is bit-identical to the input (checked in tests/RollingBufferTest.cpp).
+    int bad = 0;
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        auto* d = buffer.getWritePointer (ch);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+            if (! std::isfinite (d[i])) { d[i] = 0.0f; ++bad; }
+    }
+    if (bad > 0)
+        scrubbed.fetch_add (bad);
+
     const int64_t blockStart = ring.getTotalWritten();
 
     if (auto* hostPlayHead = getPlayHead())

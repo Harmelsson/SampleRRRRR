@@ -28,7 +28,7 @@ SeedEditor::SeedEditor (SeedProcessor& pr)
              &prevPreset, &presetName, &nextPreset, &savePreset, &scopeBtn, &fundamentalBox, &seedBox, &partialsBox,
              &rolloffBox, &methodBox, &minDipBox, &toleranceBox, &minSharedBox, &edoStepsBox, &lockScale, &resetEdits,
              &diceTuning, &lockPartials, &scaleDown, &scaleLabel, &scaleUp, &curvePlot, &partialsPlot, &scaleTable, &partialsTable, &dicePage, &mutatePage, &resetPage,
-             &initAll, &importScl, &exportScl, &fitSeed, &modPanel })
+             &initAll, &importScl, &exportScl, &fitSeed, &modPanel, &keyStrip })
         addAndMakeVisible (c);
 
     // Tooltips for the calculator row (hover ~0.6 s).
@@ -153,7 +153,7 @@ SeedEditor::SeedEditor (SeedProcessor& pr)
     buildPages();
     showTab (0);
 
-    setSize (kMainW + kModW + 12, 960);
+    setSize (kMainW + kModW + 12, 960 + kKeysH);
     addAndMakeVisible (glow); // last = on top
     setScaleFactor ((float) proc.uiScale() / 100.0f);
     lastTick = juce::Time::getMillisecondCounterHiRes();
@@ -188,7 +188,7 @@ void SeedEditor::onLockClicked()
 
 void SeedEditor::modDroppedOn (juce::RangedAudioParameter& prm, int mod)
 {
-    proc.addModLink (mod, prm.getParameterID(), 100.0f);
+    proc.addModLinkFromDrop (mod, prm.getParameterID());
 }
 
 void SeedEditor::onLockPartialsClicked()
@@ -556,6 +556,7 @@ void SeedEditor::timerCallback()
     juce::String footer = juce::String (playable) + " playable" + th::dot() + juce::String (out.millis, 1) + " ms";
     if (out.settings.method == xen::Method::Consonance && ! out.searchComplete) footer << th::dot() << "search stopped early";
     scaleTable.setScale (fin, settings.fundamentalHz, footer);
+    keyStrip.setScale (fin, juce::jlimit (0, 127, (int) std::lround (p (ids::baseKey).convertFrom0to1 (p (ids::baseKey).getValue()))));
     const auto model = settings.modelPartials();
     partialsPlot.setPartials (model, settings.seed, settings.fundamentalHz);
     partialsTable.setPartials (model, settings.fundamentalHz);
@@ -720,7 +721,8 @@ void SeedEditor::resized()
     partialsTable.setBounds (right);
     b.removeFromTop (gap);
 
-    synthArea = b.removeFromTop (b.getHeight() - 10);
+    keyStrip.setBounds (b.removeFromBottom (kKeysH).withTrimmedTop (8).withTrimmedBottom (10));
+    synthArea = b;
     auto inner = synthArea.reduced (10, 6).withTrimmedTop (22);
     auto tabs = inner.removeFromTop (26);
     for (int t = 0; t < kTabs; ++t) { tabButtons[(size_t) t]->setBounds (tabs.removeFromLeft (118)); tabs.removeFromLeft (4); }

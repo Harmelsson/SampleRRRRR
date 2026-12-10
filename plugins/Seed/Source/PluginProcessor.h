@@ -117,6 +117,10 @@ public:
     bool isModulatable (const juce::String& paramId) const;
     /// Links `mod` (1..kNumMods) to the parameter. False if not a float parameter, already linked or table full.
     bool addModLink (int mod, const juce::String& paramId, float amountPercent = 100.0f);
+    /// What a chip dropped on a control does (v0.8): addModLink, and if that modulator's depth is still 0 %
+    /// (the default) it is raised to kDropDepth, so the first link is heard right away instead of "nothing happens".
+    static constexpr float kDropDepth = 10.0f;
+    bool addModLinkFromDrop (int mod, const juce::String& paramId);
     void removeModLink (int mod, const juce::String& paramId);
     void setModLinkAmount (int mod, const juce::String& paramId, float amountPercent);
     void clearModLinks();
@@ -162,6 +166,14 @@ public:
     static constexpr int kHitRing = 64;
     std::array<std::atomic<float>, kHitRing> uiHitCents {};
     std::atomic<uint32_t> uiHitSeq { 0 };
+    /// Keyboard strip (v0.8): which MIDI keys the engine is playing right now (one bit per key, incl.
+    /// chord keys and the drone) and a per-key note-on counter, so a key shorter than one refresh still
+    /// lights up. Written by the audio thread.
+    std::array<std::atomic<uint64_t>, 2> uiKeyBits {};
+    std::array<std::atomic<uint32_t>, 128> uiKeyHits {};
+    bool uiKeyDown (int key) const { return key >= 0 && key < 128 && ((uiKeyBits[(size_t) (key >> 6)].load (std::memory_order_relaxed) >> (key & 63)) & 1u) != 0; }
+    /// Notes played by clicking the keyboard strip; merged into the MIDI input at the start of each block.
+    juce::MidiKeyboardState uiKeys;
     int safetyFaults() const { return safety.faultCount(); }
 
 private:
@@ -174,6 +186,9 @@ private:
     void updateScaleOnAudioThread();
     void handleMidi (const juce::MidiMessage& m);
     void publishHits();
+    // Every engine note-on goes through keyOn, so the keyboard strip can count hits per key.
+    void keyOn (int key, float velocity);
+    void publishKeys();
     void updateDrone();
 
     // Engine + FX + safety.

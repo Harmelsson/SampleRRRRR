@@ -337,7 +337,7 @@ void SeedProcessor::handleMidi (const juce::MidiMessage& m)
     {
         for (int k = 0; k < chordSize; ++k)
             if (const int key = m.getNoteNumber() + k * chordStep; key <= 127)
-                engine.noteOn (key, m.getFloatVelocity() * (k == 0 ? 1.0f : 0.85f));
+                keyOn (key, m.getFloatVelocity() * (k == 0 ? 1.0f : 0.85f));
     }
     else if (m.isNoteOff())
     {
@@ -348,6 +348,20 @@ void SeedProcessor::handleMidi (const juce::MidiMessage& m)
     else if (m.isPitchWheel()) bendNorm = (m.getPitchWheelValue() - 8192) / 8192.0;
 }
 
+void SeedProcessor::keyOn (int key, float velocity)
+{
+    engine.noteOn (key, velocity);
+    if (key >= 0 && key < 128) uiKeyHits[(size_t) key].fetch_add (1, std::memory_order_relaxed);
+}
+
+void SeedProcessor::publishKeys()
+{
+    uint64_t lo = 0, hi = 0;
+    engine.heldKeyBits (lo, hi);
+    uiKeyBits[0].store (lo, std::memory_order_relaxed);
+    uiKeyBits[1].store (hi, std::memory_order_relaxed);
+}
+
 void SeedProcessor::updateDrone()
 {
     const bool on = eff (P (ids::drone)) > 0.5;
@@ -355,7 +369,7 @@ void SeedProcessor::updateDrone()
     if (on && droneSounding != key)
     {
         if (droneSounding >= 0) engine.noteOff (droneSounding);
-        engine.noteOn (key, 0.8f);
+        keyOn (key, 0.8f);
         droneSounding = key;
     }
     else if (! on && droneSounding >= 0) { engine.noteOff (droneSounding); droneSounding = -1; }
@@ -380,6 +394,7 @@ void SeedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     levelIn = levelSc = 0.0f;
     if (getBusCount (true) > 0) { auto in = getBusBuffer (buffer, true, 0); if (in.getNumChannels() > 0) levelIn = in.getMagnitude (0, n); }
     if (getBusCount (true) > 1) { auto sc = getBusBuffer (buffer, true, 1); if (sc.getNumChannels() > 0) levelSc = sc.getMagnitude (0, n); }
+    uiKeys.processNextMidiBuffer (midi, 0, n, true); // notes clicked on the keyboard strip join the host's MIDI
     midiNoteOnInBlock = false;
     for (const auto meta : midi) if (meta.getMessage().isNoteOn()) { midiNoteOnInBlock = true; break; }
     buildEngineParams (n / sampleRateHz);
@@ -424,6 +439,7 @@ void SeedProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     const int nh = engine.heldNoteCents (held.data(), kMaxVoices);
     for (int i = 0; i < kMaxVoices; ++i) uiHeld[(size_t) i].store (i < nh ? held[(size_t) i] : std::nanf (""), std::memory_order_relaxed);
     publishHits();
+    publishKeys();
 }
 
 /// Notes struck during this block go into a ring for the UI, so even a note shorter than one screen
@@ -1049,6 +1065,14 @@ bool SeedProcessor::addModLink (int mod, const juce::String& paramId, float amou
     for (auto& l : links) if (l.mod == mod && l.paramId == paramId) return false;
     links.push_back ({ mod, paramId, juce::jlimit (-100.0f, 100.0f, amountPercent) });
     commitLinks();
+    return true;
+}
+
+bool SeedProcessor::addModLinkFromDrop (int mod, const juce::String& paramId)
+{
+    if (! addModLink (mod, paramId, 100.0f)) return false;
+    if (auto* d = apvts.getParameter (seed::ids::modDepth (mod)); d != nullptr && std::abs (d->convertFrom0to1 (d->getValue())) < 1e-4f)
+        d->setValueNotifyingHost (d->convertTo0to1 (kDropDepth));
     return true;
 }
 

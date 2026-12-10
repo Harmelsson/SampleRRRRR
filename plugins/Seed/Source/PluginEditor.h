@@ -5,10 +5,12 @@
 //               Dice tuning; curve / partials plots (editable) and the scale table (on/off)
 //   SYNTH       tabs: Keys & pitch | Envelope | Timbre | FX (rack + 5-band EQ), plus Dice / Mutate / Reset page
 //   MODULATORS  a column on the right: 8 modulators, dragged onto fields to link them
+//   KEYS        along the bottom: the piano keys with the scale note each one plays (v0.8)
 // The editor only draws and edits parameters; the calculator itself lives in the processor.
 #include "EqView.h"
 #include "FxRackView.h"
 #include "Help.h"
+#include "KeyStrip.h"
 #include "ModPanel.h"
 #include "PluginProcessor.h"
 #include "ui/CalculatorViews.h"
@@ -157,7 +159,7 @@ private:
 
     // Synth.
     static constexpr int kTabs = 4;
-    static constexpr int kMainW = 1240, kModW = 340;
+    static constexpr int kMainW = 1240, kModW = 340, kKeysH = 84; // kKeysH: key strip incl. gap above and margin below
     std::array<std::unique_ptr<pvst::FlatButton>, kTabs> tabButtons;
     std::array<ControlPage, kTabs> pages;
     int currentTab = 0;
@@ -169,6 +171,7 @@ private:
     pvst::EnvelopeView* envelopeView = nullptr;
     FxPage* fxPage = nullptr;
     ModPanel modPanel;
+    KeyStrip keyStrip { proc };   // bottom: which scale note every piano key plays, lights while played (v0.8)
     GlowOverlay glow;
     juce::TooltipWindow tooltipWindow { this, 600 };
 

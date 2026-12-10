@@ -28,7 +28,9 @@ To see a build that's still running: the **Actions** tab at the top of the repo 
 
 Check the tiny grey text in the bottom-right of the plugin window: `v0.1.0 · build N · abc1234`.
 **N must match the build number in `BUILD.txt`** — otherwise FL is still using an old copy.
-(SampleRRRRR does not show this label yet.)
+(SampleRRRRR shows it since v0.2.0, bottom right.)
+
+Every plugin has a manual explaining each control: `plugins/<Name>/MANUAL.md` in the repository.
 
 ## 3. Quick try without FL (optional)
 `Standalone/Seed.exe` runs Seed as its own app (pick your audio device in its Options menu).

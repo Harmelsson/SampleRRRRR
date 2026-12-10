@@ -1,5 +1,7 @@
 # SampleRRRRR
 
+> **Manual (every control explained): [MANUAL.md](MANUAL.md)**
+
 A VST3 effect for FL Studio that works like Reaper's Global Sampler: drop it on a mixer track and it keeps recording whatever passes through, so you can grab the last few seconds or bars and drag them straight into the playlist.
 
 ## Install (Windows, FL Studio)
@@ -26,7 +28,7 @@ The beat grid uses FL's song position while the transport is playing and extends
 
 ## Building from source
 
-Requires CMake 3.22+ and a C++17 compiler (Visual Studio 2022 on Windows). JUCE is downloaded automatically.
+Requires CMake 3.22+ and a C++20 compiler (Visual Studio 2022 on Windows). JUCE is downloaded automatically.
 
 From the repository's top folder:
 
@@ -45,4 +47,4 @@ Paths are inside `plugins/SampleRRRRR/`.
 - `Source/PluginProcessor.*` – pass-through effect, parameters, tempo grid.
 - `Source/WaveformView.*` – waveform drawing, zoom, selection, drag-out.
 - `Source/ClipExporter.h` – writes a selection to WAV.
-- `tests/` – buffer unit test, plus a local harness that renders the editor to PNG.
+- `tests/` – buffer unit test, processor test (bit-identical pass-through, NaN scrub; runs in CI), plus a local harness that renders the editor to PNG.

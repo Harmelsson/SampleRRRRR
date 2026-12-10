@@ -497,3 +497,26 @@ glue compressor with make-up + asymmetric tanh drive with a level-compensation t
    (tested -24 -> 0 dB instead).
 **Numbers:** CPU (Linux, stereo 48 kHz, 4x oversampling): everything at 100 % ~8 %, defaults ~4 % of one core.
 **Not verified:** by ear, in FL Studio.
+## 2026-12-09 — VST Factory — Seed v0.8.0, SampleRRRRR v0.2.0, manuals (thread "Advance the other plugins")
+**User (verbatim-ish, 2026-12-08):** Strand "may be my favourite sound design tool as of yet"; wants that direction (sounds on
+the fly, workflow booster). UI is "shitty" but doesn't need fixing yet (flagged). Asked whether logs are kept, because later
+he wants a voice call where the agent explains every setting ("tutorial"). New plugin idea "Beef" (sample beefer). "Anything to
+move forward with the other VSTs without need for my telling? If so, proceed, use multiple threads." Model: Opus, high effort.
+**Split:** Strand, Beef and Sane v0.3 each got their own thread; this one did Seed, SampleRRRRR, build check, manuals.
+**Done:**
+- Seed v0.8.0: `KeyStrip.h` (bottom keyboard strip from the 2026-10-17 backlog: scale note per key with the Scale table's
+  numbering, cents, period bars, Base key marker, lights from `uiKeyBits` / `uiKeyHits`, click to play via `uiKeys`
+  MidiKeyboardState merged into the MIDI at block start). Engine reports held keys (`heldKeyBits`); note-ons go through
+  `keyOn` to count hits. `addModLinkFromDrop`: a chip dropped while its modulator's depth is 0 % sets depth 10 % (default
+  depth 0 made the first link silent). Tooltips: removed "Not used in 12-EDO key mode" (key modes gone since v0.7).
+- SampleRRRRR v0.2.0: build label, NaN/Inf scrub (output + recording), JUCE 8 WAV writer API, `SampleRRRRRTests` in CI.
+- Manuals: `plugins/Seed/MANUAL.md`, `plugins/SampleRRRRR/MANUAL.md`; CLAUDE.md rule "every plugin has a MANUAL.md".
+**Decision:** SampleRRRRR gets the NaN/Inf scrub only, not the full SafetyStage: it is a recorder on the master, and a
+limiter at -2 dBFS / DC blocker there would change the user's mix. Flagged to the user.
+**Verified (Linux):** all four test suites pass (Seed 176 checks incl. 13 new; SampleRRRRR 12 new). Strip vs engine agree on
+11 keys of a seed-2.5 dissonance scale with a note off, a moved note and a custom note (0.0000 c). Snapshots checked.
+**Failed / fixed on the way:** fresh container had no X11/ALSA headers (JUCE configure failed) -> apt line from LESSONS.
+First strip layout (46 px) was unreadable: labels collided with black keys and octave names -> 66 px strip, black keys 52 %,
+labels below them, octave names in the C key's free corner. In the editor snapshot the lit curve note and the strip seemed to
+disagree: the snapshot has an LFO on the seed and the calculator keeps running after audio stops; the direct engine test agrees.
+**Not verified:** FL Studio itself (window height +84 px with window scale; clicking the strip while FL's keyboard is in use).

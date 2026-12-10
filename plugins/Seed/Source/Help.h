@@ -18,7 +18,8 @@ inline juce::String helpFor (const juce::String& id)
         { tolerance, "Consonance method: how close (in cents) two partials must be to count as 'the same pitch'." },
         { minShared, "Consonance method: how many partials two notes must share to be kept." },
         { edoSteps, "EDO / Seed-EDO: how many equal steps the period is cut into (1-120). 12 is a piano; scroll up for many more notes, then switch off the ones you don't want in the Scale table." },
-        { baseKey, "Which MIDI key plays the FIRST note (the unison) of the scale. Keys above climb through the scale, keys below go down. Default C4 (60). Set it to the key you start on so the first note you see in your piano roll is the plugin's first note. Not used in 12-EDO key mode (normal tuning)." },
+        { baseKey, "Which MIDI key plays the FIRST note (the unison) of the scale. Keys above climb through the scale, keys below go down. Default C4 (60). Set it to the key you start on so the first note you see in your piano roll is the plugin's first note. The keyboard strip at the bottom of the window shows which scale note every key plays." },
+        // keyMode / magnet: legacy (their controls were removed in v0.7, the keyboard always plays the scale).
         { keyMode, "12-EDO = normal piano tuning. Seed-12 = 12 keys per seed 'octave'. Scale = each key is the next note of the calculated scale (from the base key). Magnet = Seed-12 keys pulled towards the nearest scale note." },
         { magnet, "Magnet mode: how strongly each key is pulled to the nearest scale note (0 % = plain stretched keys, 100 % = snapped onto the scale)." },
         { life, "Loudness follows how strong each scale note is. A note in a shallow valley of the dissonance curve (weak) is played quieter, a deep one at full level. 0 % = all notes equally loud. While you hold keys and change the seed, notes can fade in or away as their valleys deepen or flatten." },
@@ -29,7 +30,7 @@ inline juce::String helpFor (const juce::String& id)
         { fshift, "Adds this many Hz to EVERY partial (not a multiplication): the sound turns inharmonic, like a ring-mod / frequency shifter. Live." },
         { bendRange, "How far the pitch-bend wheel of your keyboard bends, in semitones (2 = plus/minus 2 semitones). 0 = wheel does nothing." },
         { chordSize, "One key plays this many notes at once." },
-        { chordStep, "Distance between the chord's keys. In Scale mode this counts scale degrees, so you stack the calculated scale's own notes." },
+        { chordStep, "Distance between the chord's keys. Keys are scale notes, so this counts scale steps: you stack the calculated scale's own notes." },
         { drone, "Plays a constant note without any MIDI - handy for testing the sound." },
         { droneNote, "Which MIDI key the drone plays." },
         { attack, "Time to fade in (0 ms = instant)." },

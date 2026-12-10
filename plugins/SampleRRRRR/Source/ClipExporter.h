@@ -42,13 +42,13 @@ namespace ClipExporter
             return {};
 
         juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> writer (
-            wav.createWriterFor (stream.get(), sampleRate, (unsigned int) clip.getNumChannels(), 24, {}, 0));
-
+        // JUCE 8 API: the writer takes the stream over (and sets `stream` to null) only if it succeeds.
+        auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions()
+                                                       .withSampleRate (sampleRate)
+                                                       .withNumChannels (clip.getNumChannels())
+                                                       .withBitsPerSample (24));
         if (writer == nullptr)
             return {};
-
-        stream.release(); // the writer owns it now
 
         if (! writer->writeFromAudioSampleBuffer (clip, 0, numSamples))
             return {};

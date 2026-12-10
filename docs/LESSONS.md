@@ -166,3 +166,14 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   for a -12 dB RMS sine made 0 dBFS drums 5 dB quieter. Check levels with drums, voice and bass, and with a bare-engine
   probe (no safety limiter) to tell engine level from limiter level.
 - **A knob that jumps into the safety limiter makes click tests fail** for the wrong reason: test the knob's own range.
+
+## 2026-12-09
+- **A fresh container has no JUCE Linux deps** (configure fails on `X11/extensions/Xrandr.h`). Run the apt line above first;
+  a full Seed + Sane + SampleRRRRR build then takes ~25 min on 4 cores (LTO).
+- **Default modulator depth 0 % made new links silent** ("drag a chip, nothing happens"). Defaults must make the first
+  gesture audible; Seed now sets 10 % on the first drop.
+- **Editor snapshots with LFOs on calculator values are not consistent snapshots**: the worker keeps producing scales after
+  the audio thread stops, so UI and engine can show different scales. Check UI-vs-engine agreement in a test without
+  modulation, not from a picture.
+- **Pass-through plugins and the safety rule**: the limiter/DC part of `pvst::SafetyStage` would colour a recorder on the
+  master; SampleRRRRR keeps only the NaN/Inf scrub (documented in CLAUDE.md).

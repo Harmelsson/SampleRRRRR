@@ -16,6 +16,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "KeyStrip.h"
 #include "xen/Stretch.h"
 #include "xen/CalculatorWorker.h"
 #include "dsp/Eq.h"
@@ -1346,6 +1347,104 @@ void testV07()
     }
 }
 
+/// v0.8: the keyboard strip says which scale note every piano key plays, and lights the played keys.
+void testV08()
+{
+    std::cout << "v0.8 (keyboard strip: scale note per key, lights)" << std::endl;
+    namespace ids = seed::ids;
+
+    // Held cents (above the Fundamental) of the one note the engine plays right now, NaN if none.
+    auto heldCents = [] (SeedProcessor& p) {
+        for (auto& h : p.uiHeld) if (std::isfinite (h.load())) return (double) h.load();
+        return std::nan ("");
+    };
+    // The strip's idea of a key, in the engine's units (cents above the unison, periods included).
+    auto stripCents = [] (const KeyStrip& k, const xen::FinalScale& f, int key) {
+        const auto d = k.describe (key);
+        return d.cents + d.period * f.period;
+    };
+
+    {   // EDO 12, base key C4: the plain piano.
+        Rig r;
+        KeyStrip strip (*r.proc);
+        strip.setScale (r.proc->finalScale(), 60);
+        const auto c4 = strip.describe (60), g4 = strip.describe (67), c5 = strip.describe (72), b3 = strip.describe (59);
+        check (c4.valid && c4.label == "0" && c4.periodStart && c4.period == 0, "EDO 12: C4 (base key) plays note 0, a period starts there");
+        check (g4.label == "7" && std::abs (g4.cents - 700.0) < 0.01 && ! g4.periodStart, "EDO 12: G4 plays note 7 = 700 c", juce::String (g4.cents, 3));
+        check (c5.label == "0" && c5.period == 1 && c5.periodStart, "EDO 12: C5 = note 0 one period up");
+        check (b3.label == "11" && b3.period == -1, "EDO 12: B3 = note 11 one period down");
+        check (strip.firstVisibleKey() == 36, "the strip starts two octaves below the base key's octave (C2)", juce::String (strip.firstVisibleKey()));
+    }
+
+    {   // EDO 5 + a switched-off note: keys skip it, periods every 4 keys, base key elsewhere.
+        Rig r;
+        r.set (ids::edoSteps, 5.0f);
+        r.set (ids::noteOn (2), 0.0f);
+        r.set (ids::baseKey, 62.0f);
+        r.settleCalculator();
+        KeyStrip strip (*r.proc);
+        const auto fin = r.proc->finalScale();
+        strip.setScale (fin, 62);
+        check (strip.describe (62).label == "0" && strip.describe (63).label == "1" && strip.describe (64).label == "3",
+               "EDO 5 with note 2 off: base key D4 = 0, then 1, then 3 (note 2 is skipped)");
+        check (strip.describe (66).periodStart && strip.describe (66).period == 1, "4 playable notes: the next period starts 4 keys up");
+    }
+
+    {   // The strip agrees with what the engine really plays, key by key (a calculated, stretched scale).
+        Rig r;
+        r.set (ids::method, 0.0f);
+        r.set (ids::seed, 2.5f);
+        r.set (ids::noteOn (2), 0.0f);                                              // hand edits too: a note off,
+        r.set (ids::noteOffset (4), 25.0f);                                         // a moved note,
+        r.set (ids::customNoteCents (1), 1450.0f); r.set (ids::customNoteOn (1), 1.0f); // a custom note
+        r.settleCalculator();
+        const auto fin = r.proc->finalScale();
+        KeyStrip strip (*r.proc);
+        strip.setScale (fin, 60);
+        double worst = 0.0;
+        int tested = 0;
+        for (int key = 52; key <= 84; key += 3)
+        {
+            r.render (0.03, Rig::noteOn ({ key }));
+            const double engine = heldCents (*r.proc);
+            r.render (0.03, Rig::noteOff (key));
+            r.render (0.4); // let it end so the next key is alone
+            if (! std::isfinite (engine)) { worst = 1e9; continue; }
+            worst = std::max (worst, std::abs (engine - stripCents (strip, fin, key)));
+            ++tested;
+        }
+        check (tested == 11 && worst < 0.01, "seed 2.5 dissonance scale with hand edits: every key's label matches the pitch the engine plays",
+               juce::String (tested) + " keys, worst " + juce::String (worst, 4) + " c");
+    }
+
+    {   // A dropped chip with depth 0 % gets a small default depth so the link is heard; a set depth is kept.
+        Rig r;
+        r.proc->addModLinkFromDrop (1, ids::tilt);
+        r.set (ids::modDepth (2), -35.0f);
+        r.proc->addModLinkFromDrop (2, ids::tilt);
+        auto depth = [&r] (int m) { auto* d = r.proc->apvts.getParameter (ids::modDepth (m)); return d->convertFrom0to1 (d->getValue()); };
+        check (std::abs (depth (1) - SeedProcessor::kDropDepth) < 0.01f && std::abs (depth (2) + 35.0f) < 0.01f && r.proc->modMaskFor (ids::tilt) == 3u,
+               "drop a chip: depth 0 % becomes 10 % (audible at once), a depth already set stays", juce::String (depth (1)) + " / " + juce::String (depth (2)));
+    }
+
+    {   // Lights: clicking the strip plays the note; the processor reports held keys and counts hits.
+        Rig r;
+        const uint32_t before = r.proc->uiKeyHits[64].load();
+        r.proc->uiKeys.noteOn (1, 64, 0.8f);
+        auto x = r.render (0.2);
+        check (r.proc->uiKeyDown (64) && r.proc->uiKeyHits[64].load() == before + 1 && peakOf (x) > 0.01f,
+               "a click on the strip plays key 64; the key reports as held, its hit counter went up");
+        r.proc->uiKeys.noteOff (1, 64, 0.0f);
+        r.render (0.05);
+        check (! r.proc->uiKeyDown (64), "released key: no longer reported as held (it fades in the strip)");
+        r.set (ids::chordSize, 3.0f); r.set (ids::chordStep, 2.0f);
+        r.render (0.05, Rig::noteOn ({ 60 }));
+        check (r.proc->uiKeyDown (60) && r.proc->uiKeyDown (62) && r.proc->uiKeyDown (64), "chord keys light up too (60 + 62 + 64)");
+        r.render (0.05, Rig::noteOff (60));
+        check (! r.proc->uiKeyDown (60) && ! r.proc->uiKeyDown (62) && ! r.proc->uiKeyDown (64), "and go dark together on release");
+    }
+}
+
 void snapshot (const juce::File& file)
 {
     SeedProcessor proc;
@@ -1471,6 +1570,7 @@ int main (int argc, char** argv)
     testV06();
     testLfoShape();
     testV07();
+    testV08();
     for (int i = 1; i + 1 < argc; ++i)
         if (juce::String (argv[i]) == "--snapshot")
             snapshot (juce::File::getCurrentWorkingDirectory().getChildFile (argv[i + 1]));

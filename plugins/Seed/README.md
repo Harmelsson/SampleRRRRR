@@ -1,5 +1,7 @@
 # Seed
 
+> **Manual (every control explained): [MANUAL.md](MANUAL.md)**
+
 > Current version and feature list: `docs/PLAYGROUND.md` and `docs/STATUS.md` (this README is the v0.1-0.2 history).
 
 Stretched-partial additive synth: the seed idea (from ArtHar's calculator) made playable in FL.
