@@ -29,6 +29,7 @@ cross-note consonance `R ≈ (m/n)^S`.
 
 | # | Name (working) | What it does | Weird | Risk | Status |
 |---|---|---|---|---|---|
+| F9 | **Beef** | Sample beefer: octave-down sub, vocoder "growl", saturator + glue comp, wavefold / pitch-tracking comb. Few knobs. | 🟡 | low | **shipped v0.1.0** (own plugin) |
 | F7 | **Rough Reverb** | Combs on the scale + twins detuned to max roughness (built into Seed v0.3). Could become its own FX plugin. | 🔴 | low | in Seed |
 | F8 | **Partial Delay** | Delay fed only by picked partials, spiral pitch per repeat (in Seed v0.3). | 🔴 | low | in Seed |
 | F1 | **Stretch Resonator** | Bank of resonators tuned to a stretched partial series; MIDI or knob sets f0. Put it on drums/noise/voice → it rings like a bell that shouldn't exist. | 🟡 | low | idea — strong 2nd candidate |
@@ -68,3 +69,14 @@ cross-note consonance `R ≈ (m/n)^S`.
 | S7 | Record straight into Strand from the mixer (now: load a file; SampleRRRRR clips work) | idea |
 | S8 | Store the audio inside the FL project (now: file path only) | idea |
 | S9 | Partial threshold / count knob (fewer, louder partials = more abstract) | idea |
+
+## Beef (sample beefer) — next steps / ideas (2026-12-08)
+| # | Idea | Status |
+|---|---|---|
+| B1 | 5 macro knobs (BEEF, SUB, GROWL, TONE, MELT) + MIX / OUTPUT | **shipped v0.1.0** |
+| B2 | Sidechain carrier for GROWL (vocode the voice onto another track, e.g. a bass line) | idea |
+| B3 | GROWL carrier choices: saw / chord (sub + fifth) / noise, or tuned to a fixed note via MIDI | idea |
+| B4 | SUB "glide" knob: smooth the octave switch so the sub slides instead of stepping | idea |
+| B5 | MELT pitch ratio: comb at the 5th / octave above instead of the octave below (metallic) | idea 🔴 |
+| B6 | Transient knob (punch vs. body) if drums need more snap after squashing | idea |
+| B7 | Presets ("Drum bus", "Vocal monster", ...) | idea |

@@ -158,3 +158,11 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   explain the same harmonics). Pivot anything "around the melody" on the median f0, not on the lowest partial.
 - **Snapping onto non-uniform grids** (2026-12-08): map pitch to a continuous step number (linear in pitch between
   neighbouring notes); then rounding = nearest note and one hysteresis threshold works for EDO, Scala and harmonics.
+
+## Beef (sample beefer, 2026-12-08)
+- **Vocoder carrier must not contain much of the modulator itself**: a fuzz of the input as carrier vocodes back into the
+  same voice (correlation 0.75). For a "different instrument talks" sound the carrier must be its own source.
+- **Level compensation calibrated on a sine misleads for peaky material**: compressor without make-up + drive normalised
+  for a -12 dB RMS sine made 0 dBFS drums 5 dB quieter. Check levels with drums, voice and bass, and with a bare-engine
+  probe (no safety limiter) to tell engine level from limiter level.
+- **A knob that jumps into the safety limiter makes click tests fail** for the wrong reason: test the knob's own range.
