@@ -6,6 +6,25 @@ _Last updated: 2026-12-10 (merged Beef v0.1.0, Strand v0.2.0, Seed v0.8.0, Sane 
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
 
+## Sane v0.3.0 — merged 2026-12-10, waiting for the user's ears (2026-12-09)
+Built from mockup 3 + the user's v0.1 wishes (the user never gave an explicit verdict on mockup 3; built per the plan).
+**Manual (every control):** `plugins/Sane/MANUAL.md`. 71 headless checks pass (Linux); VST3 compiles.
+**New:** exciter attack / hold / decay (drag handles), RANDOM vs LOCK noise + seed + dice, 3-band TONE on the noise
+before the loop; DYN EQ slot type (5 bands; in loop gain = dB per 50 ms = ring time per band); OUTPUT EQ tab (5 dynamic
+bands); MODULATION row above the keys (VEL, KEY, RAND, ENV 1-2, LFO 1-4, WHEEL, PRESSURE; drag onto any knob/bar, white
+rings, link list); old velocity/key knobs become links when old projects load. CPU (Linux, 12 voices): default
+24 % -> 20 %, extreme 75 % -> 57 % of one core.
+
+### What to listen for (Sane v0.3.0)
+1. Old FL project with Sane v0.2: loads and sounds the same (velocity / key behaviour now shows as links).
+2. LOCK + dice: every hit identical; click dice until a hit you like. RANDOM: alive again.
+3. Exciter attack up to 10 ms+: soft mallet; hold up: louder, denser ring. Decay long: brush.
+4. TONE high -12: the RING turns dark (not only the click). Mid boost + sweep freq: the loop "rings" where the bell is.
+5. Dyn EQ slot IN LOOP: drag a band up (+): that frequency rings longer, too far = howl (stays safe). Down: dies fast.
+6. OUTPUT EQ tab: dynamic bars; threshold low + a band's dynamic -6: loud hits duck that band.
+7. Drag VEL / ENV 1 / LFO onto knobs. ENV 1 -> filter cutoff (minus): ring closes as it decays. WHEEL -> feedback live.
+8. CPU in FL compared with v0.2 (should be lower).
+
 ## Seed v0.8.0 + SampleRRRRR v0.2.0 (2026-12-09, "move the other plugins forward") — waiting for the user's ears
 Done without new user input (user: "anything to move forward with the other VSTs without need for my telling"):
 - **Seed: keyboard strip** along the bottom (user backlog 2026-10-17): every piano key shows the scale note it plays (same
@@ -76,11 +95,8 @@ middle-click = default, INIT button, bigger / darker text. Tests: all pass (`plu
 CPU (Linux): default 12 voices ~28 %; extreme (Partials, 5 slots incl. freq shift + chorus, 12 voices) ~83 % → optimise in v0.3.
 **Mockup 3** (right board on the canvas, `docs/mockups/sane/V3.dc.html`): exciter envelope + lock/random + 3-band tone,
 Dyn EQ slot + output EQ (tab next to HIT), modulation row above the keys (11 sources, editor, link list, white rings on knobs).
-The per-note "velocity → X" bars are gone (replaced by modulation). **Next:** user verdict on mockup 3 → build v0.3.
-
-### What to listen for (Sane v0.2.0)
-INIT first, then add one slot at a time (Saturate / Freq Shift / Disperse / Filter IN vs AFTER LOOP), loop TIME in Hz / BPM,
-DIRECT, hover help. Full 8-point list: this file as of commit c8c3043 (`git show c8c3043:docs/STATUS.md`).
+The per-note "velocity → X" bars are gone (replaced by modulation).
+Superseded by v0.3.0 above.
 
 ## Seed v0.7.0 (v0.8.0 adds the keyboard strip, see top) — feedback batch 2 (drawn LFOs, modulate everything, locks, window scale)
 Design: `docs/PLAYGROUND.md` ("v0.7.0 changes"); every control: `plugins/Seed/MANUAL.md`. Not yet tested in FL by the
@@ -116,7 +132,7 @@ user. First to check (could not be tested here): the keyboard-focus fix (Windows
    the real notes. Fundamental + Base key decide where the first note is.
 
 ## Next (user chooses)
-- **Sane v0.2** after the user's first listen: kit drawer, link groups (★ leader wins), Seed scale keys, CPU work.
+- **Sane** after the user's v0.3 listen: kit drawer, link groups (★ leader wins), Seed scale keys, drawn LFO / env shapes.
 - FX feedback (user announced it comes after this batch).
 - Partial-based FX from IDEAS.md (R1–R7), a distortion primer + tuned distortion.
 - More synths using the shared calculator once Seed is curated.

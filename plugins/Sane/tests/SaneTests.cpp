@@ -102,6 +102,7 @@ struct Rig
         for (int s = 1; s <= kNumSlots; ++s) set (ids::slot (s, "type"), 0.0f);
         set (ids::exRandom, 0.0f); set (ids::exVelRandom, 0.0f); set (ids::stRandom, 0.0f);
         set (ids::coupling, 0.0f); set (ids::width, 0.0f);
+        proc->clearModLinks();   // v0.3: no modulation (the fresh instance has velocity / key links)
     }
 
     /// Renders `seconds`, optionally with a note-on at the start (and note-off at `offAt` seconds). Returns the left channel.
@@ -288,12 +289,12 @@ void testHit()
         check (s1 != s2, "every note gets new noise (different burst seeds)");
     }
     {
-        Rig r; r.set (ids::stBase, 0.5f); r.set (ids::stVel, -0.6f); r.set (ids::stKey, 0.0f); r.set (ids::stRandom, 0.0f);
+        Rig r; r.set (ids::stBase, 0.5f); r.proc->clearModLinks(); r.proc->addModLink (SrcVel, ids::stBase, -60.0f); r.set (ids::stRandom, 0.0f);
         r.render (0.05, 60, 1.0f);
         const float loud = r.proc->engine.report.strikeR.load();
         r.render (0.05, 62, 0.2f);
         const float soft = r.proc->engine.report.strikeR.load();
-        check (loud < soft, "velocity -> position: loud hits land nearer the centre", "loud " + juce::String (loud, 2) + ", soft " + juce::String (soft, 2));
+        check (loud < soft, "VEL link -> position: loud hits land nearer the centre", "loud " + juce::String (loud, 2) + ", soft " + juce::String (soft, 2));
     }
     {
         Rig r;
@@ -424,6 +425,255 @@ void testV02()
     }
 }
 
+
+// ------------------------------------------------------------------------------------------------
+// v0.3: exciter envelope / lock / tone, Dyn EQ slot, output EQ, modulation, migration
+// ------------------------------------------------------------------------------------------------
+std::vector<float> burstSamples (const dsp::BurstSettings& b, int n)
+{
+    dsp::BurstGen g; g.start (b, kSr);
+    std::vector<float> x;
+    for (int i = 0; i < n; ++i) { float l, r; g.next (l, r); x.push_back (l); }
+    return x;
+}
+
+bool allFinite (const std::vector<float>& x, float& peak)
+{
+    peak = 0.0f;
+    for (auto v : x) { if (! std::isfinite (v)) return false; peak = std::max (peak, std::abs (v)); }
+    return true;
+}
+
+void testV03()
+{
+    std::cout << "v0.3: exciter" << std::endl;
+    {
+        dsp::BurstSettings b; b.seed = 99; b.lengthMs = 5.0f; b.level = 1.0f; b.attackMs = 4.0f; b.holdMs = 6.0f;
+        const auto x = burstSamples (b, (int) (0.03 * kSr));
+        const double early = rmsDb (x, 0, (size_t) (0.001 * kSr)), held = rmsDb (x, (size_t) (0.005 * kSr), (size_t) (0.004 * kSr));
+        const double tail = rmsDb (x, (size_t) (0.022 * kSr), (size_t) (0.004 * kSr));
+        check (held - early > 6.0 && held - tail > 10.0, "burst envelope: slow attack rises, hold stays up, then it decays",
+               "first ms " + juce::String (early, 1) + ", hold " + juce::String (held, 1) + ", tail " + juce::String (tail, 1) + " dB");
+        check (std::abs (dsp::BurstGen::envelopeAt (b, kSr, (int) (0.007 * kSr)) - 1.0f) < 1e-6f, "  the UI's envelope maths matches (full level during hold)");
+    }
+    {
+        // the envelope changes character, not loudness (energy-normalised)
+        double e[3]; int k = 0;
+        for (auto set : { std::array<float, 3> { 0.3f, 0.0f, 5.0f }, std::array<float, 3> { 8.0f, 20.0f, 5.0f }, std::array<float, 3> { 0.3f, 0.0f, 60.0f } })
+        {
+            Rig r; r.plain (CoreMembrane); r.set (ids::exAttack, set[0]); r.set (ids::exHold, set[1]); r.set (ids::exLength, set[2]);
+            auto x = r.render (0.6, 48, 0.9f);
+            e[k++] = rmsDb (x, 0, x.size());
+        }
+        const double spread = std::max ({ e[0], e[1], e[2] }) - std::min ({ e[0], e[1], e[2] });
+        check (spread < 6.0, "stick / push / brush envelopes give similar loudness (energy kept constant)",
+               juce::String (e[0], 1) + " / " + juce::String (e[1], 1) + " / " + juce::String (e[2], 1) + " dB");
+    }
+    {
+        Rig a; a.plain (CoreMembrane); a.set (ids::exNoise, (float) NoiseLock); a.set (ids::exRandom, 1.0f);
+        auto h1 = a.render (0.08, 48, 0.8f);
+        a.render (1.5);   // let it ring out
+        Rig b; b.plain (CoreMembrane); b.set (ids::exNoise, (float) NoiseLock); b.set (ids::exRandom, 1.0f);
+        auto h2 = b.render (0.08, 48, 0.8f);
+        auto h3 = a.render (0.08, 48, 0.8f);
+        double d12 = 0.0, d13 = 0.0, ref = 0.0;
+        for (size_t i = 0; i < h1.size(); ++i) { d12 += (h1[i] - h2[i]) * (h1[i] - h2[i]); d13 += (h1[i] - h3[i]) * (h1[i] - h3[i]); ref += h1[i] * h1[i]; }
+        check (d12 < 1e-9 * ref + 1e-12 && d13 < 1e-6 * ref + 1e-9, "LOCK: every hit plays exactly the same noise (even with RANDOM AMOUNT at 100 %)",
+               "diff " + juce::String (10.0 * std::log10 (d13 / (ref + 1e-30) + 1e-30), 1) + " dB");
+        Rig c; c.plain (CoreMembrane); c.set (ids::exNoise, (float) NoiseRandom);
+        auto r1 = c.render (0.08, 48, 0.8f); c.render (1.5); auto r2 = c.render (0.08, 48, 0.8f);
+        double dr = 0.0; for (size_t i = 0; i < r1.size(); ++i) dr += (r1[i] - r2[i]) * (r1[i] - r2[i]);
+        check (dr > 0.01 * ref, "RANDOM: two hits differ");
+        Rig d; d.plain (CoreMembrane); d.set (ids::exNoise, (float) NoiseLock); d.set (ids::exSeed, 17.0f);
+        auto s17 = d.render (0.08, 48, 0.8f);
+        double ds = 0.0; for (size_t i = 0; i < h1.size(); ++i) ds += (h1[i] - s17[i]) * (h1[i] - s17[i]);
+        check (ds > 0.01 * ref, "  another SEED = another fixed noise");
+    }
+    {
+        Rig a; a.plain (CoreDelay); a.set (ids::exDirect, 0.0f); auto flat = a.render (0.03, 60, 1.0f);
+        Rig b; b.plain (CoreDelay); b.set (ids::exDirect, 0.0f); b.set (ids::exHigh, 15.0f); b.set (ids::exLow, -15.0f); auto bright = b.render (0.03, 60, 1.0f);
+        const double tilt0 = bandEnergyDb (flat, 0, 960, 5000.0, 12000.0) - bandEnergyDb (flat, 0, 960, 100.0, 300.0);
+        const double tilt1 = bandEnergyDb (bright, 0, 960, 5000.0, 12000.0) - bandEnergyDb (bright, 0, 960, 100.0, 300.0);
+        check (tilt1 - tilt0 > 15.0, "exciter TONE: high +15 / low -15 tilts the hit bright", juce::String (tilt1 - tilt0, 1) + " dB more highs vs lows");
+    }
+
+    std::cout << "v0.3: Dyn EQ slot + output EQ" << std::endl;
+    {
+        // in loop, a cut at the fundamental makes it die much faster (gain = dB per 50 ms)
+        auto tailAt220 = [] (float gainDb) {
+            Rig r; r.plain (CoreDelay); r.set (ids::feedback, 0.85f); r.set (ids::damp, 0.0f);
+            r.set (ids::slot (1, "type"), (float) SlotDynEq); r.set (ids::slot (1, "c"), 1.0f);
+            r.set (ids::slotEq (1, 3, 'f'), 220.0f); r.set (ids::slotEq (1, 3, 'g'), gainDb); r.set (ids::slotEq (1, 3, 'q'), 2.0f);
+            auto x = r.render (0.8, 57, 0.9f);
+            return 20.0 * std::log10 (toneAmp (x.data() + (size_t) (0.5 * kSr), (size_t) (0.2 * kSr), 220.0) + 1e-12);
+        };
+        const double flat = tailAt220 (0.0), cut = tailAt220 (-6.0);
+        check (flat - cut > 25.0, "Dyn EQ IN LOOP: -6 dB at the fundamental = it dies much faster (dB per 50 ms)",
+               "220 Hz at 0.5 s: " + juce::String (flat, 1) + " -> " + juce::String (cut, 1) + " dB");
+    }
+    {
+        // dynamic part: dyn -18 dB on a band + low threshold -> loud hits get that band cut, soft hits much less
+        auto ratio = [] (float vel, float dyn) {
+            Rig r; r.plain (CoreDelay); r.set (ids::feedback, 0.6f); r.set (ids::damp, 0.0f);
+            r.set (ids::slot (1, "type"), (float) SlotDynEq); r.set (ids::slot (1, "place"), (float) PlaceAfter);
+            r.set (ids::slot (1, "a"), 0.35f); r.set (ids::slot (1, "b"), 0.0f); r.set (ids::slot (1, "c"), 1.0f);
+            r.set (ids::slotEq (1, 3, 'f'), 220.0f); r.set (ids::slotEq (1, 3, 'd'), dyn); r.set (ids::slotEq (1, 3, 'q'), 1.0f);
+            auto x = r.render (0.15, 57, vel);
+            return 20.0 * std::log10 (toneAmp (x.data() + 2400, 2400, 220.0) + 1e-12);
+        };
+        const double loudCut = ratio (1.0f, -18.0f) - ratio (1.0f, 0.0f), softCut = ratio (0.15f, -18.0f) - ratio (0.15f, 0.0f);
+        check (loudCut < -6.0 && softCut - loudCut > 4.0, "Dyn EQ dynamic range: a loud hit pulls the band down, a soft one much less",
+               "loud " + juce::String (loudCut, 1) + " dB, soft " + juce::String (softCut, 1) + " dB");
+    }
+    {
+        Rig a; a.plain (CoreDelay); a.set (ids::feedback, 0.8f); auto x0 = a.render (0.6, 57, 0.9f);
+        Rig b; b.plain (CoreDelay); b.set (ids::feedback, 0.8f); b.set (ids::outEq (3, 'f'), 660.0f); b.set (ids::outEq (3, 'g'), 12.0f); b.set (ids::outEq (3, 'q'), 3.0f);
+        auto x1 = b.render (0.6, 57, 0.9f);
+        const double a0 = 20 * std::log10 (toneAmp (x0.data() + 9600, 9600, 660.0)), a1 = 20 * std::log10 (toneAmp (x1.data() + 9600, 9600, 660.0));
+        const double f0 = 20 * std::log10 (toneAmp (x0.data() + 9600, 9600, 220.0)), f1 = 20 * std::log10 (toneAmp (x1.data() + 9600, 9600, 220.0));
+        check (a1 - a0 > 9.0 && std::abs (f1 - f0) < 2.0, "OUTPUT EQ: +12 dB bell at 660 Hz boosts the 3rd harmonic, leaves the fundamental",
+               "660 Hz +" + juce::String (a1 - a0, 1) + " dB, 220 Hz " + juce::String (f1 - f0, 1) + " dB");
+        Rig c; c.plain (CoreDelay); c.set (ids::feedback, 0.8f); c.set (ids::outEq (3, 'f'), 660.0f); c.set (ids::outEq (3, 'g'), 12.0f); c.set (ids::outEq (3, 'q'), 3.0f);
+        c.set (ids::oeqOn, 0.0f);
+        auto x2 = c.render (0.6, 57, 0.9f);
+        check (std::abs (20 * std::log10 (toneAmp (x2.data() + 9600, 9600, 660.0)) - a0) < 0.5, "  OUTPUT EQ off = untouched");
+    }
+    {
+        // output EQ dynamic: dyn -12 dB at 220 Hz with a low threshold ducks the loud start more than the quiet tail
+        Rig a; a.plain (CoreDelay); a.set (ids::feedback, 0.8f); a.set (ids::damp, 0.0f); auto x0 = a.render (1.0, 57, 1.0f);
+        Rig b; b.plain (CoreDelay); b.set (ids::feedback, 0.8f); b.set (ids::damp, 0.0f); b.set (ids::outEq (2, 'f'), 220.0f); b.set (ids::outEq (2, 'd'), -12.0f);
+        b.set (ids::oeqThr, -40.0f); b.set (ids::oeqSpeed, 10.0f);
+        auto x1 = b.render (1.0, 57, 1.0f);
+        auto at = [] (const std::vector<float>& x, double t) { return 20 * std::log10 (toneAmp (x.data() + (size_t) (t * kSr), 2400, 220.0) + 1e-12); };
+        const double early = at (x1, 0.05) - at (x0, 0.05), late = at (x1, 0.9) - at (x0, 0.9);
+        check (early < -6.0 && late - early > 3.0, "OUTPUT EQ dynamic: the band ducks while loud, recovers as it gets quiet",
+               "early " + juce::String (early, 1) + " dB, late " + juce::String (late, 1) + " dB");
+    }
+    {
+        // safety: Dyn EQ in loop at +18 on every band (a howl), self-oscillation, Partials: bounded, finite
+        Rig r; r.set (ids::core, (float) CorePartials); r.set (ids::feedback, 1.0f);
+        for (int s = 1; s <= 3; ++s)
+        {
+            r.set (ids::slot (s, "type"), (float) SlotDynEq);
+            for (int bnd = 1; bnd <= kEqBands; ++bnd) { r.set (ids::slotEq (s, bnd, 'g'), 18.0f); r.set (ids::slotEq (s, bnd, 'd'), 18.0f); }
+        }
+        for (int bnd = 1; bnd <= kEqBands; ++bnd) r.set (ids::outEq (bnd, 'g'), 18.0f);
+        std::vector<float> R;
+        auto x = r.render (2.0, 40, 1.0f, -1.0, &R);
+        float pk = 0.0f;
+        const bool fin = allFinite (x, pk) && allFinite (R, pk);
+        check (fin && pk <= 0.9f && r.proc->safetyFaults() == 0, "extreme Dyn EQ (+18 dB everywhere, in loop, self-osc): finite, under the ceiling",
+               "peak " + juce::String (pk, 3) + ", faults " + juce::String (r.proc->safetyFaults()));
+    }
+
+    std::cout << "v0.3: modulation" << std::endl;
+    {
+        // VEL -> feedback: a hard hit rings longer than a soft one, with the same link
+        auto tail = [] (float vel) {
+            Rig r; r.plain (CoreDelay); r.set (ids::feedback, 0.4f); r.proc->addModLink (SrcVel, ids::feedback, 50.0f);
+            auto x = r.render (1.0, 57, vel);
+            const double start = rmsDb (x, 480, 2400), end = rmsDb (x, (size_t) (0.5 * kSr), 2400);
+            return start - end;   // dB lost in 0.5 s
+        };
+        const double hard = tail (1.0f), soft = tail (0.2f);
+        check (soft - hard > 15.0, "VEL -> FEEDBACK: hard hits ring longer (per-hit modulation)", "lost in 0.5 s: hard " + juce::String (hard, 1) + ", soft " + juce::String (soft, 1) + " dB");
+    }
+    {
+        // ENV 1 -> tune: the pitch starts high and glides back as the envelope falls (per voice, live)
+        Rig r; r.plain (CoreDelay); r.set (ids::feedback, 0.85f);
+        r.set (ids::env (1, "att"), 0.1f); r.set (ids::env (1, "dec"), 300.0f); r.set (ids::env (1, "curve"), 0.0f);
+        r.proc->addModLink (SrcEnv1, ids::tune, 25.0f);   // 25 % of +-24 st = +12 st at the envelope's peak
+        auto x = r.render (1.0, 57, 0.9f);
+        const double early = peakNear (x, (size_t) (0.01 * kSr), (size_t) (0.04 * kSr), 220.0 * std::pow (2.0, 11.0 / 12.0), 300.0);
+        const double late = peakNear (x, (size_t) (0.5 * kSr), (size_t) (0.3 * kSr), 220.0, 50.0);
+        check (cents (early, 220.0) > 700.0 && std::abs (cents (late, 220.0)) < 10.0, "ENV 1 -> TUNE: the hit starts ~an octave up and glides back to the note",
+               juce::String (cents (early, 220.0), 0) + " c early, " + juce::String (cents (late, 220.0), 1) + " c late");
+    }
+    {
+        // a link added while a note rings is heard on that note (everything is dynamic)
+        Rig r; r.plain (CoreDelay); r.set (ids::feedback, 0.9f);
+        r.render (0.3, 57, 0.9f);
+        r.proc->addModLink (SrcWheel, ids::tune, 50.0f / 2.0f);   // wheel full = +12 st
+        juce::MidiBuffer cc; cc.addEvent (juce::MidiMessage::controllerEvent (1, 1, 127), 0);
+        r.proc->processBlock (r.buf, cc);
+        auto x = r.render (0.4);
+        const double f = peakNear (x, 4800, 9600, 440.0, 100.0);
+        check (std::abs (cents (f, 440.0)) < 15.0, "MOD WHEEL linked to TUNE while a note rings: the ringing note goes up an octave", juce::String (f, 1) + " Hz");
+    }
+    {
+        // retriggered LFO: two hits at different times start their LFO at the same phase -> same pitch curve
+        Rig r; r.plain (CoreDelay); r.set (ids::feedback, 0.85f);
+        r.set (ids::lfo (1, "rate"), 4.0f); r.set (ids::lfo (1, "retrig"), 1.0f); r.set (ids::lfo (1, "shape"), (float) LfoSawUp);
+        r.proc->addModLink (SrcLfo1, ids::fine, 30.0f);
+        r.render (0.137, 57, 0.9f);                       // hit 1 at t = 0, sampled at age 137 ms
+        const float a = r.proc->engine.voiceParam (r.proc->engine.lastVoice(), ids::fine);
+        Rig q; q.plain (CoreDelay); q.set (ids::feedback, 0.85f);
+        q.set (ids::lfo (1, "rate"), 4.0f); q.set (ids::lfo (1, "retrig"), 1.0f); q.set (ids::lfo (1, "shape"), (float) LfoSawUp);
+        q.proc->addModLink (SrcLfo1, ids::fine, 30.0f);
+        q.render (0.29); q.render (0.137, 64, 0.9f);     // hit 2 starts 290 ms later (other LFO phase if it were free)
+        const float b = q.proc->engine.voiceParam (q.proc->engine.lastVoice(), ids::fine);
+        check (std::abs (a - b) < 2.0f, "LFO 'every hit': each hit restarts the LFO (same age = same value)", juce::String (a, 2) + " / " + juce::String (b, 2) + " c");
+    }
+    {
+        // safety: every LFO at 40 Hz, square, linked at 100 % to the touchy parameters; self-oscillation
+        Rig r; r.set (ids::feedback, 1.0f); r.set (ids::slot (4, "type"), (float) SlotFilter); r.set (ids::slot (5, "type"), (float) SlotFold);
+        for (int l = 1; l <= kNumLfos; ++l) { r.set (ids::lfo (l, "rate"), 40.0f); r.set (ids::lfo (l, "shape"), (float) LfoSquare); }
+        int src = SrcLfo1;
+        for (auto* id : { ids::feedback, ids::damp, ids::tune, ids::coupling, ids::morph, ids::calcSeed, ids::exLevel, ids::gain })
+            r.proc->addModLink ((src++ - SrcLfo1) % kNumLfos + SrcLfo1, id, 100.0f);
+        r.proc->addModLink (SrcRand, ids::slot (4, "b"), 100.0f);
+        r.proc->addModLink (SrcEnv1, ids::slot (5, "a"), 100.0f);
+        std::vector<float> R, L;
+        for (int k = 0; k < 6; ++k) { auto x = r.render (0.3, 36 + k * 5, 1.0f, -1.0, &R); L.insert (L.end(), x.begin(), x.end()); }
+        float pk = 0.0f;
+        const bool fin = allFinite (L, pk) && allFinite (R, pk);
+        check (fin && pk <= 0.9f && r.proc->safetyFaults() == 0, "extreme modulation (4 square LFOs at 40 Hz on 10 touchy targets, self-osc): finite, under the ceiling",
+               "peak " + juce::String (pk, 3));
+    }
+    {
+        // links are saved with the project and come back
+        Rig a; a.proc->clearModLinks(); a.proc->addModLink (SrcEnv2, ids::slot (2, "a"), -37.5f); a.proc->addModLink (SrcLfo3, ids::outEq (2, 'g'), 12.0f);
+        juce::MemoryBlock mb; a.proc->getStateInformation (mb);
+        Rig b; b.proc->setStateInformation (mb.getData(), (int) mb.getSize());
+        const auto l = b.proc->modLinks();
+        check (l.size() == 2 && l[0].src == SrcEnv2 && l[0].paramId == ids::slot (2, "a") && std::abs (l[0].amount + 37.5f) < 0.01f && l[1].src == SrcLfo3,
+               "modulation links are saved in the project and restored", juce::String ((int) l.size()) + " links");
+        check (! b.proc->isModulatable (ids::lfo (1, "rate")) && ! b.proc->isModulatable (ids::stVel) && b.proc->isModulatable (ids::exMidFreq),
+               "  modulators' own settings and legacy knobs can't be targets; normal knobs can");
+    }
+    {
+        // a v0.2 project (no links; legacy velocity / key knobs set) is converted into links with the same effect
+        Rig a;
+        auto st = a.proc->apvts.copyState();
+        st.removeProperty ("modLinks", nullptr);
+        auto setChild = [&st] (const juce::String& id, float v) {
+            for (auto c : st) if (c.getProperty ("id").toString() == id) c.setProperty ("value", v, nullptr);
+        };
+        setChild (ids::stVel, -0.35f); setChild (ids::stKey, 0.4f); setChild (ids::exKeyColor, 0.4f); setChild (ids::stBase, 0.4f);
+        juce::MemoryBlock mb;
+        if (auto xml = st.createXml()) juce::AudioProcessor::copyXmlToBinary (*xml, mb);
+        Rig b; b.proc->setStateInformation (mb.getData(), (int) mb.getSize());
+        const auto l = b.proc->modLinks();
+        bool vel = false, key = false, col = false;
+        for (auto& k : l)
+        {
+            vel |= k.src == SrcVel && k.paramId == ids::stBase && k.amount < -30.0f;
+            key |= k.src == SrcKey && k.paramId == ids::stBase && k.amount > 35.0f;
+            col |= k.src == SrcKey && k.paramId == ids::exColor && k.amount > 15.0f;
+        }
+        check (vel && key && col && std::abs (b.proc->value (ids::stVel)) < 1e-6f && std::abs (b.proc->value (ids::stBase) - 0.575f) < 0.01f,
+               "old project: legacy velocity / key knobs become links (and the legacy knobs go to 0)",
+               juce::String ((int) l.size()) + " links, base " + juce::String (b.proc->value (ids::stBase), 3));
+        // same strike position as v0.2 would have given: base + stVel * (vel - 0.5) + stKey * key
+        b.proc->engine.report.counter.store (0);
+        b.set (ids::stRandom, 0.0f);
+        b.render (0.05, 72, 0.9f);
+        const float expect = 0.4f - 0.35f * (0.9f - 0.5f) + 0.4f * (12.0f / 36.0f);
+        check (std::abs (b.proc->engine.report.strikeR.load() - expect) < 0.02f, "  and a hit lands where v0.2 put it",
+               juce::String (b.proc->engine.report.strikeR.load(), 3) + " vs " + juce::String (expect, 3));
+    }
+}
+
 void testState()
 {
     std::cout << "state" << std::endl;
@@ -452,12 +702,13 @@ void benchOne (bool worst)
     for (int k = 0; k < kMaxVoices; ++k) chord.addEvent (juce::MidiMessage::noteOn (1, 36 + k * 3, 0.9f), 0);
     r.proc->processBlock (r.buf, chord);
     const auto t0 = juce::Time::getMillisecondCounterHiRes();
-    const int blocks = (int) (5.0 * kSr / kBlock);
+    const double secs = juce::SystemStats::getEnvironmentVariable ("SANE_BENCH_SECONDS", "5").getDoubleValue();
+    const int blocks = (int) (secs * kSr / kBlock);
     juce::MidiBuffer none;
     for (int b = 0; b < blocks; ++b) r.proc->processBlock (r.buf, (b % 40 == 0) ? chord : none); // re-strike all 12 every ~0.4 s
     const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
     std::cout << "bench: " << kMaxVoices << (worst ? " voices, Partials core (16 loops), 5 inserts: " : " voices, default patch (Membrane 8 loops, 3 inserts): ")
-              << juce::String (ms / 5000.0 * 100.0, 1) << " % of one core (" << r.proc->engine.activeVoices() << " voices active)" << std::endl;
+              << juce::String (ms / (secs * 1000.0) * 100.0, 1) << " % of one core (" << r.proc->engine.activeVoices() << " voices active)" << std::endl;
 }
 
 void bench() { benchOne (false); benchOne (true); }
@@ -544,14 +795,26 @@ int main (int argc, char** argv)
     testDynamic();
     testHit();
     testV02();
+    testV03();
     testState();
     for (int i = 1; i + 1 < argc; ++i)
-        if (juce::String (argv[i]) == "--snapshot")
+        if (juce::String (argv[i]) == "--snapshot" || juce::String (argv[i]) == "--snapshot2")
         {
+            const bool alt = juce::String (argv[i]) == "--snapshot2";   // v0.3 parts: Dyn EQ slot, output EQ, an LFO with links
             Rig r;
+            if (alt)
+            {
+                r.set (ids::slot (3, "type"), (float) SlotDynEq);
+                r.set (ids::slotEq (3, 2, 'g'), -6.0f); r.set (ids::slotEq (3, 2, 'd'), 8.0f); r.set (ids::slotEq (3, 4, 'g'), 4.0f); r.set (ids::slotEq (3, 4, 'd'), -6.0f);
+                r.set (ids::outEq (1, 'g'), 4.0f); r.set (ids::outEq (3, 'g'), -5.0f); r.set (ids::outEq (3, 'd'), 6.0f); r.set (ids::outEq (5, 'g'), 3.0f);
+                r.set (ids::exNoise, (float) NoiseLock); r.set (ids::exAttack, 2.0f); r.set (ids::exHold, 3.0f); r.set (ids::exHigh, 6.0f); r.set (ids::exLow, -4.0f);
+                r.proc->addModLink (SrcLfo1, ids::coupling, 40.0f); r.proc->addModLink (SrcLfo1, ids::slot (3, "a"), -30.0f); r.proc->addModLink (SrcLfo1, ids::morph, 60.0f);
+                r.set (ids::lfo (1, "shape"), (float) LfoTriangle);
+            }
             r.render (0.3, 45, 0.9f);   // a hit, so the views have something to show
             r.render (0.2, 52, 0.6f);
             std::unique_ptr<juce::AudioProcessorEditor> ed (r.proc->createEditor());
+            if (alt) if (auto* se = dynamic_cast<SaneEditor*> (ed.get())) { se->showOutputEq (true); se->selectSource (SrcLfo1); }
             for (int k = 0; k < 20; ++k) juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
             auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
             auto f = juce::File::getCurrentWorkingDirectory().getChildFile (argv[i + 1]);

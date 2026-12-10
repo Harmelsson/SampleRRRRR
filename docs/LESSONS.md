@@ -177,3 +177,9 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   modulation, not from a picture.
 - **Pass-through plugins and the safety rule**: the limiter/DC part of `pvst::SafetyStage` would colour a recorder on the
   master; SampleRRRRR keeps only the NaN/Inf scrub (documented in CLAUDE.md).
+- **Sane: don't wipe big per-voice buffers on every note-on.** Line 0 of the Delay core holds ~2 s; clearing it on every hit
+  cost more than the DSP. Track whether a buffer was used (`InsertState::used`) and grow / wipe only what the new note needs.
+- **Per-voice modulation without per-sample cost:** copy the params per voice at control rate (32 samples) and add the links in
+  NORMALISED space, then cache expensive maths (filter coefficients, pow) keyed by their inputs — most blocks hit the cache.
+- **Linux build in a fresh container:** JUCE needs X11/ALSA/freetype dev packages (see LOG 2026-12-09); keep JUCE's source
+  outside the build dir and pass `-DFETCHCONTENT_SOURCE_DIR_JUCE`, or a generator switch (Makefiles → Ninja) forces a re-clone.

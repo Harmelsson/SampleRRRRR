@@ -15,9 +15,12 @@
 
 namespace sane
 {
-inline constexpr const char* kVersion = "0.2.0";
+inline constexpr const char* kVersion = "0.3.0";
 
 inline constexpr int kNumSlots = 7;   // insert slots on the loop ring
+inline constexpr int kEqBands = 5;    // v0.3: Dyn EQ slot + output EQ (band 1 low shelf, 2-4 bells, 5 high shelf)
+inline constexpr int kNumLfos = 4;    // v0.3 modulation sources
+inline constexpr int kNumEnvs = 2;
 
 namespace ids
 {
@@ -32,6 +35,21 @@ namespace ids
     inline constexpr const char* exKeyColor = "exKeyColor";   // key -> brighter/darker (-1..1)
     inline constexpr const char* exSpread = "exSpread";       // stereo: different noise per side (0..1)
     inline constexpr const char* exDirect = "exDirect";       // v0.2: the dry hit straight to the output (dB, -60 = off)
+    // v0.3 exciter: envelope (attack / hold; exLength above is the DECAY), lock / random noise, 3-band tone before the loop.
+    // exVelRandom / exVelLength / exKeyColor / stVel / stKey are LEGACY since v0.3 (replaced by modulation links; old
+    // projects are converted on load, see SaneProcessor::migrateLegacy). They stay registered so IDs never get reused.
+    inline constexpr const char* exAttack = "exAttack";       // ms
+    inline constexpr const char* exHold = "exHold";           // ms
+    inline constexpr const char* exNoise = "exNoise";         // Random (new noise every hit) / Lock (the same noise every hit)
+    inline constexpr const char* exSeed = "exSeed";           // which noise Lock plays (1..9999)
+    inline constexpr const char* exLow = "exLow";             // tone: low shelf (250 Hz) dB
+    inline constexpr const char* exMid = "exMid";             // tone: bell dB
+    inline constexpr const char* exMidFreq = "exMidFreq";     // tone: bell frequency
+    inline constexpr const char* exHigh = "exHigh";           // tone: high shelf (4 kHz) dB
+    // v0.3 output EQ (5 bands, dynamic): after all voices, before the safety stage.
+    inline constexpr const char* oeqOn = "oeqOn";
+    inline constexpr const char* oeqThr = "oeqThr";           // dB: where the dynamic part starts
+    inline constexpr const char* oeqSpeed = "oeqSpeed";       // ms: how fast the bands follow the level
     // strike
     inline constexpr const char* stBase = "stBase";     // 0 = centre .. 0.96 = rim
     inline constexpr const char* stVel = "stVel";       // velocity -> position (-1..1; negative = loud hits go to the centre)
@@ -72,6 +90,13 @@ namespace ids
     /// Each slot has a type, three generic knobs a/b/c whose meaning depends on the type, and (v0.2) "place":
     /// In loop (runs on every pass) / After loop (runs once on the voice's output).
     inline juce::String slot (int s, const char* name) { return "s" + juce::String (s) + name; }
+    /// v0.3 Dyn EQ band parameter of a slot: slotEq (2, 3, 'g') -> "s2eq3g". field: f = freq, g = gain, q = Q, d = dynamic range.
+    inline juce::String slotEq (int s, int band, char field) { return "s" + juce::String (s) + "eq" + juce::String (band) + juce::String::charToString (field); }
+    /// v0.3 output EQ band parameter: outEq (2, 'f') -> "oeq2f".
+    inline juce::String outEq (int band, char field) { return "oeq" + juce::String (band) + juce::String::charToString (field); }
+    /// v0.3 modulation source settings: env (1, "att") -> "e1att"; lfo (3, "rate") -> "l3rate".
+    inline juce::String env (int e, const char* name) { return "e" + juce::String (e) + name; }
+    inline juce::String lfo (int l, const char* name) { return "l" + juce::String (l) + name; }
 } // namespace ids
 
 enum Core { CoreMembrane = 0, CorePartials, CoreDelay };
@@ -113,10 +138,39 @@ enum Source { SrcPhysical = 0, SrcCalc, SrcFile, SrcLinked };
 inline const juce::StringArray& sourceNames() { static const juce::StringArray a { "Physical", "Calc", "File", "Linked" }; return a; }
 
 // Insert types. APPEND ONLY (the state stores the index).
-enum SlotType { SlotOff = 0, SlotFilter, SlotFineDelay, SlotDisperse, SlotSaturate, SlotFreqShift, SlotChorus, SlotFold, SlotRingMod, SlotFlip };
+enum SlotType { SlotOff = 0, SlotFilter, SlotFineDelay, SlotDisperse, SlotSaturate, SlotFreqShift, SlotChorus, SlotFold, SlotRingMod, SlotFlip, SlotDynEq };
 inline const juce::StringArray& slotTypeNames()
 {
-    static const juce::StringArray a { "Off", "Filter", "Fine Delay", "Disperse", "Saturate", "Freq Shift", "Chorus", "Fold", "Ring Mod", "Flip" };
+    static const juce::StringArray a { "Off", "Filter", "Fine Delay", "Disperse", "Saturate", "Freq Shift", "Chorus", "Fold", "Ring Mod", "Flip", "Dyn EQ" };
+    return a;
+}
+
+enum NoiseMode { NoiseRandom = 0, NoiseLock };
+inline const juce::StringArray& noiseModeNames() { static const juce::StringArray a { "Random", "Lock" }; return a; }
+
+// ---- v0.3 modulation ----
+// Sources, in the order of the modulation row. APPEND ONLY (links store the index).
+enum ModSource { SrcVel = 0, SrcKey, SrcRand, SrcEnv1, SrcEnv2, SrcLfo1, SrcLfo2, SrcLfo3, SrcLfo4, SrcWheel, SrcPress, kNumModSources };
+inline const juce::StringArray& modSourceNames()
+{
+    static const juce::StringArray a { "Velocity", "Key", "Random", "Env 1", "Env 2", "LFO 1", "LFO 2", "LFO 3", "LFO 4", "Mod wheel", "Pressure" };
+    return a;
+}
+inline const juce::StringArray& modSourceShort()
+{
+    static const juce::StringArray a { "VEL", "KEY", "RAND", "ENV 1", "ENV 2", "LFO 1", "LFO 2", "LFO 3", "LFO 4", "WHEEL", "PRESS" };
+    return a;
+}
+/// Bipolar sources swing -1..+1 (the knob's ring spreads both ways); the others go 0..1 (the ring goes one way).
+inline bool modSourceBipolar (int src) { return src == SrcKey || src == SrcRand || (src >= SrcLfo1 && src <= SrcLfo4); }
+/// Per-hit sources are evaluated per voice (every drum hit has its own value); the others are the same for all voices
+/// (except an LFO set to "every hit", which runs per voice too).
+inline bool modSourcePerHit (int src) { return src <= SrcEnv2; }
+
+enum LfoShapeId { LfoSine = 0, LfoTriangle, LfoSawUp, LfoSawDown, LfoSquare, LfoSampleHold, LfoSmooth, LfoDrift };
+inline const juce::StringArray& lfoShapeNames()
+{
+    static const juce::StringArray a { "Sine", "Triangle", "Saw up", "Saw down", "Square", "S&H", "Smooth", "Drift" };
     return a;
 }
 
@@ -136,6 +190,7 @@ inline const SlotInfo& slotInfo (int type)
         { { "drive" }, { "bias" }, { "mix" }, "wave folding inside the loop: metallic, wild" },
         { { "ratio" }, { "follow pitch" }, { "mix" }, "multiplies the loop by a tone: bell-like sidebands" },
         { { "chance" }, { "-" }, { "mix" }, "flips the sign of samples at random (Karplus-Strong drum): 50 % = noise drum" },
+        { { "threshold" }, { "speed" }, { "depth" }, "5-band dynamic EQ. In loop: dB per 50 ms, so + bands ring longer / howl, - bands die fast" },
     };
     return info[juce::jlimit (0, (int) std::size (info) - 1, type)];
 }
@@ -170,6 +225,7 @@ inline SlotDefaults slotDefaults (int type)
         case SlotFold:      return { 0.25f, 0.5f, 0.6f };
         case SlotRingMod:   return { 0.4f, 1.0f, 0.3f };
         case SlotFlip:      return { 0.3f, 0.5f, 1.0f };
+        case SlotDynEq:     return { 0.6f, 0.3f, 1.0f };
         default:            return { 0.5f, 0.5f, 1.0f };
     }
 }
@@ -186,4 +242,12 @@ inline bool feedbackSelfOsc (double fb) { return fb > 0.95; }
 
 /// LENGTH: the top of the range means "off" (the note rings out on its own).
 inline constexpr float kLengthOff = 4000.0f;
+
+/// v0.3 EQ bands: band 1 = low shelf, 2..4 = bells, 5 = high shelf (fixed types keep it simple; Q shapes them all).
+inline constexpr std::array<float, kEqBands> kEqDefaultFreq { 80.0f, 250.0f, 800.0f, 2500.0f, 8000.0f };
+/// Dyn EQ slot: threshold knob (0..1) -> dB, speed knob -> follower time (ms).
+inline float dynEqThresholdDb (float a) { return -60.0f + 60.0f * a; }
+inline float dynEqSpeedMs (float b) { return 1.0f + 499.0f * b * b; }
+/// The dynamic part: 0 at the threshold, 1 when the level is 24 dB above it (linear in dB in between).
+inline float dynAmount (float levelDb, float thresholdDb) { return juce::jlimit (0.0f, 1.0f, (levelDb - thresholdDb) / 24.0f); }
 } // namespace sane
