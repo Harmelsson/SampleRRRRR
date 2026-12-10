@@ -45,6 +45,8 @@ The user will not say "we're done". Any response might be the last one. Therefor
      work that only lives on a `claude/*` branch is invisible to them. After pushing your branch:
      `git fetch origin main && git merge origin/main` (if needed), then `git push origin HEAD:main`.
      (If your session may only push to its own branch, open a pull request instead and tell the user.)
+     **Merge your own PR yourself** once its Windows build is green (user decision 2026-12-10: "you do the
+     merging"; merging to main is what publishes the download). Resolve docs conflicts (STATUS/LOG/LESSONS/IDEAS).
 3. **Long tasks:** checkpoint mid-way. Commit partial progress with a `STATUS.md` note marked
    `IN PROGRESS` describing exactly what's half-done and what the next concrete step is.
 4. **Failures are data.** Log dead ends honestly (what was tried, symptom, suspected cause).
