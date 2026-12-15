@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 #include "ui/Theme.h"
+#include "Presets.h"
 
 namespace th = pvst::theme;
 using namespace ivory;
@@ -7,11 +8,11 @@ using namespace ivory;
 namespace
 {
 const juce::Colour kIvory { 0xffe4d6b0 }; // Ivory's accent: old piano-key white
-constexpr int kW = 1180, kH = 760;
-constexpr int kKnobW = 72, kKnobH = 112;
-constexpr int kRowY1 = 76, kRowY2 = 252, kRowH = 166;
-constexpr int kTuneX = 884;
-constexpr int kKeyPanelY = 456;
+constexpr int kW = 1330, kH = 800;
+constexpr int kKnobW = 68, kKnobH = 112;
+constexpr int kRowY1 = 100, kRowY2 = 276, kRowH = 166;
+constexpr int kTuneX = 990;
+constexpr int kKeyPanelY = 494;
 const char* kIntro = "Hover any control to see what it does.  Double-click a knob = default.  Click a key below to give it its own frequency.";
 const char* kGroupNames[] = { "HAMMER", "STRINGS", "CHARACTER", "OUTPUT" };
 }
@@ -318,17 +319,23 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
              "PIANO # - which piano: every number is a different instrument (its uneven keys, its soundboard's response). "
              "Only audible with AGE / BODY above 0.");
     addKnob (ids::body, "BODY", 2,
-             "BODY - the wooden soundboard: its uneven frequency response and a short woody diffusion around the strings. "
-             "0 = bare strings, high = a big warm wooden body.");
+             "BODY - how much you hear through the instrument's body (the soundboard / box): wooden, warm and wide. 0 = bare "
+             "strings (thin, direct). Every piano type has its own body, and every PIANO # its own variant.");
     addKnob (ids::mechanics, "MECHANICS", 2,
-             "MECHANICS - the piano's other noises: dampers landing on the strings when you release a key, the sustain pedal's "
-             "rush (dampers lifting) and thump. 0 = silent mechanics.");
+             "MECHANICS - the sustain pedal's noises: the rush of all dampers lifting off the strings (and the strings brushed "
+             "into a quiet halo), the pedal's thump, the dampers landing again. 0 = silent pedal.");
+    addKnob (ids::release, "RELEASE", 2,
+             "RELEASE - the soft noise when a key comes back up: the damper felt landing on the strings and the key returning. "
+             "Real pianos have it, very quietly. 0 = silent, 20 = natural, 100 = clearly audible (close-miked felt piano).");
     // OUTPUT
     addKnob (ids::tone, "TONE", 3,
              "TONE - like the piano's lid: left = closed / dark, right = open / bright. Middle = neutral.");
     addKnob (ids::width, "WIDTH", 3,
              "WIDTH - stereo. Positive = the player's view (bass left, treble right), negative = the audience's view (flipped). "
              "0 = mono.");
+    addKnob (ids::warmth, "WARMTH", 3,
+             "WARMTH - a soft tube-style saturation: rounder, thicker, a bit of grit when you play hard. Great on the tine "
+             "electric piano and for lo-fi. 0 = clean.");
     addKnob (ids::comp, "COMPRESS", 3,
              "COMPRESSION - evens out loud and soft notes (glue for pop / mix use). 0 = off (natural dynamics).");
     addKnob (ids::reverb, "REVERB", 3, "REVERB - how much room sound. 0 = dry.");
@@ -336,19 +343,55 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
     addKnob (ids::volume, "VOLUME", 3, "VOLUME - output level in dB. A safety limiter keeps the output below -1 dBFS.");
 
     // TUNING
-    modeBox.addItemList ({ "Equal steps", "Scala file (.scl + .kbm)", ".tun file" }, 1);
+    // PIANO TYPE + PRESETS (header).
+    modelBox.addItemList (modelNames(), 1);
+    modelBox.setLookAndFeel (&look);
+    addAndMakeVisible (modelBox);
+    modelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, ids::model, modelBox);
+    presetBox.setLookAndFeel (&look);
+    presetBox.setTextWhenNothingSelected ("presets...");
+    addAndMakeVisible (presetBox);
+    buildPresetMenu();
+    presetBox.onChange = [this]
+    {
+        const int id = presetBox.getSelectedId();
+        if (id <= 0) return;
+        if (id < 1000) proc.applyFactoryPreset (id - 1);
+        else if (id - 1000 < userPresets.size()) proc.loadUserPreset (userPresets[id - 1000]);
+    };
+    for (auto* b : { &prevPreset, &nextPreset, &savePresetBtn }) addAndMakeVisible (*b);
+    prevPreset.onClick = [this] { presetStep (-1); };
+    nextPreset.onClick = [this] { presetStep (1); };
+    savePresetBtn.onClick = [this] { savePreset(); };
+
+    // TUNING: one menu, grouped; only the settings that matter for the chosen system are shown.
     modeBox.setLookAndFeel (&look);
+    buildTuneMenu();
     addAndMakeVisible (modeBox);
-    modeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, ids::tuneMode, modeBox);
+    modeAttachment = std::make_unique<juce::ParameterAttachment> (*proc.apvts.getParameter (ids::tuneMode),
+                                                                  [this] (float v) { modeBox.setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification); updateTuningVisibility(); });
+    modeAttachment->sendInitialUpdate();
+    modeBox.onChange = [this] { if (modeBox.getSelectedId() > 0) modeAttachment->setValueAsCompleteGesture ((float) (modeBox.getSelectedId() - 1)); };
+    layoutBox.addItemList ({ "every key", "white keys only" }, 1);
+    layoutBox.setLookAndFeel (&look);
+    addAndMakeVisible (layoutBox);
+    layoutAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, ids::layout, layoutBox);
     addField (ids::edoSteps, "STEPS",
-              "STEPS (Equal mode) - how many equal steps per period. 12 = normal piano. Try 19, 22, 24 (quarter tones), 31, 53...");
-    addField (ids::period, "PERIOD",
-              "PERIOD (Equal mode) - the interval that the steps divide, in cents. 1200 = octave. 1901.96 = tritave (3/1, "
-              "Bohlen-Pierce with 13 steps).");
-    addField (ids::refKey, "REF KEY",
-              "REFERENCE KEY - the MIDI key that plays the reference frequency (69 = A4). In Scala mode without a .kbm, the "
-              "scale's first note sits on this key.");
-    addField (ids::refHz, "REF HZ", "REFERENCE HZ - the frequency of the reference key (440 = concert A).");
+              "STEPS - Equal: how many equal steps per octave (12 = normal; try 19, 22, 24, 31, 53). Generator: how many notes. "
+              "Fits the timbre: at most this many notes.");
+    addField (ids::period, "OCTAVE",
+              "OCTAVE SIZE in cents - the interval the scale repeats at. 1200 = a normal octave. 1901.96 = 3/1 (Bohlen-Pierce "
+              "with 13 steps). Try 1210 for a stretched, shimmering octave.");
+    addField (ids::generator, "GENERATOR",
+              "GENERATOR in cents - the scale is built by stacking this interval and folding it into the octave. 701.96 = pure "
+              "fifths (Pythagorean), 696.58 = meantone, 694 / 709 / 720 / 740 = all different worlds. Sweep it while holding a chord!");
+    addField (ids::harmonic, "HARMONIC",
+              "FROM HARMONIC - the series starts at this harmonic: 8 gives 8 notes per octave (8/8, 9/8, 10/8 ... 15/8), "
+              "16 gives 16 finer notes. Subharmonic: the mirror image (minor-ish).");
+    addField (ids::root, "ROOT KEY",
+              "ROOT KEY - the key where the scale starts (note 0). It keeps its normal pitch, so the tuning stays in tune with "
+              "other instruments there. Change it to play a just / historical tuning in another key.");
+    addField (ids::refHz, "A4 =", "CONCERT PITCH - the frequency of A4 (440 Hz standard; 432, 415 for baroque ...).");
     addField (ids::bendRange, "BEND", "BEND - pitch wheel range in semitones (0 = wheel off).");
     for (auto* b : { &loadBtn, &clearFilesBtn, &resetKeyBtn, &resetAllBtn, &followBtn, &minus10, &minus1, &plus1, &plus10 })
         addAndMakeVisible (*b);
@@ -375,6 +418,7 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
     addAndMakeVisible (strip);
     selectKey (60);
 
+    updateTuningVisibility(); // the attachment's first call came before the fields existed
     helpText = kIntro;
     addMouseListener (this, true);
     setSize (kW, kH);
@@ -386,7 +430,7 @@ IvoryEditor::~IvoryEditor()
     removeMouseListener (this);
     for (auto& k : knobs) k->slider->setLookAndFeel (nullptr);
     for (auto& f : fields) f->slider->setLookAndFeel (nullptr);
-    modeBox.setLookAndFeel (nullptr);
+    for (auto* c : { &modeBox, &modelBox, &presetBox, &layoutBox }) c->setLookAndFeel (nullptr);
     hzEdit.setLookAndFeel (nullptr);
 }
 
@@ -434,7 +478,8 @@ void IvoryEditor::addField (const char* id, const char* title, const char* help)
     const juce::String fid = id;
     f->slider->textFromValueFunction = [fid] (double v)
     {
-        if (fid == ids::refKey) return juce::String (juce::roundToInt (v)) + "  (" + keyName (juce::roundToInt (v)) + ")";
+        if (fid == ids::refKey || fid == ids::root) return juce::String (juce::roundToInt (v)) + "  (" + keyName (juce::roundToInt (v)) + ")";
+        if (fid == ids::generator) return juce::String (v, 2) + " c";
         if (fid == ids::refHz) return juce::String (v, 3) + " Hz";
         if (fid == ids::period) return juce::String (v, 2) + " c";
         if (fid == ids::bendRange) return juce::String (v, 2) + " st";
@@ -523,6 +568,145 @@ void IvoryEditor::chooseFile()
                           });
 }
 
+// ---- tuning menu / presets ----------------------------------------------------------------------------------
+void IvoryEditor::buildTuneMenu()
+{
+    // One grouped menu instead of "mode + cents period": the user picks a tuning SYSTEM by name; only the few
+    // settings that system needs are shown below it (user feedback v0.1: "I don't get the need for the cent period").
+    // Item id = TuneMode + 1 (the parameter's index), so the order here is free.
+    modeBox.clear (juce::dontSendNotification);
+    auto add = [this] (int mode) { modeBox.addItem (tuneModeNames()[mode], mode + 1); };
+    modeBox.addSectionHeading ("Equal");
+    add (Equal);
+    modeBox.addSectionHeading ("Historical & just");
+    for (int m : { JustIntonation, Pythagorean, Meantone, Werckmeister, Vallotti }) add (m);
+    modeBox.addSectionHeading ("Calculated - discover new tunings");
+    for (int m : { TimbreMatched, GeneratorMos, HarmonicSeries, SubharmonicSeries }) add (m);
+    modeBox.addSectionHeading ("World");
+    for (int m : { Slendro, Pelog, BohlenPierce, MaqamRast }) add (m);
+    modeBox.addSectionHeading ("From a file");
+    for (int m : { ScalaFile, TunFile }) add (m);
+}
+
+void IvoryEditor::buildPresetMenu()
+{
+    // Ids: factory preset i -> i + 1; user preset file j -> 1000 + j. 999 = "none saved yet" (disabled).
+    presetBox.clear (juce::dontSendNotification);
+    presetBox.addSectionHeading ("Factory");
+    const auto& fp = ivory::factoryPresets();
+    for (size_t i = 0; i < fp.size(); ++i) presetBox.addItem (fp[i].name, (int) i + 1);
+    presetBox.addSectionHeading ("Your presets  (" + IvoryProcessor::userPresetFolder().getFullPathName() + ")");
+    userPresets = IvoryProcessor::userPresetFolder().findChildFiles (juce::File::findFiles, false, "*.ivorypreset");
+    userPresets.sort();
+    for (int j = 0; j < userPresets.size(); ++j) presetBox.addItem (userPresets[j].getFileNameWithoutExtension(), 1000 + j);
+    if (userPresets.isEmpty())
+    {
+        presetBox.addItem ("(none yet - press SAVE)", 999);
+        presetBox.setItemEnabled (999, false);
+    }
+    presetBox.setText (proc.presetName(), juce::dontSendNotification);
+}
+
+void IvoryEditor::presetStep (int delta)
+{
+    std::vector<int> ids;
+    for (size_t i = 0; i < ivory::factoryPresets().size(); ++i) ids.push_back ((int) i + 1);
+    for (int j = 0; j < userPresets.size(); ++j) ids.push_back (1000 + j);
+    // Where are we? By name (the box may show a name without a selected id after a project reload).
+    int at = -1;
+    for (size_t n = 0; n < ids.size(); ++n)
+        if (presetBox.getItemText (presetBox.indexOfItemId (ids[n])) == proc.presetName()) at = (int) n;
+    const int count = (int) ids.size();
+    const int next = at < 0 ? (delta > 0 ? 0 : count - 1) : ((at + delta) % count + count) % count;
+    presetBox.setSelectedId (ids[(size_t) next], juce::sendNotificationSync);
+}
+
+void IvoryEditor::savePreset()
+{
+    auto folder = IvoryProcessor::userPresetFolder();
+    folder.createDirectory();
+    const auto name = proc.presetName().isNotEmpty() ? proc.presetName() : juce::String ("My piano");
+    chooser = std::make_unique<juce::FileChooser> ("Save this sound as a preset", folder.getChildFile (name + ".ivorypreset"), "*.ivorypreset");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [safe = juce::Component::SafePointer<IvoryEditor> (this)] (const juce::FileChooser& fc)
+                          {
+                              if (safe == nullptr) return;
+                              auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              f = f.withFileExtension ("ivorypreset");
+                              const bool ok = safe->proc.saveUserPreset (f);
+                              safe->fileMessage = ok ? "Preset saved: " + f.getFileNameWithoutExtension() : "Could not save " + f.getFullPathName();
+                              safe->buildPresetMenu();
+                              safe->presetBox.setText (f.getFileNameWithoutExtension(), juce::dontSendNotification);
+                              safe->repaint();
+                          });
+}
+
+void IvoryEditor::updateTuningVisibility()
+{
+    // Which settings matter for the chosen system; titles change with the meaning.
+    const int mode = juce::roundToInt (proc.value (ids::tuneMode));
+    shownMode = mode;
+    const bool file = mode == ScalaFile || mode == TunFile;
+    for (auto& f : fields)
+    {
+        bool show = false;
+        if (f->id == ids::edoSteps)
+        {
+            show = mode == Equal || mode == GeneratorMos || mode == TimbreMatched;
+            f->title = mode == Equal ? "STEPS" : (mode == TimbreMatched ? "MAX NOTES" : "NOTES");
+        }
+        else if (f->id == ids::period)
+        {
+            show = mode == Equal || mode == GeneratorMos;
+            f->title = mode == Equal ? "OCTAVE" : "PERIOD";
+        }
+        else if (f->id == ids::generator) show = mode == GeneratorMos;
+        else if (f->id == ids::harmonic) show = mode == HarmonicSeries || mode == SubharmonicSeries;
+        else if (f->id == ids::root || f->id == ids::refHz) show = mode != TunFile;
+        else if (f->id == ids::bendRange) show = true;
+        f->shown = show;
+        f->slider->setVisible (show);
+    }
+    layoutBox.setVisible (mode != TunFile);
+    loadBtn.setVisible (file);
+    clearFilesBtn.setVisible (file);
+    resized();
+    repaint();
+}
+
+juce::String IvoryEditor::scaleSummary() const
+{
+    // The scale the current system produces, in cents (what you will hear), or the file names.
+    const int mode = juce::roundToInt (proc.value (ids::tuneMode));
+    if (mode == TunFile)
+        return proc.tunName().isEmpty() ? juce::String ("No .tun loaded yet - plays normal 12-tone until you LOAD one.")
+                                        : "Every key plays the frequency from " + proc.tunName() + ".";
+    if (mode == ScalaFile)
+    {
+        juce::String s = proc.sclName().isEmpty() ? juce::String ("No .scl loaded yet - plays normal 12-tone until you LOAD one.")
+                                                  : proc.sclName() + "  " + proc.sclDescription();
+        s << "\nmapping: " << (proc.kbmName().isEmpty() ? juce::String ("none (the scale starts on ROOT KEY)") : proc.kbmName());
+        return s;
+    }
+    TuningSource src;
+    const auto tn = proc.timbreNotes();
+    src.timbreCount = (int) std::min<size_t> (tn.size(), src.timbreCents.size());
+    for (int i = 0; i < src.timbreCount; ++i) src.timbreCents[(size_t) i] = tn[(size_t) i];
+    src.timbrePeriod = proc.timbrePeriod();
+    ScaleDef sc;
+    if (! scaleFor (src, proc.tuningParams(), sc) || sc.count <= 0) return {};
+    juce::String s;
+    s << sc.count << " notes, repeating every " << juce::String (sc.period, 1) << " c";
+    if (mode == TimbreMatched) s << " (found in this piano's sound)";
+    s << ":\n";
+    const int shown = std::min (sc.count, 24);
+    for (int i = 0; i < shown; ++i) s << juce::roundToInt (sc.notes[(size_t) i]) << (i + 1 < shown ? "  " : "");
+    if (sc.count > shown) s << "  ...";
+    return s;
+}
+
 // ---- paint / layout -----------------------------------------------------------------------------------------
 void IvoryEditor::paint (juce::Graphics& g)
 {
@@ -535,10 +719,13 @@ void IvoryEditor::paint (juce::Graphics& g)
     g.drawText ("lifelike microtonal piano", 170, 24, 260, 22, juce::Justification::centredLeft);
     g.setFont (th::mono (12.0f));
     juce::String status = juce::String ("v") + ivory::kVersion + th::dot() + "build " + PVST_BUILD_NUMBER + th::dot() + PVST_GIT_HASH;
-    g.drawText (status, kW - 430, 10, 410, 18, juce::Justification::centredRight);
-    juce::String live = juce::String (proc.uiVoices.load()) + " notes ringing" + th::dot() + "pedal "
+    g.drawText (status, kW - 266, 10, 250, 18, juce::Justification::centredRight);
+    juce::String live = juce::String (proc.uiVoices.load()) + " notes" + th::dot() + "pedal "
                       + juce::String (juce::roundToInt (proc.uiPedal.load() * 100.0f)) + " %";
-    g.drawText (live, kW - 430, 30, 410, 18, juce::Justification::centredRight);
+    g.drawText (live, kW - 266, 30, 250, 18, juce::Justification::centredRight);
+    g.setFont (th::sans (11.0f).withExtraKerningFactor (0.1f));
+    g.drawText ("PIANO TYPE", modelBox.getX() - 84, modelBox.getY(), 80, modelBox.getHeight(), juce::Justification::centredRight);
+    g.drawText ("PRESET", prevPreset.getX() - 58, prevPreset.getY(), 54, prevPreset.getHeight(), juce::Justification::centredRight);
     g.setColour (th::frame());
     g.drawHorizontalLine (60, 16.0f, (float) kW - 16.0f);
 
@@ -556,8 +743,8 @@ void IvoryEditor::paint (juce::Graphics& g)
     {
         const auto b = k->slider->getBounds();
         g.setColour (th::text());
-        g.setFont (th::sans (11.5f, true).withExtraKerningFactor (0.12f));
-        g.drawText (k->title, b.getX() - 4, b.getY() - 17, b.getWidth() + 8, 16, juce::Justification::centred);
+        g.setFont (th::sans (10.5f, true).withExtraKerningFactor (0.04f));
+        g.drawText (k->title, b.getX() - 2, b.getY() - 17, b.getWidth() + 4, 16, juce::Justification::centred);
     }
 
     // Tuning panel.
@@ -568,24 +755,25 @@ void IvoryEditor::paint (juce::Graphics& g)
         const auto b = f->slider->getBounds();
         g.setColour (th::dim());
         g.setFont (th::sans (11.0f).withExtraKerningFactor (0.1f));
-        g.drawText (f->title, kTuneX + 10, b.getY(), 70, b.getHeight(), juce::Justification::centredLeft);
+        if (f->shown) g.drawText (f->title, kTuneX + 10, b.getY(), 78, b.getHeight(), juce::Justification::centredLeft);
     }
+    g.setColour (th::dim());
+    g.setFont (th::sans (11.0f).withExtraKerningFactor (0.1f));
+    g.drawText ("SYSTEM", kTuneX + 10, modeBox.getY(), 74, modeBox.getHeight(), juce::Justification::centredLeft);
+    if (layoutBox.isVisible())
+        g.drawText ("KEYS", kTuneX + 10, layoutBox.getY(), 74, layoutBox.getHeight(), juce::Justification::centredLeft);
     {
-        const int mode = (int) proc.value (ids::tuneMode);
-        g.setColour (th::dim());
-        g.setFont (th::sans (11.0f).withExtraKerningFactor (0.1f));
-        g.drawText ("MODE", kTuneX + 10, modeBox.getY(), 70, modeBox.getHeight(), juce::Justification::centredLeft);
-        auto r = juce::Rectangle<int> (kTuneX + 10, clearFilesBtn.getBottom() + 6, tune.getWidth() - 20, 52);
+        // What the system produces (cents) / which files are loaded, then the last file / preset message.
+        const int top = std::max ({ layoutBox.isVisible() ? layoutBox.getBottom() : 0, loadBtn.isVisible() ? loadBtn.getBottom() : 0,
+                                    modeBox.getBottom() });
+        auto r = juce::Rectangle<int> (kTuneX + 10, top + 8, tune.getWidth() - 20, tune.getBottom() - top - 14);
+        g.setColour (th::text());
         g.setFont (th::sans (12.0f));
-        auto line = [&] (const juce::String& s, bool on) { g.setColour (on ? th::text() : th::dim()); g.drawFittedText (s, r.removeFromTop (17), juce::Justification::centredLeft, 1); };
-        const auto scl = proc.sclName(), kbm = proc.kbmName(), tun = proc.tunName();
-        line ("scale: " + (scl.isEmpty() ? juce::String ("none") : scl + "  " + proc.sclDescription()), mode == ScalaFile);
-        line ("mapping: " + (kbm.isEmpty() ? juce::String ("none (scale starts on REF KEY)") : kbm), mode == ScalaFile);
-        line (".tun: " + (tun.isEmpty() ? juce::String ("none") : tun), mode == TunFile);
+        g.drawFittedText (summary, r.removeFromTop (std::max (16, r.getHeight() - 18)), juce::Justification::topLeft, 6);
         if (fileMessage.isNotEmpty())
         {
             g.setColour (th::modified);
-            g.drawFittedText (fileMessage, juce::Rectangle<int> (kTuneX + 10, r.getY(), tune.getWidth() - 20, 16), juce::Justification::centredLeft, 1);
+            g.drawFittedText (fileMessage, r, juce::Justification::centredLeft, 1);
         }
     }
 
@@ -636,19 +824,30 @@ void IvoryEditor::resized()
         k->slider->setBounds (x, (row1 ? kRowY1 : kRowY2) + 46, kKnobW, kKnobH);
         x += kKnobW;
     }
-    // Tuning panel.
+    // Header: piano type, preset bar.
+    modelBox.setBounds (410, 18, 190, 26);
+    prevPreset.setBounds (modelBox.getRight() + 66, 18, 26, 26);
+    presetBox.setBounds (prevPreset.getRight() + 4, 18, 240, 26);
+    nextPreset.setBounds (presetBox.getRight() + 4, 18, 26, 26);
+    savePresetBtn.setBounds (nextPreset.getRight() + 8, 18, 60, 26);
+    // Tuning panel: the system menu, then only the settings it uses (updateTuningVisibility).
     int y = kRowY1 + 30;
-    const int fx = kTuneX + 82, fw = kW - 16 - 10 - fx;
-    modeBox.setBounds (fx, y, fw, 24);
-    y += 32;
+    const int fx = kTuneX + 90, fw = kW - 16 - 10 - fx;
+    modeBox.setBounds (fx, y, fw, 26);
+    y += 34;
+    if (loadBtn.isVisible())
+    {
+        loadBtn.setBounds (kTuneX + 10, y, 186, 26);
+        clearFilesBtn.setBounds (loadBtn.getRight() + 8, y, kW - 16 - 10 - loadBtn.getRight() - 8, 26);
+        y += 34;
+    }
     for (auto& f : fields)
     {
+        if (! f->shown) continue;
         f->slider->setBounds (fx, y, fw, 24);
         y += 30;
     }
-    loadBtn.setBounds (kTuneX + 10, y + 4, 180, 26);
-    clearFilesBtn.setBounds (loadBtn.getRight() + 8, y + 4, kW - 16 - 10 - loadBtn.getRight() - 8, 26);
-
+    layoutBox.setBounds (fx, y, fw, 24);
     // Key editor.
     hzEdit.setBounds (180, kKeyPanelY + 1, 110, 24);
     minus10.setBounds (hzEdit.getRight() + 32, kKeyPanelY + 1, 52, 24);
@@ -670,8 +869,12 @@ void IvoryEditor::timerCallback()
     lastSeenMidiKey = lk;
     // The selected key's frequency may change (tuning knobs / files): keep the box current.
     const float hz = proc.uiHz[(size_t) selectedKey].load();
-    if (std::abs (hz - lastHz) > 1e-4f) { lastHz = hz; refreshKeyPanel(); repaint (kTuneX, kRowY1, kW - kTuneX, kRowH * 2); }
-    repaint (kW - 440, 28, 430, 22);
+    if (std::abs (hz - lastHz) > 1e-4f) { lastHz = hz; refreshKeyPanel(); }
+    const auto sum = scaleSummary();
+    if (sum != summary) { summary = sum; repaint (kTuneX, kRowY1, kW - kTuneX, kRowH * 2); }
+    if (! presetBox.isPopupActive() && presetBox.getText() != proc.presetName())
+        presetBox.setText (proc.presetName(), juce::dontSendNotification);
+    repaint (kW - 270, 28, 260, 22);
 }
 
 juce::String IvoryEditor::helpFor (juce::Component* c) const
@@ -679,11 +882,25 @@ juce::String IvoryEditor::helpFor (juce::Component* c) const
     for (auto& k : knobs) if (c == k->slider.get() || k->slider->isParentOf (c)) return k->help;
     for (auto& f : fields) if (c == f->slider.get() || f->slider->isParentOf (c)) return f->help;
     if (c == &modeBox || modeBox.isParentOf (c))
-        return "MODE - Equal steps: N equal steps per period (normal piano = 12 per 1200 c). Scala file: a loaded .scl scale "
-               "(+ optional .kbm mapping). .tun file: one exact frequency per key. Hand-set keys (key editor) always win.";
+        return "TUNING SYSTEM - Equal: N equal steps per octave. Historical / just: famous tunings, played from ROOT KEY. "
+               "Calculated: 'Fits the piano's timbre' finds the notes where THIS piano type sounds smoothest (changes with "
+               "PIANO TYPE and STIFFNESS!); Generator stacks one interval; Harmonic series = nature's own scale. Keys set by hand always win.";
+    if (c == &layoutBox || layoutBox.isParentOf (c))
+        return "KEYS - 'every key' = the scale goes up key by key (black and white). 'white keys only' = the scale walks up the "
+               "white keys, black keys stay silent - easier for scales with 5..8 notes (Slendro, Pelog, harmonic 8 ...).";
+    if (c == &modelBox || modelBox.isParentOf (c))
+        return "PIANO TYPE - the instrument: grands, upright, felt, honky-tonk, tine electric, toy piano, celesta, prepared "
+               "(bolts / rubber / screws in the strings), glass, cimbalom. Each has its own strings, hammers and body. Switch "
+               "while playing.";
+    if (c == &presetBox || presetBox.isParentOf (c) || c == &prevPreset || c == &nextPreset)
+        return "PRESETS - complete sounds (piano type + all knobs). Loading a preset never changes your TUNING or hand-set keys. "
+               "< > = previous / next.";
+    if (c == &savePresetBtn)
+        return "SAVE - store the current sound as your own preset (.ivorypreset file in Documents/Partial/Ivory Presets). "
+               "It then appears in the preset menu under 'Your presets'.";
     if (c == &loadBtn) return "LOAD - a .scl (scale), .kbm (which key plays which scale note + reference) or .tun (frequency per key) file. "
                               "Thousands of free .scl scales: the Scala archive (huygens-fokker.org).";
-    if (c == &clearFilesBtn) return "CLEAR FILES - forget the loaded .scl / .kbm / .tun and go back to Equal steps.";
+    if (c == &clearFilesBtn) return "CLEAR FILES - forget the loaded .scl / .kbm / .tun files.";
     if (c == &hzEdit) return "FREQUENCY of the selected key. Type Hz (300), cents from now (+15c, -3.5c), a ratio to REF HZ (3/2), "
                              "or 'auto' to go back to the tuning. Enter = apply. The note glides there even while it rings.";
     if (c == &minus10 || c == &minus1 || c == &plus1 || c == &plus10) return "Nudge the selected key by cents (tune it by ear while it rings).";

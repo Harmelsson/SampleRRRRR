@@ -11,6 +11,7 @@
 #include <iostream>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Presets.h"
 
 using namespace ivory;
 
@@ -35,6 +36,7 @@ struct Rig
         p.setPlayConfigDetails (0, 2, kSr, kBlockSize);
         p.prepareToPlay (kSr, kBlockSize);
     }
+    void serviceBoard() { p.serviceMessageThread(); }
     void set (const char* id, float plain)
     {
         auto* prm = p.apvts.getParameter (id);
@@ -134,6 +136,30 @@ static void writeWav (const juce::File& f, const std::vector<float>& L, const st
     w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
 }
 
+// ---- soundboard convolver ------------------------------------------------------------------------------
+static void testBoard()
+{
+    const auto ir = makeBoardIr (modelSpec (0), 1, kSr);
+    BoardConvolver c;
+    c.prepare ((int) std::ceil (0.45 * kSr / BoardConvolver::B) + 2);
+    c.setNow (c.build (ir));
+    const int n = (int) ir.L.size() + 1000;
+    std::vector<float> inL ((size_t) n, 0.0f), inR ((size_t) n, 0.0f), oL ((size_t) n), oR ((size_t) n);
+    inL[37] = 1.0f; inR[37] = 1.0f;
+    for (int pos = 0; pos < n; pos += 100) c.process (inL.data() + pos, inR.data() + pos, oL.data() + pos, oR.data() + pos, std::min (100, n - pos));
+    double err = 0, ref = 0;
+    for (size_t i = 0; i < ir.L.size(); ++i) { err = std::max (err, (double) std::abs (oL[i + 37] - ir.L[i])); ref = std::max (ref, (double) std::abs (ir.L[i])); }
+    info ("board convolver max error " + juce::String (err / ref, 7) + " of peak, IR " + juce::String ((int) ir.L.size()) + " taps");
+    check (err < 1e-4 * ref, "soundboard convolution = the impulse response (zero latency, exact)");
+    double e = 0; for (float x : oL) e += (double) x * x;
+    check (std::abs (e - 1.0) < 0.3, "soundboard response has about unit energy (" + juce::String (e, 3) + ")");
+    // L / R differ (natural width) but the lows agree.
+    double cLR = 0, eL = 0, eR = 0;
+    for (size_t i = 0; i < ir.L.size(); ++i) { cLR += ir.L[i] * ir.R[i]; eL += ir.L[i] * ir.L[i]; eR += ir.R[i] * ir.R[i]; }
+    info ("board L/R correlation " + juce::String (cLR / std::sqrt (eL * eR), 3));
+    check (cLR / std::sqrt (eL * eR) < 0.7, "soundboard L and R differ (stereo)");
+}
+
 // ---- tuning maths --------------------------------------------------------------------------------------
 static void testTuningMaths()
 {
@@ -145,10 +171,30 @@ static void testTuningMaths()
     check (std::abs (hz[60] - 261.6255653) < 1e-6, "12-EDO: key 60 = 261.6256 Hz");
     p.edoSteps = 19;
     buildTable (s, p, hz);
-    check (std::abs (hz[70] - 440.0 * std::pow (2.0, 1.0 / 19.0)) < 1e-9, "19-EDO: one key up = 1/19 octave");
+    check (std::abs (hz[61] / hz[60] - std::pow (2.0, 1.0 / 19.0)) < 1e-12 && std::abs (hz[60] - 261.6255653) < 1e-6,
+           "19-EDO: root key C4 keeps its pitch, one key up = 1/19 octave");
     p.edoSteps = 13; p.period = 1901.955; // Bohlen-Pierce: 13 steps per tritave
     buildTable (s, p, hz);
-    check (std::abs (hz[69 + 13] - 1320.0) < 1e-3, "Bohlen-Pierce: 13 keys up = 3/1");
+    check (std::abs (hz[60 + 13] / hz[60] - 3.0) < 1e-4, "Bohlen-Pierce: 13 keys up = 3/1");
+    // Historical / world / calculated systems (root C4).
+    auto table = [&] (int mode, std::function<void (TuningParams&)> f = {}) { TuningParams q; q.mode = mode; if (f) f (q); buildTable (s, q, hz); };
+    table (JustIntonation);
+    check (std::abs (hz[67] / hz[60] - 1.5) < 1e-12 && std::abs (hz[64] / hz[60] - 1.25) < 1e-12, "Just intonation: 3/2 and 5/4");
+    table (Pythagorean);
+    check (std::abs (cents (hz[67], hz[60]) - 701.955) < 1e-6, "Pythagorean fifth 701.955 c");
+    table (Meantone);
+    check (std::abs (cents (hz[64], hz[60]) - 386.31) < 0.05, "1/4-comma meantone: pure major third");
+    table (HarmonicSeries);
+    check (std::abs (hz[61] / hz[60] - 9.0 / 8.0) < 1e-12 && std::abs (hz[68] / hz[60] - 2.0) < 1e-12, "Harmonic series from 8: 9/8 ... octave after 8 keys");
+    table (SubharmonicSeries);
+    check (std::abs (hz[61] / hz[60] - 16.0 / 15.0) < 1e-12, "Subharmonic series: 16/15");
+    table (GeneratorMos, [] (TuningParams& q) { q.edoSteps = 7; q.generator = 701.955; });
+    check (std::abs (cents (hz[64], hz[60]) - 701.955) < 1e-6 || std::abs (cents (hz[61], hz[60]) - 203.91) < 0.01, "Generator stack: 7 fifths = Pythagorean diatonic");
+    table (Slendro);
+    check (std::abs (hz[65] / hz[60] - 2.0) < 1e-12, "Slendro: 5 keys per octave");
+    table (Pelog, [] (TuningParams& q) { q.layout = 1; });
+    check (hz[61] <= 0.0 && std::abs (cents (hz[62], hz[60]) - 120.0) < 1e-9 && std::abs (hz[72] / hz[60] - 2.0) < 1e-12,
+           "White-keys layout: black keys silent, white keys step through the 7 notes");
 
     const std::string ji = "! ji.scl\n5-limit JI\n 12\n!\n16/15\n9/8\n6/5\n5/4\n4/3\n45/32\n3/2\n8/5\n5/3\n9/5\n15/8\n2/1\n";
     check (loadScl (s, ji), "Scala: JI parses");
@@ -212,7 +258,7 @@ static void testPitch()
         info ("19-EDO table: key 61 " + juce::String (r.p.uiHz[61].load()) + " Hz, key 64 " + juce::String (r.p.uiHz[64].load()));
         auto [L, R] = r.render (1.0, { { 0.0, on (61, 0.6f) }, { 0.0, on (64, 0.6f) } });
         const auto sp = spectrum (L, 0.4, 16);
-        const double want = 440.0 * std::pow (2.0, -8.0 / 19.0);
+        const double want = 261.6255653 * std::pow (2.0, 1.0 / 19.0);
         const double f = peakHz (sp, 16, want * 0.97, want * 1.03);
         check (std::abs (cents (f, want)) < 1.5, "19-EDO key 61 plays " + juce::String (want, 2) + " Hz (got " + juce::String (f, 2) + ")");
         const double fo = peakHz (sp, 16, 290, 310);
@@ -339,7 +385,143 @@ static void testState()
     check (r2.p.sclName() == "ji.scl" && (int) r2.p.value (ids::tuneMode) == ScalaFile, "state: scale file restored");
     check (std::abs (r2.p.value (ids::hardness) - 77.0f) < 0.01f, "state: knob restored");
     r2.render (0.05, {});
-    check (std::abs (r2.p.uiHz[71].load() / r2.p.uiHz[70].load() - 1.2) < 1e-4, "state: scale active after load (5/4 -> 3/2)");
+    check (std::abs (r2.p.uiHz[65].load() / r2.p.uiHz[64].load() - 1.2) < 1e-4, "state: scale active after load (5/4 -> 3/2)");
+}
+
+// ---- v0.2: noises, width, resonance, piano #, models, presets, timbre tuning -------------------------------
+static double peakIn (const std::vector<float>& x, double t0, double t1)
+{
+    float m = 0; for (size_t i = (size_t) (t0 * kSr); i < std::min (x.size(), (size_t) (t1 * kSr)); ++i) m = std::max (m, std::abs (x[i])); return m;
+}
+static std::vector<float> diff (const std::vector<float>& a, const std::vector<float>& b)
+{
+    std::vector<float> d (a.size()); for (size_t i = 0; i < a.size(); ++i) d[i] = a[i] - b[i]; return d;
+}
+
+static void testV02()
+{
+    // 1. Release noise ("release hitback"): no jump at the release, and the noise itself far below the note.
+    auto relRender = [] (float rel) { Rig r; r.set (ids::life, 0); r.set (ids::reverb, 0); r.set (ids::release, rel);
+                                      return r.render (1.4, { { 0.0, on (60, 0.7f) }, { 1.0, off (60) } }).first; };
+    const auto r0 = relRender (0), rDef = relRender (defaults::release), r100 = relRender (100);
+    const double attack = peakIn (rDef, 0.0, 0.2);
+    info ("release: note attack " + juce::String (db (attack), 1) + " dBFS, just before release " + juce::String (db (peakIn (rDef, 0.9, 1.0)), 1)
+          + ", after " + juce::String (db (peakIn (rDef, 1.0, 1.08)), 1));
+    check (peakIn (rDef, 1.0, 1.08) <= peakIn (rDef, 0.9, 1.0) * 1.05, "default: no loud hit when a key is released");
+    const double nDef = db (peakIn (diff (rDef, r0), 1.0, 1.2) / attack), n100 = db (peakIn (diff (r100, r0), 1.0, 1.2) / attack);
+    info ("release noise vs attack: default " + juce::String (nDef, 1) + " dB, 100 % " + juce::String (n100, 1) + " dB");
+    check (nDef < -35.0 && nDef > -80.0, "default release noise quiet but present");
+    check (n100 < -18.0, "release noise at 100 % still well under the note");
+    // Knock.
+    auto knockRender = [] (float k) { Rig r; r.set (ids::life, 0); r.set (ids::reverb, 0); r.set (ids::knock, k); return r.render (0.4, { { 0.0, on (72, 0.8f) } }).first; };
+    const auto k0 = knockRender (0), kDef = knockRender (defaults::knock), k100 = knockRender (100);
+    const double kd = db (peakIn (diff (kDef, k0), 0, 0.1) / peakIn (k0, 0, 0.3)), k1 = db (peakIn (diff (k100, k0), 0, 0.1) / peakIn (k0, 0, 0.3));
+    info ("knock vs note: default " + juce::String (kd, 1) + " dB, 100 % " + juce::String (k1, 1) + " dB");
+    check (kd < -14.0 && kd > -50.0 && k1 < -6.0, "knock audible but under the note");
+
+    // 2. Width.
+    auto corr = [] (const std::pair<std::vector<float>, std::vector<float>>& lr)
+    {
+        double a = 0, b = 0, c = 0;
+        for (size_t i = (size_t) (0.1 * kSr); i < lr.first.size(); ++i) { a += lr.first[i] * lr.second[i]; b += lr.first[i] * lr.first[i]; c += lr.second[i] * lr.second[i]; }
+        return a / std::sqrt (b * c + 1e-30);
+    };
+    std::vector<Ev> chord { { 0.0, on (36, 0.7f) }, { 0.0, on (55, 0.6f) }, { 0.0, on (64, 0.6f) }, { 0.0, on (84, 0.6f) } };
+    double cw[3];
+    const float widths[3] = { 0, 60, 100 };
+    for (int i = 0; i < 3; ++i) { Rig r; r.set (ids::width, widths[i]); r.set (ids::reverb, 0); cw[i] = corr (r.render (1.5, chord)); }
+    info ("L/R correlation: width 0 " + juce::String (cw[0], 3) + ", 60 " + juce::String (cw[1], 3) + ", 100 " + juce::String (cw[2], 3));
+    check (cw[0] > 0.999, "Width 0 = mono");
+    check (cw[2] < 0.55 && cw[1] < 0.8, "Width 60 / 100 = clearly stereo");
+
+    // 3. Resonance: staccato chord with the pedal down, the halo afterwards.
+    auto resRender = [] (float res) {
+        Rig r; r.set (ids::resonance, res); r.set (ids::reverb, 0); r.set (ids::life, 0);
+        return r.render (3.0, { { 0.0, cc (64, 127) }, { 0.01, on (48, 0.9f) }, { 0.01, on (55, 0.9f) }, { 0.01, on (64, 0.9f) } }).first; };
+    const auto res0 = resRender (0), res100 = resRender (100), resDef = resRender (defaults::resonance);
+    const double gain100 = db (rms (res100, 1.0, 3.0) / rms (res0, 1.0, 3.0)), gainDef = db (rms (resDef, 1.0, 3.0) / rms (res0, 1.0, 3.0));
+    info ("resonance halo with pedal: default +" + juce::String (gainDef, 1) + " dB, 100 % +" + juce::String (gain100, 1) + " dB");
+    check (gain100 > 4.0, "Resonance 100 clearly audible with the pedal");
+    check (gainDef > 1.0, "Resonance default audible");
+
+    // 4. PIANO # is audible even on a brand-new piano (Age 0).
+    auto seedRender = [] (int seed) { Rig r; r.set (ids::life, 0); r.set (ids::age, 0); r.set (ids::seed, (float) seed); r.serviceBoard();
+                                      return r.render (1.2, { { 0.0, on (57, 0.7f) } }).first; };
+    const auto s1 = seedRender (1), s2 = seedRender (2);
+    const double sd = db (rms (diff (s1, s2), 0.0, 1.2) / rms (s1, 0.0, 1.2));
+    info ("PIANO # 1 vs 2 (Age 0): difference " + juce::String (sd, 1) + " dB re the note");
+    check (sd > -6.0, "PIANO # changes the sound clearly");
+
+    // 5. Every piano type: right pitch, sane level, no NaN, each different from the grand.
+    std::vector<float> grandC4;
+    for (int mi = 0; mi < (int) models().size(); ++mi)
+    {
+        Rig r; r.set (ids::model, (float) mi); r.set (ids::life, 0); r.set (ids::reverb, 0); r.serviceBoard();
+        auto [L, R] = r.render (2.4, { { 0.0, on (36, 0.6f) }, { 0.8, on (60, 0.6f) }, { 1.6, on (84, 0.6f) } });
+        const double pk = std::max (db (peakIn (L, 0, 2.4)), db (peakIn (R, 0, 2.4)));
+        const auto sp = spectrum (L, 1.0, 15);
+        const double f = peakHz (sp, 15, 240, 285);
+        const double cen = centroid (spectrum (L, 0.82, 13), 13);
+        info (juce::String (models()[(size_t) mi].name).paddedRight (' ', 16) + " peak " + juce::String (pk, 1) + " dBFS, C4 at " + juce::String (f, 2)
+              + " Hz, centroid " + juce::String (cen, 0) + " Hz");
+        check (finite (L) && finite (R), juce::String (models()[(size_t) mi].name) + ": no NaN");
+        check (pk > -30.0 && pk < -3.0, juce::String (models()[(size_t) mi].name) + ": level " + juce::String (pk, 1) + " dBFS");
+        if (models()[(size_t) mi].extra != Extra::Prepared)
+            check (std::abs (cents (f, 261.6256)) < 8.0, juce::String (models()[(size_t) mi].name) + ": C4 pitch (" + juce::String (f, 2) + ")");
+        if (mi == 0) grandC4 = L;
+        else { info ("  difference from the grand " + juce::String (db (rms (diff (L, grandC4), 0.0, 2.4) / rms (grandC4, 0.0, 2.4)), 1) + " dB");
+               check (db (rms (diff (L, grandC4), 0.0, 2.4) / rms (grandC4, 0.0, 2.4)) > -6.0, juce::String (models()[(size_t) mi].name) + " sounds different from the grand"); }
+    }
+
+    // 6. Switching piano type while a chord rings: no NaN, no click.
+    {
+        Rig r;
+        auto [L, R] = r.render (2.0, { { 0.0, on (48, 0.7f) }, { 0.0, on (60, 0.7f) }, { 0.0, on (67, 0.7f) } },
+                                [&r] (double t) { if (t >= 0.8 && t < 0.81) { r.set (ids::model, 6); r.serviceBoard(); } });
+        float jump = 0; for (size_t i = (size_t) (0.79 * kSr); i < (size_t) (1.0 * kSr); ++i) jump = std::max (jump, std::abs (L[i] - L[i - 1]));
+        float jumpBefore = 0; for (size_t i = (size_t) (0.5 * kSr); i < (size_t) (0.79 * kSr); ++i) jumpBefore = std::max (jumpBefore, std::abs (L[i] - L[i - 1]));
+        check (finite (L) && jump < 4.0f * jumpBefore + 1e-3f, "piano type switch on ringing notes: no click");
+    }
+
+    // 7. Presets: every factory preset plays cleanly, keeps the tuning; user preset round trip.
+    for (int i = 0; i < (int) factoryPresets().size(); ++i)
+    {
+        Rig r; r.set (ids::edoSteps, 19);
+        r.p.applyFactoryPreset (i); r.serviceBoard();
+        auto [L, R] = r.render (1.5, { { 0.0, cc (64, 127) }, { 0.0, on (40, 0.9f) }, { 0.0, on (60, 0.9f) }, { 0.0, on (64, 0.8f) }, { 0.0, on (79, 0.8f) } });
+        const double pk = db (std::max (peakIn (L, 0, 1.5), peakIn (R, 0, 1.5)));
+        info ("preset " + juce::String (factoryPresets()[(size_t) i].name).paddedRight (' ', 34) + " ff chord peak " + juce::String (pk, 1) + " dBFS");
+        check (finite (L) && pk < -0.9 && pk > -30.0, "preset '" + juce::String (factoryPresets()[(size_t) i].name) + "' level OK");
+        check ((int) r.p.value (ids::edoSteps) == 19, "preset keeps the tuning");
+    }
+    {
+        Rig r;
+        r.p.applyFactoryPreset (5);
+        r.set (ids::hardness, 61.5f);
+        const auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ivory_test.ivorypreset");
+        check (r.p.saveUserPreset (f), "user preset saved");
+        Rig r2;
+        check (r2.p.loadUserPreset (f) && std::abs (r2.p.value (ids::hardness) - 61.5f) < 0.01f && (int) r2.p.value (ids::model) == 2,
+               "user preset loads back");
+        f.deleteFile();
+    }
+
+    // 8. Tuning that fits the timbre (Sethares).
+    {
+        TuningSource ts;
+        computeTimbreScale (modelSpec (0), 0.0, 12, ts);
+        juce::String notes; for (int i = 0; i < ts.timbreCount; ++i) notes << juce::String (ts.timbreCents[(size_t) i], 0) << " ";
+        info ("timbre scale, harmonic strings: " + notes + "/ period " + juce::String (ts.timbrePeriod, 0));
+        auto has = [&] (double c) { for (int i = 0; i < ts.timbreCount; ++i) if (std::abs (ts.timbreCents[(size_t) i] - c) < 6.0) return true; return false; };
+        check (has (702) && has (498) && has (386) && std::abs (ts.timbrePeriod - 1200.0) < 4.0, "harmonic timbre -> just fifth, fourth, third, pure octave");
+        TuningSource tb;
+        computeTimbreScale (modelSpec (8), 1.0, 12, tb);
+        juce::String nb; for (int i = 0; i < tb.timbreCount; ++i) nb << juce::String (tb.timbreCents[(size_t) i], 0) << " ";
+        info ("timbre scale, glass bars: " + nb + "/ period " + juce::String (tb.timbrePeriod, 0));
+        check (tb.timbreCount >= 3, "bar timbre gives its own scale");
+        Rig r; r.set (ids::tuneMode, TimbreMatched); r.p.serviceMessageThread(); r.render (0.05, {});
+        check (r.p.uiHz[60].load() > 0.0f && std::abs (r.p.uiHz[60].load() - 261.6256f) < 0.01f, "timbre-matched tuning active, root keeps its pitch");
+    }
 }
 
 static void bench()
@@ -382,33 +564,26 @@ static void demos (const juce::File& dir)
         for (int k : { 36, 48, 60, 64, 67, 72 }) e.push_back ({ 11.4, off (k + transpose) });
         return e;
     };
-    { Rig r; save ("1_piece_default.wav", r.render (13.0, piece (0))); }
-    // 2. Same key 8 times, Life 0 vs Life 70.
-    auto repeats = [] { std::vector<Ev> e; for (int i = 0; i < 8; ++i) { e.push_back ({ i * 0.6, on (64, 0.6f) }); e.push_back ({ i * 0.6 + 0.5, off (64) }); } return e; };
-    { Rig r; r.set (ids::life, 0); save ("2a_repeats_life0.wav", r.render (5.5, repeats())); }
-    { Rig r; r.set (ids::life, 70); save ("2b_repeats_life70.wav", r.render (5.5, repeats())); }
-    // 3. Dynamics: pp .. ff on C4, then a low A.
+    // v0.2: every factory preset plays the same piece (01_... 18_...).
+    const auto& fp = ivory::factoryPresets();
+    for (size_t i = 0; i < fp.size(); ++i)
     {
-        std::vector<Ev> e;
-        for (int i = 0; i < 6; ++i) { const float v = 0.12f + 0.176f * i; e.push_back ({ i * 1.0, on (60, v) }); e.push_back ({ i * 1.0 + 0.9, off (60) }); }
-        for (int i = 0; i < 3; ++i) { e.push_back ({ 6.0 + i * 2.5, on (21 + 12 * i, 0.4f + 0.3f * i) }); e.push_back ({ 8.0 + i * 2.5, off (21 + 12 * i) }); }
-        Rig r; save ("3_dynamics_and_bass.wav", r.render (14.0, e));
+        Rig r; r.p.applyFactoryPreset ((int) i); r.serviceBoard();
+        auto name = juce::String (i + 1).paddedLeft ('0', 2) + "_" + juce::String (fp[i].name).retainCharacters (
+                        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 ").replaceCharacter (' ', '_') + ".wav";
+        save (name.toRawUTF8(), r.render (13.0, piece (0)));
     }
-    // 4. Microtonal: the piece in 19-EDO, then in just intonation (Scala), then Bohlen-Pierce.
-    { Rig r; r.set (ids::edoSteps, 19); save ("4a_piece_19edo.wav", r.render (13.0, piece (0))); }
-    { Rig r; r.p.loadTuningText ("ji.scl", "! ji.scl\n5-limit JI\n 12\n!\n16/15\n9/8\n6/5\n5/4\n4/3\n45/32\n3/2\n8/5\n5/3\n9/5\n15/8\n2/1\n");
-      r.set (ids::refKey, 60); r.set (ids::refHz, 261.6256f); save ("4b_piece_just.wav", r.render (13.0, piece (0))); }
-    // 5. Character: honky-tonk (Age 100), bell piano (stiffness 600), dark felt.
-    { Rig r; r.set (ids::age, 100); r.set (ids::unison, 80); save ("5a_piece_age100.wav", r.render (13.0, piece (0))); }
-    { Rig r; r.set (ids::stiffness, 600); r.set (ids::reverb, 50); save ("5b_piece_bells.wav", r.render (13.0, piece (0))); }
-    { Rig r; r.set (ids::hardness, 10); r.set (ids::tone, -40); r.set (ids::mechanics, 70); r.set (ids::knock, 70); r.set (ids::reverb, 10);
-      save ("5c_piece_felt.wav", r.render (13.0, piece (0))); }
-    // 6. Pedal bloom: staccato chord with pedal down, sympathetic strings ring on.
-    {
-        std::vector<Ev> e { { 0.0, cc (64, 127) }, { 0.1, on (48, 0.9f) }, { 0.1, on (55, 0.9f) }, { 0.1, on (64, 0.9f) },
-                            { 0.25, off (48) }, { 0.25, off (55) }, { 0.25, off (64) }, { 5.0, cc (64, 0) } };
-        Rig r; r.set (ids::resonance, 90); save ("6_pedal_resonance.wav", r.render (6.5, e));
-    }
+    // Calculated tunings.
+    { Rig r; r.p.applyFactoryPreset (13); r.set (ids::tuneMode, (float) TimbreMatched); r.serviceBoard();
+      save ("t1_glass_piano_timbre_matched_tuning.wav", r.render (13.0, piece (0))); }
+    { Rig r; r.set (ids::tuneMode, (float) GeneratorMos); r.set (ids::edoSteps, 7); r.set (ids::generator, 720.0f); r.serviceBoard();
+      save ("t2_grand_generator_720c_7notes.wav", r.render (13.0, piece (0))); }
+    { Rig r; r.set (ids::tuneMode, (float) HarmonicSeries); r.set (ids::harmonic, 8); r.set (ids::layout, 1); r.set (ids::stiffness, 0); r.serviceBoard();
+      save ("t3_harmonic_series_white_keys.wav", r.render (13.0, piece (0))); }
+    // Release noise at default vs 100 (the v0.1 "hitback" complaint).
+    auto stacc = [] { std::vector<Ev> e; for (int i = 0; i < 6; ++i) { e.push_back ({ i * 0.7, on (60 + 2 * i, 0.7f) }); e.push_back ({ i * 0.7 + 0.35, off (60 + 2 * i) }); } return e; };
+    { Rig r; save ("r1_release_default.wav", r.render (5.0, stacc())); }
+    { Rig r; r.set (ids::release, 100); save ("r2_release_100.wav", r.render (5.0, stacc())); }
 }
 
 int main (int argc, char** argv)
@@ -423,10 +598,12 @@ int main (int argc, char** argv)
         else if (a == "--snapshot" && i + 1 < argc) snap = argv[++i];
         else if (a == "--bench") doBench = true;
     }
+    testBoard();
     testTuningMaths();
     testPitch();
     testLifeAndDampers();
     testState();
+    testV02();
     if (doBench) bench();
     if (wavDir.isNotEmpty()) demos (juce::File (wavDir));
     if (snap.isNotEmpty())
