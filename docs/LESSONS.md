@@ -183,3 +183,9 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   NORMALISED space, then cache expensive maths (filter coefficients, pow) keyed by their inputs — most blocks hit the cache.
 - **Linux build in a fresh container:** JUCE needs X11/ALSA/freetype dev packages (see LOG 2026-12-09); keep JUCE's source
   outside the build dir and pass `-DFETCHCONTENT_SOURCE_DIR_JUCE`, or a generator switch (Makefiles → Ninja) forces a re-clone.
+
+## Spectral (phase vocoder) effects (Vortex, 2026-12-15)
+- **Identity for free:** keep a phase OFFSET per source bin that accumulates (new freq - true freq) x hop. Neutral settings
+  -> offset stays 0 -> output = input exactly; a bin that stops moving keeps its offset (no phase jump).
+- **Test the engine without the safety stage** for exactness: the DC blocker changes anything with sub-5 Hz content.
+- **Geometry tests:** "is X near the ray" must use the whole segment, not the tip: loud bins have tips near the center.

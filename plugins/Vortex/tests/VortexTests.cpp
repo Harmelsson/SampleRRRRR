@@ -1,0 +1,444 @@
+// Vortex — headless checks. Drives the real VortexProcessor with sines / noise / a little synthetic
+// song and measures what comes out: neutral = sample-exact copy (delayed by the reported latency),
+// black holes pull a tone towards their frequency and swallow it at 100 %, the center changes level
+// and crushes, the whirlpool carries sound into the other channel, nothing ever blows up.
+//   VortexTests                     run all checks (exit code = number of failures)
+//   VortexTests --wav dir           also write demo renders (dry + settings) as WAVs
+//   VortexTests --snapshot x.png    also render the editor to a PNG (xvfb-run on Linux)
+//   VortexTests --bench             print CPU use
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_dsp/juce_dsp.h>
+#include <iostream>
+#include <map>
+#include <random>
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+
+using namespace vortex;
+using Sig = std::vector<float>;
+static constexpr double kSr = 48000.0;
+static constexpr int kBlock = 512;
+
+static int failures = 0, checks = 0;
+static void check (bool ok, const juce::String& what)
+{
+    ++checks;
+    if (! ok) { ++failures; std::cout << "FAIL: " << what << std::endl; }
+    else std::cout << "ok:   " << what << std::endl;
+}
+
+using Settings = std::map<juce::String, float>;
+
+struct Rig
+{
+    VortexProcessor p;
+    explicit Rig (const Settings& s = {}, int channels = 2)
+    {
+        const auto set = channels == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
+        juce::AudioProcessor::BusesLayout l;
+        l.inputBuses.add (set);
+        l.outputBuses.add (set);
+        p.setBusesLayout (l);
+        apply (s);
+        p.prepareToPlay (kSr, kBlock);
+    }
+    void apply (const Settings& s)
+    {
+        for (auto& [id, v] : s)
+        {
+            auto* prm = p.apvts.getParameter (id);
+            jassert (prm != nullptr);
+            if (prm == nullptr) { std::cout << "missing param " << id << std::endl; ++failures; continue; }
+            prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+        }
+    }
+    /// Runs L / R through the plugin (in blocks), returns the output.
+    std::pair<Sig, Sig> run (const Sig& l, const Sig& r, std::function<void (int)> perBlock = {})
+    {
+        const int chans = p.getTotalNumOutputChannels();
+        Sig ol (l.size()), orr (r.size());
+        juce::AudioBuffer<float> buf (chans, kBlock);
+        juce::MidiBuffer midi;
+        for (size_t at = 0, blk = 0; at < l.size(); at += kBlock, ++blk)
+        {
+            if (perBlock) perBlock ((int) blk);
+            const int n = (int) std::min<size_t> (kBlock, l.size() - at);
+            buf.setSize (chans, n, false, false, true);
+            for (int i = 0; i < n; ++i)
+            {
+                buf.setSample (0, i, l[at + (size_t) i]);
+                if (chans > 1) buf.setSample (1, i, r[at + (size_t) i]);
+            }
+            p.processBlock (buf, midi);
+            for (int i = 0; i < n; ++i)
+            {
+                ol[at + (size_t) i] = buf.getSample (0, i);
+                orr[at + (size_t) i] = chans > 1 ? buf.getSample (1, i) : 0.0f;
+            }
+        }
+        return { ol, orr };
+    }
+};
+
+static Sig sine (double hz, double sec, float amp = 0.3f)
+{
+    Sig x ((size_t) (kSr * sec));
+    for (size_t i = 0; i < x.size(); ++i)
+        x[i] = amp * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * (double) i / kSr);
+    return x;
+}
+static Sig noise (double sec, float amp, unsigned seed)
+{
+    std::mt19937 rng (seed);
+    std::uniform_real_distribution<float> u (-amp, amp);
+    Sig x ((size_t) (kSr * sec));
+    for (auto& v : x) v = u (rng);
+    return x;
+}
+static float rms (const Sig& x, size_t from, size_t to)
+{
+    double s = 0; to = std::min (to, x.size());
+    for (size_t i = from; i < to; ++i) s += (double) x[i] * x[i];
+    return (float) std::sqrt (s / std::max<size_t> (1, to - from));
+}
+static float db (float lin) { return 20.0f * std::log10 (lin + 1.0e-12f); }
+static bool finiteAll (const Sig& x) { for (float v : x) if (! std::isfinite (v)) return false; return true; }
+static float peak (const Sig& x) { float m = 0; for (float v : x) m = std::max (m, std::abs (v)); return m; }
+
+/// Power spectrum (Hann, 2^15) of the tail of x; returns (bin Hz, magnitudes).
+static std::vector<float> spectrum (const Sig& x, size_t from)
+{
+    constexpr int order = 15, n = 1 << order;
+    juce::dsp::FFT fft (order);
+    std::vector<float> d (2 * n, 0.0f);
+    for (int i = 0; i < n && from + (size_t) i < x.size(); ++i)
+        d[(size_t) i] = x[from + (size_t) i] * (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / n));
+    fft.performFrequencyOnlyForwardTransform (d.data(), true);
+    d.resize (n / 2);
+    return d;
+}
+static double binHz() { return kSr / 32768.0; }
+static double peakHz (const Sig& x, size_t from)
+{
+    auto s = spectrum (x, from);
+    size_t best = 1;
+    for (size_t k = 1; k < s.size(); ++k) if (s[k] > s[best]) best = k;
+    return (double) best * binHz();
+}
+/// Level (dB) of the band [lo, hi] Hz relative to the whole spectrum's energy.
+static float bandShare (const Sig& x, size_t from, double lo, double hi)
+{
+    auto s = spectrum (x, from);
+    double band = 0, all = 0;
+    for (size_t k = 1; k < s.size(); ++k)
+    {
+        const double e = (double) s[k] * s[k], hz = (double) k * binHz();
+        all += e;
+        if (hz >= lo && hz <= hi) band += e;
+    }
+    return (float) (10.0 * std::log10 (band / std::max (all, 1e-30)));
+}
+
+/// A field position on the rim side for frequency hz (top half = left channel), at radius r.
+static juce::Point<float> at (double hz, float r, int half = 0)
+{
+    const double a = Engine::angleOf (half, Engine::uOfFreq (hz));
+    return { (float) (r * std::cos (a)), (float) (r * std::sin (a)) };
+}
+
+// ------------------------------------------------------------------------------------------------
+static void testNeutral()
+{
+    Rig rig;
+    const int lat = rig.p.getLatencySamples();
+    check (lat == 2048, "latency reported = FFT size 2048 at 48 kHz (got " + juce::String (lat) + ")");
+    auto l = noise (1.0, 0.3f, 1), r = sine (440.0, 1.0);
+    for (size_t i = 0; i < r.size(); ++i) { const double t = (double) i / kSr; r[i] += 0.2f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * (200.0 * t + 300.0 * t * t)); }
+    auto [ol, orr] = rig.run (l, r);
+    float err = 0;
+    for (size_t i = (size_t) lat + 4096; i < l.size(); ++i)
+        err = std::max ({ err, std::abs (ol[i] - l[i - (size_t) lat]), std::abs (orr[i] - r[i - (size_t) lat]) });
+    check (err < 1.0e-2f, "defaults = copy of the input, delayed by the latency (only the safety DC blocker differs; max error " + juce::String (err, 7) + ")");
+}
+
+static void testEngineNeutral()
+{
+    Engine e;
+    e.setParams ({});
+    e.prepare (kSr, 2);
+    auto l = noise (1.0, 0.3f, 1), r = sine (440.0, 1.0);
+    Sig a = l, b = r;
+    for (size_t at = 0; at < a.size(); at += kBlock)
+    {
+        float* p[2] = { a.data() + at, b.data() + at };
+        e.process (p, (int) std::min<size_t> (kBlock, a.size() - at));
+    }
+    const int lat = e.latency();
+    float err = 0;
+    for (size_t i = (size_t) lat + 4096; i < l.size(); ++i)
+        err = std::max ({ err, std::abs (a[i] - l[i - (size_t) lat]), std::abs (b[i] - r[i - (size_t) lat]) });
+    check (err < 1.0e-4f, "engine alone, neutral: exact delayed copy (max error " + juce::String (err, 7) + ")");
+}
+
+static void testHolePull()
+{
+    // 200 Hz tone (left), hole at ~100 Hz near the rim. Pull should move the tone down.
+    const auto h = at (100.0, 0.85f);
+    Rig rig ({ { ids::hole (0, "x"), h.x }, { ids::hole (0, "y"), h.y }, { ids::hole (0, "mass"), 60.0f } });
+    auto s = sine (200.0, 3.0);
+    auto [ol, orr] = rig.run (s, s);
+    const double f = peakHz (ol, ol.size() - 32768);
+    check (f < 185.0 && f > 95.0, "hole 1 (mass 60, at 100 Hz) pulls a 200 Hz tone down (now " + juce::String (f, 1) + " Hz)");
+    check (finiteAll (ol) && finiteAll (orr), "pull: no NaN");
+
+    // Same, mass 100: swallowed.
+    Rig rig2 ({ { ids::hole (0, "x"), h.x }, { ids::hole (0, "y"), h.y }, { ids::hole (0, "mass"), 100.0f } });
+    auto [sl, sr] = rig2.run (s, s);
+    const float drop = db (rms (sl, sl.size() / 2, sl.size())) - db (rms (s, s.size() / 2, s.size()));
+    check (drop < -30.0f, "mass 100 swallows the tone into the void (" + juce::String (drop, 1) + " dB)");
+
+    // Hole on the far side (8 kHz) does nothing to the 200 Hz tone.
+    const auto far = at (8000.0, 0.9f);
+    Rig rig3 ({ { ids::hole (0, "x"), far.x }, { ids::hole (0, "y"), far.y }, { ids::hole (0, "mass"), 60.0f } });
+    auto [fl, fr] = rig3.run (s, s);
+    const double f3 = peakHz (fl, fl.size() - 32768);
+    const float d3 = db (rms (fl, fl.size() / 2, fl.size())) - db (rms (s, s.size() / 2, s.size()));
+    check (std::abs (f3 - 200.0) < 3.0 && std::abs (d3) < 1.0, "a far-away hole leaves the tone alone ("
+                                                                   + juce::String (f3, 1) + " Hz, " + juce::String (d3, 2) + " dB)");
+
+    // Spin: tone wobbles = the peak moves between two snapshots.
+    Rig rig4 ({ { ids::hole (0, "x"), h.x }, { ids::hole (0, "y"), h.y }, { ids::hole (0, "mass"), 50.0f }, { ids::hole (0, "spin"), 1.0f } });
+    auto [wl, wr] = rig4.run (s, s);
+    double lo = 1e9, hi = 0;
+    for (size_t from = 48000; from + 32768 < wl.size(); from += 6000)
+    {
+        const double f4 = peakHz (Sig (wl.begin() + (long) from, wl.begin() + (long) from + 9000), 0);
+        lo = std::min (lo, f4); hi = std::max (hi, f4);
+    }
+    check (hi - lo > 10.0, "spin makes the captured tone wobble (" + juce::String (lo, 0) + " .. " + juce::String (hi, 0) + " Hz)");
+}
+
+static void testCenter()
+{
+    // Center dragged to the 1 kHz rim point (left half): 1 kHz quieter, 8 kHz on the other side louder.
+    const auto c = at (1000.0, 0.8f);
+    Rig rig ({ { ids::cx, c.x }, { ids::cy, c.y } });
+    auto lo = sine (1000.0, 1.5), hi = sine (40.0, 1.5);
+    auto [a, a2] = rig.run (lo, lo);
+    const float dLo = db (rms (a, 48000, a.size())) - db (rms (lo, 48000, lo.size()));
+    Rig rigB ({ { ids::cx, c.x }, { ids::cy, c.y } });
+    auto [b, b2] = rigB.run (hi, hi);
+    const float dHi = db (rms (b, 48000, b.size())) - db (rms (hi, 48000, hi.size()));
+    check (dLo < -10.0f, "center near 1 kHz: 1 kHz gets quieter (" + juce::String (dLo, 1) + " dB)");
+    check (dHi > 0.5f, "center near 1 kHz: 40 Hz (far side) gets louder (" + juce::String (dHi, 1) + " dB)");
+
+    // Crush with the center near 1 kHz: harmonics appear at 2 kHz (3 kHz).
+    const auto c2 = at (1000.0, 0.5f);
+    Rig rigC ({ { ids::cx, c2.x }, { ids::cy, c2.y }, { ids::crush, 100.0f } });
+    auto [cl, cr] = rigC.run (lo, lo);
+    const float h2 = bandShare (cl, 30000, 1900, 2100);
+    const float h2dry = bandShare (lo, 30000, 1900, 2100);
+    check (h2 > -40.0f && h2 > h2dry + 30.0f, "crush near 1 kHz adds a 2nd harmonic (" + juce::String (h2, 1) + " dB of total)");
+
+    // Dissolve: a pure tone near the center turns into a wider band.
+    Rig rigD ({ { ids::cx, c2.x }, { ids::cy, c2.y }, { ids::dissolve, 100.0f } });
+    auto [dl, dr] = rigD.run (lo, lo);
+    const float pure = bandShare (lo, 30000, 996, 1004), diss = bandShare (dl, 30000, 996, 1004);
+    check (diss < pure - 3.0f, "dissolve smears the tone (in-band share " + juce::String (pure, 1) + " -> " + juce::String (diss, 1) + " dB)");
+}
+
+static void testWhirl()
+{
+    // Left-only loud tone; whirl 100 % turns it into the right channel at some point.
+    Rig rig ({ { ids::whirl, 100.0f }, { ids::speed, 1.0f } });
+    auto l = sine (500.0, 4.0, 0.5f);
+    Sig r (l.size(), 0.0f);
+    auto [ol, orr] = rig.run (l, r);
+    const float rOut = rms (orr, 48000, orr.size());
+    check (db (rOut) > -30.0f, "whirl 100 % carries a left-only tone into the right channel (R " + juce::String (db (rOut), 1) + " dBFS)");
+    check (finiteAll (ol) && finiteAll (orr), "whirl: no NaN");
+
+    // Whirl back to 0: the field springs back = output becomes the input again.
+    Rig rig2 ({ { ids::whirl, 60.0f }, { ids::speed, 1.0f } });
+    auto [w1, w2] = rig2.run (l, r, [&rig2] (int blk) { if (blk == 150) rig2.apply ({ { ids::whirl, 0.0f } }); });
+    const float rTail = rms (w2, w2.size() - 24000, w2.size());
+    check (db (rTail) < -50.0f, "whirl back to 0: the swirl springs back (R tail " + juce::String (db (rTail), 1) + " dBFS)");
+}
+
+static void testExtremesAndSafety()
+{
+    std::mt19937 rng (3);
+    std::uniform_real_distribution<float> u (0.0f, 1.0f);
+    auto l = noise (6.0, 0.9f, 4), r = sine (110.0, 6.0, 0.9f);
+    for (size_t i = 0; i < l.size(); ++i) l[i] += 0.5f * (float) std::sin (0.01 * (double) i);
+    Rig rig;
+    auto all = rig.p.getParameters();
+    auto [ol, orr] = rig.run (l, r, [&] (int blk)
+    {
+        if (blk % 20 == 0) // random jumps of every parameter, every ~0.2 s
+            for (auto* prm : all)
+                prm->setValueNotifyingHost (u (rng));
+    });
+    check (finiteAll (ol) && finiteAll (orr), "random parameter jumps on loud input: no NaN / Inf");
+    const float pk = std::max (peak (ol), peak (orr));
+    check (pk <= pvst::SafetyStage::kCeiling + 1e-4f, "output never above the safety ceiling (peak " + juce::String (pk, 3) + ")");
+
+    // All holes at 100 % in the middle, crush + dissolve + whirl max.
+    Rig rig2 ({ { ids::crush, 100.0f }, { ids::dissolve, 100.0f }, { ids::whirl, 100.0f }, { ids::speed, -2.0f },
+                { ids::cx, 0.5f }, { ids::cy, 0.6f },
+                { ids::hole (0, "mass"), 100.0f }, { ids::hole (1, "mass"), 100.0f }, { ids::hole (2, "mass"), 100.0f },
+                { ids::hole (0, "spin"), 10.0f }, { ids::hole (1, "x"), 0.0f }, { ids::hole (1, "y"), 0.0f } });
+    auto [xl, xr] = rig2.run (l, r);
+    check (finiteAll (xl) && finiteAll (xr), "everything at max: no NaN");
+    check (rig2.p.safetyFaults() == 0 && rig.p.safetyFaults() == 0, "safety stage never had to catch a NaN");
+
+    // Silence in -> silence out, whatever the settings.
+    Sig z (96000, 0.0f);
+    auto [zl, zr] = rig2.run (z, z);
+    const Sig zl2 (zl.begin() + 24000, zl.end()), zr2 (zr.begin() + 24000, zr.end());
+    check (peak (zl2) < 1e-6f && peak (zr2) < 1e-6f, "silence stays silent at extreme settings");
+}
+
+static void testMonoAndState()
+{
+    Rig rig ({ { ids::whirl, 80.0f }, { ids::hole (0, "mass"), 50.0f } }, 1);
+    auto s = sine (300.0, 1.0);
+    auto [ol, orr] = rig.run (s, s);
+    check (rig.p.getTotalNumOutputChannels() == 1 && finiteAll (ol) && rms (ol, 24000, ol.size()) > 0.01f, "mono layout works");
+
+    Rig a ({ { ids::cx, 0.3f }, { ids::hole (2, "spin"), 2.5f }, { ids::crush, 42.0f } });
+    juce::MemoryBlock mb;
+    a.p.getStateInformation (mb);
+    Rig b;
+    b.p.setStateInformation (mb.getData(), (int) mb.getSize());
+    check (std::abs (b.p.value (ids::cx) - 0.3f) < 1e-3f && std::abs (b.p.value (ids::hole (2, "spin")) - 2.5f) < 1e-2f
+               && std::abs (b.p.value (ids::crush) - 42.0f) < 0.1f,
+           "state save / load restores the field");
+}
+
+// ---- demos -------------------------------------------------------------------------------------
+static std::pair<Sig, Sig> demoSong (double sec)
+{
+    // A little loop: kick, hat, a bass line and a chord pad (left/right slightly different).
+    const size_t n = (size_t) (kSr * sec);
+    Sig l (n, 0.0f), r (n, 0.0f);
+    std::mt19937 rng (9);
+    std::uniform_real_distribution<float> u (-1.0f, 1.0f);
+    const double beat = 0.5;
+    const double bassNotes[] = { 55.0, 55.0, 65.41, 49.0 };
+    const double chord[4][3] = { { 220, 261.6, 329.6 }, { 220, 261.6, 329.6 }, { 261.6, 329.6, 392 }, { 196, 246.9, 293.7 } };
+    for (size_t i = 0; i < n; ++i)
+    {
+        const double t = (double) i / kSr;
+        const int b = (int) (t / beat);
+        const double tb = t - b * beat;
+        const int bar = (b / 4) % 4;
+        float v = 0.0f;
+        const double fk = 45.0 + 80.0 * std::exp (-tb / 0.03);
+        v += 0.7f * (float) std::sin (2 * juce::MathConstants<double>::pi * fk * tb) * (float) std::exp (-tb / 0.25);
+        const double th = std::fmod (t, beat / 2.0);
+        const float hat = 0.12f * u (rng) * (float) std::exp (-th / 0.02);
+        const float bass = 0.25f * (float) std::tanh (2.0 * std::sin (2 * juce::MathConstants<double>::pi * bassNotes[bar] * t));
+        float pad = 0.0f;
+        for (double f : chord[bar])
+            pad += 0.06f * (float) (std::sin (2 * juce::MathConstants<double>::pi * f * t) + 0.5 * std::sin (2 * juce::MathConstants<double>::pi * f * 2.003 * t));
+        l[i] = 0.5f * (v + hat + bass + pad);
+        r[i] = 0.5f * (v + 0.8f * hat + bass + pad * 0.9f);
+    }
+    return { l, r };
+}
+
+static void writeWav (const juce::File& f, const Sig& l, const Sig& r)
+{
+    f.deleteFile();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::OutputStream> os (new juce::FileOutputStream (f));
+    auto w = wav.createWriterFor (os, juce::AudioFormatWriterOptions().withSampleRate (kSr).withNumChannels (2).withBitsPerSample (24));
+    if (w == nullptr) return;
+    const float* chans[] = { l.data(), r.data() };
+    w->writeFromFloatArrays (chans, 2, (int) l.size());
+}
+
+static void renderDemos (const juce::File& dir)
+{
+    dir.createDirectory();
+    auto [l, r] = demoSong (12.0);
+    writeWav (dir.getChildFile ("0_dry.wav"), l, r);
+    const auto h100 = at (100.0, 0.55f), h2k = at (2000.0, 0.45f, 1), c1k = at (1000.0, 0.7f);
+    struct Demo { const char* name; Settings s; std::function<void (Rig&, int)> automate; };
+    std::vector<Demo> demos = {
+        { "1_hole_bass", { { ids::hole (0, "x"), h100.x }, { ids::hole (0, "y"), h100.y }, { ids::hole (0, "mass"), 65.0f } }, {} },
+        { "2_hole_sweep_to_void", { { ids::hole (0, "x"), h100.x }, { ids::hole (0, "y"), h100.y } },
+          [] (Rig& rig, int blk) { rig.apply ({ { ids::hole (0, "mass"), std::min (100.0f, (float) blk / 11.0f) } }); } },
+        { "3_spinning_holes", { { ids::hole (0, "x"), h100.x }, { ids::hole (0, "y"), h100.y }, { ids::hole (0, "mass"), 45.0f },
+                                { ids::hole (0, "spin"), 0.7f }, { ids::hole (1, "x"), h2k.x }, { ids::hole (1, "y"), h2k.y },
+                                { ids::hole (1, "mass"), 55.0f }, { ids::hole (1, "spin"), 3.0f } }, {} },
+        { "4_center_crush", { { ids::cx, c1k.x }, { ids::cy, c1k.y }, { ids::crush, 80.0f } }, {} },
+        { "5_center_dissolve_moving", { { ids::dissolve, 90.0f } },
+          [] (Rig& rig, int blk) { const float a = (float) blk * 0.012f; rig.apply ({ { ids::cx, 0.7f * std::cos (a) }, { ids::cy, 0.7f * std::sin (a) } }); } },
+        { "6_whirlpool_wobble", { { ids::whirl, 60.0f }, { ids::speed, 0.5f } }, {} },
+        { "7_tornado", { { ids::whirl, 100.0f }, { ids::speed, 0.8f } }, {} },
+    };
+    for (auto& d : demos)
+    {
+        Rig rig (d.s);
+        auto [ol, orr] = rig.run (l, r, d.automate ? std::function<void (int)> ([&] (int b) { d.automate (rig, b); }) : std::function<void (int)> {});
+        writeWav (dir.getChildFile (juce::String (d.name) + ".wav"), ol, orr);
+        std::cout << "wrote " << d.name << "  peak " << std::max (peak (ol), peak (orr)) << std::endl;
+    }
+}
+
+static void snapshot (const juce::File& png)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto h100 = at (100.0, 0.55f), h2k = at (2000.0, 0.45f, 1);
+    Rig rig ({ { ids::hole (0, "x"), h100.x }, { ids::hole (0, "y"), h100.y }, { ids::hole (0, "mass"), 65.0f },
+               { ids::hole (1, "x"), h2k.x }, { ids::hole (1, "y"), h2k.y }, { ids::hole (1, "mass"), 40.0f }, { ids::hole (1, "spin"), 2.0f },
+               { ids::cx, 0.15f }, { ids::cy, -0.1f }, { ids::whirl, 30.0f } });
+    auto [l, r] = demoSong (2.0);
+    rig.run (l, r);
+    std::unique_ptr<juce::AudioProcessorEditor> ed (rig.p.createEditor());
+    for (int i = 0; i < 10; ++i) { juce::MessageManager::getInstance()->runDispatchLoopUntil (40); }
+    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+    png.deleteFile();
+    juce::FileOutputStream os (png);
+    juce::PNGImageFormat().writeImageToStream (img, os);
+    std::cout << "snapshot " << png.getFullPathName() << std::endl;
+}
+
+static void bench()
+{
+    auto [l, r] = demoSong (10.0);
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        Rig rig (mode == 0 ? Settings {} : Settings { { ids::crush, 70.0f }, { ids::dissolve, 50.0f }, { ids::whirl, 70.0f },
+                                                      { ids::hole (0, "mass"), 60.0f }, { ids::hole (1, "mass"), 60.0f },
+                                                      { ids::hole (2, "mass"), 60.0f }, { ids::hole (2, "spin"), 3.0f } });
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        rig.run (l, r);
+        const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::cout << (mode == 0 ? "defaults" : "everything on") << ": " << juce::String (ms / 100.0, 2) << " % of one core" << std::endl;
+    }
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    juce::StringArray args;
+    for (int i = 1; i < argc; ++i) args.add (argv[i]);
+    if (args.contains ("--snapshot")) { snapshot (juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--snapshot") + 1])); return 0; }
+    if (args.contains ("--bench")) { bench(); return 0; }
+
+    testEngineNeutral();
+    testNeutral();
+    testHolePull();
+    testCenter();
+    testWhirl();
+    testExtremesAndSafety();
+    testMonoAndState();
+    if (args.contains ("--wav"))
+        renderDemos (juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--wav") + 1]));
+    std::cout << (checks - failures) << " / " << checks << " checks passed" << std::endl;
+    return failures;
+}

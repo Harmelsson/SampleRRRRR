@@ -1,10 +1,25 @@
 # Status
 
-_Last updated: 2026-12-10 (merged Beef v0.1.0, Strand v0.2.0, Seed v0.8.0, Sane v0.3.0 into main)_
+_Last updated: 2026-12-15 (NEW: Vortex v0.1.0, circular frequency field)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
+
+## Vortex v0.1.0 (NEW: circular frequency field effect) — waiting for the user's ears (2026-12-15)
+`plugins/Vortex/` (effect, "Partial", code `Vrtx`). From the user's Paint sketch. **Manual: `plugins/Vortex/MANUAL.md`.**
+Spectrum drawn around a circle (20 Hz at 9 o'clock, 20 kHz at 3; top half = LEFT, bottom half = RIGHT); rays = live levels
+pointing at the center. Drag the CENTER (level by distance + CRUSH + DISSOLVE near it), 3 BLACK HOLES (MASS pulls rays passing
+through the reach to the hole's frequency, 100 % = void; SPIN), WHIRLPOOL (WHIRL / SPEED: frequencies orbit, loud ones fastest,
+crossing channels; 100 % = tornado). MIX, OUTPUT. Latency 2048 samples (FL compensates). 22 headless checks pass; demos in
+project files `vortex/demos/`. Not tested by ear / in FL.
+### What to listen for (Vortex v0.1.0)
+1. Defaults = no change at all (null). Window shows rays moving with the music.
+2. Hole 1: MASS up to ~60 on a bass / chord: notes bend towards ~120 Hz. Drag it around while playing. MASS 100 = silence there.
+3. Hole deep inside vs near the rim: inside grabs only the loudest stuff from a wide range.
+4. SPIN 1-3 Hz on a held hole: warble. Drag the center towards a region + CRUSH / DISSOLVE.
+5. WHIRL 50 (wobble) vs 100 (tornado, sounds jump left / right). Back to 0: everything returns.
+6. Which of these sounds are keepers, which to kill? Ideas for v0.2 in IDEAS.md (V4-V8).
 
 ## Sane v0.3.0 — merged 2026-12-10, waiting for the user's ears (2026-12-09)
 Built from mockup 3 + the user's v0.1 wishes (the user never gave an explicit verdict on mockup 3; built per the plan).
