@@ -78,6 +78,7 @@ private:
     struct Field // a small horizontal number bar in the tuning panel
     {
         juce::String id, title, help;
+        bool shown = true;
         std::unique_ptr<juce::Slider> slider;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
     };
@@ -91,14 +92,25 @@ private:
     void nudgeKey (double cents);
     void refreshKeyPanel();
     void chooseFile();
+    void buildTuneMenu();
+    void buildPresetMenu();
+    void presetStep (int delta);
+    void savePreset();
+    void updateTuningVisibility();
+    juce::String scaleSummary() const;
     juce::String helpFor (juce::Component*) const;
 
     IvoryProcessor& proc;
     ivory::KnobLook look;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::vector<std::unique_ptr<Field>> fields;
-    juce::ComboBox modeBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modeAttachment;
+    juce::ComboBox modeBox, modelBox, presetBox, layoutBox;
+    std::unique_ptr<juce::ParameterAttachment> modeAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment, layoutAttachment;
+    pvst::FlatButton prevPreset { "<" }, nextPreset { ">" }, savePresetBtn { "SAVE" };
+    juce::Array<juce::File> userPresets;
+    int shownMode = -1;
+    juce::String summary; // scaleSummary(), cached (refreshed by the timer)
     pvst::FlatButton loadBtn { "LOAD .scl / .kbm / .tun" }, clearFilesBtn { "CLEAR FILES" };
     pvst::FlatButton resetKeyBtn { "RESET KEY" }, resetAllBtn { "RESET ALL KEYS" }, followBtn { "FOLLOW MIDI" };
     pvst::FlatButton minus10 { u8"-10 c" }, minus1 { u8"-1 c" }, plus1 { "+1 c" }, plus10 { "+10 c" };

@@ -593,6 +593,26 @@ closeness (1.6 x weight) so the inner ~60 % of the reach goes silent. (3) Plugin
 safety DC blocker ate a chirp starting at 0 Hz (engine alone was exact). (4) Demo song clipped (peak 1.0) -> halved.
 **Not verified:** by ear; in FL. Pulling / whirling loses some level (phase incoherence when bins collapse); OUTPUT compensates.
 
+## 2026-12-15 — Ivory v0.2.0 (after user feedback on v0.1)
+User (by ear, v0.1): "Ivory is okay, but not yet impressive. The sound is really simple, can't create anything lush or
+characteristic. The release hitback is loud as hell and can't find any settings to change it. ... spend some more time on
+research and on implementation ... i'd like multiple types of pianos inside, the piano # knob seems to do kind of nothing?
+Width also does nothing. Resonance also does nothing. Tuning isn't really user-friendly, i don't get the need for the cent
+period thing? ... i also will want some different calculations to find new tunings that may sound good. Make it marvelous
+like an Italian's carbonara."
+- Causes found: v0.1 release burst went through the body resonators at near note level (measured) -> new RELEASE knob,
+  calibrated -44 dB default. WIDTH only panned partials slightly (corr 0.98) -> M/S side gain + key panning + stereo body.
+  RESONANCE was ~-30 dB -> 0.25*res^1.3 gain (+4 dB default). PIANO # only changed AGE-scaled detail -> per-partial per-key
+  irregularity independent of AGE + per-seed soundboard IR.
+- New: `Models.h` (10 types; string / free-bar / clamped-bar / tine laws, prepared-key objects), `Board.h` (stereo IR
+  generator + zero-latency partitioned convolver, crossfade on change), `Presets.h` (18), WARMTH, tuning systems incl.
+  Sethares timbre-matched scale (`computeTimbreScale`), MOS, harmonic/subharmonic, world + historical, ROOT KEY anchoring,
+  white-keys layout; editor: PIANO TYPE + preset bar, grouped SYSTEM menu showing only the needed fields + the resulting
+  scale in cents.
+- Calibration dead ends: first board made everything +9 dB (voice level 0.163 -> 0.065); release / knock first far too
+  quiet (-66 / -51 dB) then scaled; resonance first +14.7 dB (too loud) -> 0.25 factor. Prepared-vs-grand difference test
+  threshold relaxed (C4 is an untouched key for PIANO #1).
+- 144 headless checks pass, CPU 22 % (40 notes, Linux). Demos `ivory/demos-v0.2/`.
 ## 2026-12-15 — Vortex v0.2.0 (user feedback on v0.1)
 **User (verbatim-ish):** "HOLY SHIT, Vortex is amazing, I love it!!!" Sideways: "a black hole just makes things quiet and that's
 it, it doesn't really pull them towards the black hole's center; the individual frequencies that appear as lines should bend into
