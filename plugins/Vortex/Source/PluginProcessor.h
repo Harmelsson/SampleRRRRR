@@ -41,11 +41,23 @@ public:
     int safetyFaults() const { return safety.faultCount(); }
     int numActiveChannels() const { return numCh; }
 
+    // Presets: factory list (built in) + the user's own files (Documents/Partial/Vortex Presets/*.xml).
+    static juce::File userPresetFolder();
+    juce::StringArray factoryPresetNames() const;
+    void loadFactoryPreset (int index);
+    bool saveUserPreset (const juce::String& name);
+    bool loadUserPreset (const juce::File& f);
+    juce::String currentPresetName() const { return apvts.state.getProperty ("presetName", "Init").toString(); }
+
 private:
     vortex::Engine engine;
     int numCh = 2;
     juce::SmoothedValue<float> outGain;
     pvst::SafetyStage safety;
+    // Level-matched safety (v0.2, see processBlock): input peak envelope with hold + release.
+    float inEnv = 0.0f, safetyScale = 1.0f;
+    int envHoldLeft = 0;
+    double sampleRateNow = 48000.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VortexProcessor)
 };

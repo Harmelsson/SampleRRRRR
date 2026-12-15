@@ -206,3 +206,7 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   every level test after.
 - **Tuning UX:** users think in systems ("just", "Pelog"), not in "period in cents". Show only the settings the chosen
   system uses and print the resulting scale.
+- **Phase-vocoder phase offsets must decay** when a bin is back home: a leftover constant random phase per bin is inaudible on
+  pads but smears every transient (user heard it on a kick at "zero" settings). (Vortex, 2026-12-15)
+- **The -2 dBFS safety limiter colours pass-through effects** on loud material. For effects that are transparent at defaults,
+  scale the safety stage to the input's own peak level (limit only what the plugin makes louder). (Vortex v0.2)

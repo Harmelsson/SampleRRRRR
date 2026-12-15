@@ -613,3 +613,27 @@ like an Italian's carbonara."
   quiet (-66 / -51 dB) then scaled; resonance first +14.7 dB (too loud) -> 0.25 factor. Prepared-vs-grand difference test
   threshold relaxed (C4 is an untouched key for PIANO #1).
 - 144 headless checks pass, CPU 22 % (40 notes, Linux). Demos `ivory/demos-v0.2/`.
+## 2026-12-15 — Vortex v0.2.0 (user feedback on v0.1)
+**User (verbatim-ish):** "HOLY SHIT, Vortex is amazing, I love it!!!" Sideways: "a black hole just makes things quiet and that's
+it, it doesn't really pull them towards the black hole's center; the individual frequencies that appear as lines should bend into
+the black hole". Wants presets (save), and "a center horizontal line in the circle so I could snap to it so I affect both right
+and left equally when I don't need panning". "Vortex also changes the sound without any of the settings turned up, I noticed it
+first on a kick, there it really is apparent."
+**Causes found:** (1) Zero-settings colouring = the shared safety limiter at -2 dBFS squashing loud kicks (engine alone was
+bit-exact), plus per-bin phase offsets left over after DISSOLVE / WHIRL / holes were used once (constant random phase per bin =
+smeared transients until the plugin reloads). (2) Holes: the pull only reached rays passing near the hole (mostly its own
+neighbourhood, small shifts), while the swallow (mass^3) already removed level at medium mass -> heard as "quieter".
+**Changes:** hole pitch = x only (rim frequency straight above / below), height = channel weight (center line = both; left only
+from y > 0.45); pull by log-frequency distance with an "event horizon" (strength 2.2 m^0.8 x Gaussian, width 0.02 + 0.22 m):
+inside it bins land exactly on the pitch; swallow only above 70 % mass ((m-0.7)/0.3)^2. Editor draws INPUT rays bent into
+holes by the same `Engine::holePull`, turned by the whirl. Center line (dashed) + snap within 8 px (Alt = free). Presets: 10
+built in, user .xml files (Documents/Partial/Vortex Presets), SAVE / FOLDER, name kept in the state. Safety: stage runs on a copy
+scaled so the input's own peak (held latency + 0.4 s, +0.5 dB) sits at its threshold -> nothing passes louder than the input
+(or -2 dBFS), hard ceiling -0.1 dBFS after. Phase offsets of unmoved bins relax to 0 (x0.8 per hop); whirl spring-back gets a
+fast extra near WHIRL 0. Hole defaults moved onto the center line (100 Hz / 1 kHz / 5 kHz). v0.1 projects: hole x/y now mean
+something else (pitch by x), so old hole positions sound different.
+**Verified:** 31 checks (new: 200 Hz -> ~100 Hz in both channels at mass 60, level kept, mass 30 partial bend, left-only hole
+leaves right alone, kick at -0.2 dBFS = input through the 4 Hz DC blocker within 1e-3, exact again after using everything and
+returning to 0, boosted output still limited, all presets load, preset file round trip). CPU unchanged (2.6 / 5.9 %).
+**Failed on the way:** whirl spring-back at WHIRL 0 took ~3 s (test caught it) -> faster spring near 0. Kick test first "failed"
+by 0.053: that is the safety DC blocker removing the kick's DC offset, not limiting (reference now includes it).

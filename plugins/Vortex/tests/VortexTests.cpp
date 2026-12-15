@@ -181,34 +181,51 @@ static void testEngineNeutral()
     check (err < 1.0e-4f, "engine alone, neutral: exact delayed copy (max error " + juce::String (err, 7) + ")");
 }
 
+static float holeX (double hz) { return (float) Engine::holeXForU (Engine::uOfFreq (hz)); }
+
 static void testHolePull()
 {
-    // 200 Hz tone (left), hole at ~100 Hz near the rim. Pull should move the tone down.
-    const auto h = at (100.0, 0.85f);
-    Rig rig ({ { ids::hole (0, "x"), h.x }, { ids::hole (0, "y"), h.y }, { ids::hole (0, "mass"), 60.0f } });
+    // v0.2: a hole on the center line at 100 Hz, mass 60, pulls a 200 Hz tone onto ~100 Hz and keeps its level.
+    Rig rig ({ { ids::hole (0, "x"), holeX (100.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 60.0f } });
     auto s = sine (200.0, 3.0);
     auto [ol, orr] = rig.run (s, s);
-    const double f = peakHz (ol, ol.size() - 32768);
-    check (f < 185.0 && f > 95.0, "hole 1 (mass 60, at 100 Hz) pulls a 200 Hz tone down (now " + juce::String (f, 1) + " Hz)");
+    const double f = peakHz (ol, ol.size() - 32768), fr = peakHz (orr, orr.size() - 32768);
+    check (f > 90.0 && f < 115.0 && fr > 90.0 && fr < 115.0,
+           "hole at 100 Hz (mass 60, center line) pulls a 200 Hz tone onto ~100 Hz in both channels (L "
+               + juce::String (f, 1) + ", R " + juce::String (fr, 1) + " Hz)");
+    const float lvl = db (rms (ol, ol.size() / 2, ol.size())) - db (rms (s, s.size() / 2, s.size()));
+    check (lvl > -6.0f, "pulling keeps the level below 70 % mass (" + juce::String (lvl, 1) + " dB)");
     check (finiteAll (ol) && finiteAll (orr), "pull: no NaN");
 
+    // Mass 30: the tone bends only part of the way.
+    Rig rigH ({ { ids::hole (0, "x"), holeX (100.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 30.0f } });
+    auto [hl, hr] = rigH.run (s, s);
+    const double fh = peakHz (hl, hl.size() - 32768);
+    check (fh > 105.0 && fh < 196.0, "mass 30 bends 200 Hz part of the way (" + juce::String (fh, 1) + " Hz)");
+
     // Same, mass 100: swallowed.
-    Rig rig2 ({ { ids::hole (0, "x"), h.x }, { ids::hole (0, "y"), h.y }, { ids::hole (0, "mass"), 100.0f } });
+    Rig rig2 ({ { ids::hole (0, "x"), holeX (100.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 100.0f } });
     auto [sl, sr] = rig2.run (s, s);
     const float drop = db (rms (sl, sl.size() / 2, sl.size())) - db (rms (s, s.size() / 2, s.size()));
     check (drop < -30.0f, "mass 100 swallows the tone into the void (" + juce::String (drop, 1) + " dB)");
 
-    // Hole on the far side (8 kHz) does nothing to the 200 Hz tone.
-    const auto far = at (8000.0, 0.9f);
-    Rig rig3 ({ { ids::hole (0, "x"), far.x }, { ids::hole (0, "y"), far.y }, { ids::hole (0, "mass"), 60.0f } });
-    auto [fl, fr] = rig3.run (s, s);
+    // Hole above the line (left only): the right channel is untouched.
+    Rig rigL ({ { ids::hole (0, "x"), holeX (100.0) }, { ids::hole (0, "y"), 0.6f }, { ids::hole (0, "mass"), 60.0f } });
+    auto [ll, lr] = rigL.run (s, s);
+    const double fl1 = peakHz (ll, ll.size() - 32768), fr1 = peakHz (lr, lr.size() - 32768);
+    check (fl1 < 115.0 && std::abs (fr1 - 200.0) < 3.0, "hole up in the left half: left pulled (" + juce::String (fl1, 1)
+                                                            + " Hz), right untouched (" + juce::String (fr1, 1) + " Hz)");
+
+    // Hole far away (8 kHz) does nothing to the 200 Hz tone.
+    Rig rig3 ({ { ids::hole (0, "x"), holeX (8000.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 60.0f } });
+    auto [fl, fr3] = rig3.run (s, s);
     const double f3 = peakHz (fl, fl.size() - 32768);
     const float d3 = db (rms (fl, fl.size() / 2, fl.size())) - db (rms (s, s.size() / 2, s.size()));
     check (std::abs (f3 - 200.0) < 3.0 && std::abs (d3) < 1.0, "a far-away hole leaves the tone alone ("
                                                                    + juce::String (f3, 1) + " Hz, " + juce::String (d3, 2) + " dB)");
 
-    // Spin: tone wobbles = the peak moves between two snapshots.
-    Rig rig4 ({ { ids::hole (0, "x"), h.x }, { ids::hole (0, "y"), h.y }, { ids::hole (0, "mass"), 50.0f }, { ids::hole (0, "spin"), 1.0f } });
+    // Spin: the captured tone wobbles = the peak moves between snapshots.
+    Rig rig4 ({ { ids::hole (0, "x"), holeX (100.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 50.0f }, { ids::hole (0, "spin"), 1.0f } });
     auto [wl, wr] = rig4.run (s, s);
     double lo = 1e9, hi = 0;
     for (size_t from = 48000; from + 32768 < wl.size(); from += 6000)
@@ -217,6 +234,76 @@ static void testHolePull()
         lo = std::min (lo, f4); hi = std::max (hi, f4);
     }
     check (hi - lo > 10.0, "spin makes the captured tone wobble (" + juce::String (lo, 0) + " .. " + juce::String (hi, 0) + " Hz)");
+}
+
+static Sig kick (double sec, float peakLevel)
+{
+    Sig x ((size_t) (kSr * sec), 0.0f);
+    for (size_t start = 0; start < x.size(); start += (size_t) (kSr * 0.5))
+    {
+        double ph = 0;
+        for (size_t i = 0; i < (size_t) (0.4 * kSr) && start + i < x.size(); ++i)
+        {
+            const double t = (double) i / kSr;
+            ph += 2.0 * juce::MathConstants<double>::pi * (45.0 + 110.0 * std::exp (-t / 0.03)) / kSr;
+            x[start + i] = (float) (std::sin (ph) * std::exp (-t / 0.2) * (i < 48 ? (double) i / 48.0 : 1.0));
+        }
+    }
+    float m = 0; for (float v : x) m = std::max (m, std::abs (v));
+    for (auto& v : x) v *= peakLevel / m;
+    return x;
+}
+
+static void testTransparency()
+{
+    // User 2026-12-15: "changes the sound without any settings turned up, very apparent on a kick".
+    // 1. A kick peaking at -0.2 dBFS through the defaults comes out unchanged (was squashed by the
+    //    -2 dBFS safety limiter).
+    Rig rig;
+    const int lat = rig.p.getLatencySamples();
+    auto k = kick (3.0, 0.977f);
+    auto [ol, orr] = rig.run (k, k);
+    // Reference = the delayed kick through the safety stage's 4 Hz DC blocker (the one thing that always
+    // acts; it only removes the kick's sub-audible DC offset, ~5 % of the peak here).
+    const double R = 1.0 - 2.0 * juce::MathConstants<double>::pi * 4.0 / kSr;
+    double x1 = 0, y1 = 0;
+    float err = 0;
+    for (size_t i = (size_t) lat; i < k.size(); ++i)
+    {
+        const double x = k[i - (size_t) lat], y = x - x1 + R * y1;
+        x1 = x; y1 = y;
+        if (i > (size_t) lat + 4096) err = std::max (err, std::abs (ol[i] - (float) y));
+    }
+    check (err < 1.0e-3f, "loud kick (-0.2 dBFS) at defaults passes unchanged, no limiting (max error " + juce::String (err, 5) + ")");
+    check (peak (ol) > 0.95f, "kick keeps its peak (" + juce::String (db (peak (ol)), 2) + " dBFS)");
+
+    // 2. After DISSOLVE / WHIRL / a hole were used and set back to 0, the sound is exact again
+    //    (leftover per-bin phase offsets used to smear transients forever).
+    Engine e;
+    e.setParams ({});
+    e.prepare (kSr, 2);
+    Params used;
+    used.dissolve = 1.0f; used.whirl = 0.7f; used.speed = 1.0f;
+    used.hx[0] = holeX (100.0); used.mass[0] = 0.6f;
+    Sig a = k, b = k;
+    for (size_t at = 0; at < a.size(); at += kBlock)
+    {
+        e.setParams (at < a.size() / 3 ? used : Params {});
+        float* p[2] = { a.data() + at, b.data() + at };
+        e.process (p, (int) std::min<size_t> (kBlock, a.size() - at));
+    }
+    float err2 = 0;
+    for (size_t i = a.size() * 2 / 3; i < a.size(); ++i)
+        err2 = std::max (err2, std::abs (a[i] - k[i - (size_t) e.latency()]));
+    check (err2 < 1.0e-3f, "after using dissolve / whirl / a hole and returning to 0: exact again (max error " + juce::String (err2, 5) + ")");
+
+    // 3. Still safe: what Vortex makes LOUDER than the input is limited.
+    const auto c = at (40.0, 0.8f, 1); // center near the right channel's bass: left's top end gets +6 dB
+    Rig loud ({ { ids::cx, c.x }, { ids::cy, c.y } });
+    auto tone = sine (8000.0, 2.0, 0.9f);
+    auto [tl, tr] = loud.run (tone, tone);
+    check (peak (tl) <= 0.9f * 1.06f * 1.13f && peak (tl) <= 0.99f, "boosted beyond the input: still limited (peak "
+                                                                         + juce::String (peak (tl), 3) + ", input 0.9)");
 }
 
 static void testCenter()
@@ -282,7 +369,7 @@ static void testExtremesAndSafety()
     });
     check (finiteAll (ol) && finiteAll (orr), "random parameter jumps on loud input: no NaN / Inf");
     const float pk = std::max (peak (ol), peak (orr));
-    check (pk <= pvst::SafetyStage::kCeiling + 1e-4f, "output never above the safety ceiling (peak " + juce::String (pk, 3) + ")");
+    check (pk <= 0.99f, "output never above the safety ceiling (peak " + juce::String (pk, 3) + ")");
 
     // All holes at 100 % in the middle, crush + dissolve + whirl max.
     Rig rig2 ({ { ids::crush, 100.0f }, { ids::dissolve, 100.0f }, { ids::whirl, 100.0f }, { ids::speed, -2.0f },
@@ -298,6 +385,33 @@ static void testExtremesAndSafety()
     auto [zl, zr] = rig2.run (z, z);
     const Sig zl2 (zl.begin() + 24000, zl.end()), zr2 (zr.begin() + 24000, zr.end());
     check (peak (zl2) < 1e-6f && peak (zr2) < 1e-6f, "silence stays silent at extreme settings");
+}
+
+static void testPresets()
+{
+    Rig rig;
+    const auto names = rig.p.factoryPresetNames();
+    auto s = sine (150.0, 0.6);
+    bool ok = names.size() >= 8;
+    for (int i = 0; i < names.size(); ++i)
+    {
+        rig.p.loadFactoryPreset (i);
+        auto [l, r] = rig.run (s, s);
+        ok = ok && finiteAll (l) && finiteAll (r) && rig.p.currentPresetName() == names[i];
+    }
+    check (ok, "all " + juce::String (names.size()) + " built-in presets load and play");
+
+    rig.p.loadFactoryPreset (1);
+    const float m = rig.p.value (ids::hole (0, "mass"));
+    auto xml = rig.p.apvts.copyState().createXml();
+    auto f = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("vortex-test-preset.xml");
+    xml->writeTo (f);
+    rig.p.loadFactoryPreset (0);
+    const bool reset = rig.p.value (ids::hole (0, "mass")) < 0.01f;
+    rig.p.loadUserPreset (f);
+    check (reset && std::abs (rig.p.value (ids::hole (0, "mass")) - m) < 0.1f && rig.p.currentPresetName() == "vortex-test-preset",
+           "user preset file: save / load round trip");
+    f.deleteFile();
 }
 
 static void testMonoAndState()
@@ -365,7 +479,8 @@ static void renderDemos (const juce::File& dir)
     dir.createDirectory();
     auto [l, r] = demoSong (12.0);
     writeWav (dir.getChildFile ("0_dry.wav"), l, r);
-    const auto h100 = at (100.0, 0.55f), h2k = at (2000.0, 0.45f, 1), c1k = at (1000.0, 0.7f);
+    const juce::Point<float> h100 { holeX (100.0), 0.0f }, h2k { holeX (2000.0), -0.3f };
+    const auto c1k = at (1000.0, 0.7f);
     struct Demo { const char* name; Settings s; std::function<void (Rig&, int)> automate; };
     std::vector<Demo> demos = {
         { "1_hole_bass", { { ids::hole (0, "x"), h100.x }, { ids::hole (0, "y"), h100.y }, { ids::hole (0, "mass"), 65.0f } }, {} },
@@ -392,7 +507,7 @@ static void renderDemos (const juce::File& dir)
 static void snapshot (const juce::File& png)
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    const auto h100 = at (100.0, 0.55f), h2k = at (2000.0, 0.45f, 1);
+    const juce::Point<float> h100 { holeX (100.0), 0.0f }, h2k { holeX (2000.0), -0.3f };
     Rig rig ({ { ids::hole (0, "x"), h100.x }, { ids::hole (0, "y"), h100.y }, { ids::hole (0, "mass"), 65.0f },
                { ids::hole (1, "x"), h2k.x }, { ids::hole (1, "y"), h2k.y }, { ids::hole (1, "mass"), 40.0f }, { ids::hole (1, "spin"), 2.0f },
                { ids::cx, 0.15f }, { ids::cy, -0.1f }, { ids::whirl, 30.0f } });
@@ -433,9 +548,11 @@ int main (int argc, char** argv)
     testEngineNeutral();
     testNeutral();
     testHolePull();
+    testTransparency();
     testCenter();
     testWhirl();
     testExtremesAndSafety();
+    testPresets();
     testMonoAndState();
     if (args.contains ("--wav"))
         renderDemos (juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--wav") + 1]));

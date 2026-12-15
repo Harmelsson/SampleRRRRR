@@ -5,7 +5,7 @@ juce_add_plugin(Vortex
     PLUGIN_MANUFACTURER_CODE Prtl      # shared with Seed, Sane, Strand and Beef; never change after release
     PLUGIN_CODE Vrtx                   # unique per plugin, never change after release
     PRODUCT_NAME "Vortex"
-    VERSION 0.1.0
+    VERSION 0.2.0
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
