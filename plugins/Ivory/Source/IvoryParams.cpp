@@ -62,6 +62,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (std::make_unique<I> (pid (ids::harmonic), "First harmonic", 2, 64, (int) defaults::harmonic));
     l.add (std::make_unique<juce::AudioParameterChoice> (pid (ids::layout), "Key layout",
                                                          juce::StringArray { "Every key", "White keys only" }, 0));
+    // v0.3
+    add01 (ids::tape, "Tape", defaults::tape);
+    add01 (ids::chorus, "Chorus", defaults::chorus);
+    add01 (ids::tremolo, "Tremolo", defaults::tremolo);
     return l;
 }
 } // namespace ivory

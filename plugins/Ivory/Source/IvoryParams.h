@@ -5,7 +5,7 @@
 
 namespace ivory
 {
-inline constexpr const char* kVersion = "0.2.0";
+inline constexpr const char* kVersion = "0.3.0";
 
 namespace ids
 {
@@ -49,6 +49,10 @@ namespace ids
     inline constexpr const char* generator = "generator"; // c generator of the Generator (MOS) tuning
     inline constexpr const char* harmonic = "harmonic"; //    first harmonic of the Harmonic / Subharmonic series
     inline constexpr const char* layout = "layout";     //    every key / white keys only
+    // ---- v0.3 MOTION ------------------------------------------------------------------------
+    inline constexpr const char* tape = "tape";         // %  tape wow + flutter (lo-fi drift .. seasick cassette)
+    inline constexpr const char* chorus = "chorus";     // %  stereo chorus / ensemble
+    inline constexpr const char* tremolo = "tremolo";   // %  stereo tremolo (auto-pan), eighth notes of the song tempo
 }
 
 namespace defaults
@@ -59,6 +63,7 @@ namespace defaults
     inline constexpr float tone = 0, width = 60, comp = 20, reverb = 25, room = 45, volume = 0;
     inline constexpr float tuneMode = 0, edoSteps = 12, period = 1200, refKey = 69, refHz = 440, bendRange = 2;
     inline constexpr float model = 0, release = 20, warmth = 0, root = 60, generator = 696.58f, harmonic = 8, layout = 0;
+    inline constexpr float tape = 0, chorus = 0, tremolo = 0;
 }
 
 /// Tuning systems. The ORDER is saved in projects (choice index): only append.

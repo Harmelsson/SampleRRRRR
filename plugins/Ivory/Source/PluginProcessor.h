@@ -52,6 +52,9 @@ public:
     juce::String kbmName() const { return apvts.state.getProperty ("kbmName").toString(); }
     juce::String tunName() const { return apvts.state.getProperty ("tunName").toString(); }
     juce::String sclDescription() const;
+    /// v0.3: writes the tuning as it plays now to <name>.scl (the scale: for Seed / Strand / other synths) and
+    /// <name>.tun (every key's exact frequency, hand-set keys included). Returns a message for the UI.
+    juce::String exportTuning (const juce::File& f);
     /// The tuning as the audio thread uses it now (UI display): Hz per key (stretch not included).
     std::array<std::atomic<float>, 128> uiHz;
     std::array<std::atomic<bool>, 128> uiExact;
@@ -85,6 +88,7 @@ public:
 
 private:
     void rebuildSourceFromState();   // message thread: state properties -> TuningSource (+ publish)
+    ivory::TuningSource sourceFromState() const;
     void publishSource (const ivory::TuningSource& s);
     void handleMidi (const juce::MidiMessage& m);
     void timerCallback() override { serviceMessageThread(); }

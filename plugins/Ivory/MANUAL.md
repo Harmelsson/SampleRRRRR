@@ -1,4 +1,4 @@
-# Ivory — manual (v0.2.0)
+# Ivory — manual (v0.3.0)
 
 Ivory is a piano synth that tries to sound like a real, living piano: **no two notes are ever exactly the same**,
 and it can be tuned to **any tuning** (equal divisions, Scala files, .tun files, or any frequency typed onto any key).
@@ -9,7 +9,7 @@ while notes ring and you hear the ringing notes change.
 **sostenuto CC66** (keeps only the keys held at that moment undamped), **soft pedal / una corda CC67** (softer,
 darker, longer aftersound), **pitch wheel** (range = BEND), CC120 / 123 all notes off.
 
-The window shows `v0.2.0 · build N · hash` top right (to check FL loaded the newest build), plus how many notes
+The window shows `v0.3.0 · build N · hash` top right (to check FL loaded the newest build), plus how many notes
 are ringing and the pedal position. Hover anything: the help line at the bottom explains it.
 
 ## PIANO TYPE + PRESETS (top bar)
@@ -31,10 +31,11 @@ generated soundboard (body). Switching while notes ring crossfades.
 
 **PRESET**: complete sounds (piano type + every knob). `<` `>` step through them. **A preset never changes your tuning
 or your hand-set keys.** **SAVE** stores the current sound as your own `.ivorypreset` file (in
-`Documents/Partial/Ivory Presets`); your presets appear in the menu under "Your presets". 18 factory presets:
+`Documents/Partial/Ivory Presets`); your presets appear in the menu under "Your presets". 24 factory presets:
 Concert Grand, Bright Pop Grand, Warm Ballad Grand, Dream Hall, Studio Upright, Felt Diary, Honky-Tonk Saloon,
 Lo-Fi Tape Upright, Tine Electric, Tine Bark, Toy Box, Celesta, Prepared, Glass Piano, Cimbalom, Bell Piano,
-Gamelan Glass, Harmonic Strings.
+Gamelan Glass, Harmonic Strings, and (v0.3, using MOTION) Cassette Felt, Suitcase Tines, Chorus Tines, Ensemble Upright,
+Endless Hall Grand, Seasick Toy.
 
 ## HAMMER
 | Control | What it does |
@@ -54,6 +55,14 @@ Gamelan Glass, Harmonic Strings.
 | **STRETCH** | Tuners stretch octaves (treble sharp, bass flat) to fit the stiff strings. 0 = exactly the tuning's frequencies, 60 = typical concert tuning (C8 ~ +20 c, A0 ~ -20 c). Hand-set keys are never stretched. |
 | **RESONANCE** | Sympathetic strings: the other strings ring along, a shimmering halo after every note. Pedal down = all strings free: the sound blooms. Pedal up = only held keys and the damperless top. **The resonating strings follow your tuning** (microtonal resonance). 40 = natural, 100 = a big ringing cloud. |
 
+## MOTION (v0.3)
+What happens *after* the piano: the lush, moving, characterful sounds. All three are exactly "off" at 0.
+| Control | What it does |
+|---|---|
+| **TAPE** | The whole piano (with its room) as if played from a worn tape: slow wow, a random drift and fast flutter, highs a little softer. 20–40 = a gentle lo-fi drift (a few cents), 60+ = clearly wobbly, 100 = a seasick, warped cassette (about ±25 cents). The wobble fades in over ~2 s when you turn it up (like a tape getting up to speed; no pitch jumps). |
+| **CHORUS** | Stereo chorus / ensemble: moving copies of the sound, left and right moving in opposite directions. Shimmer and width: the 80s electric piano, the dreamy "pad piano". More = deeper and wider. |
+| **TREMOLO** | The electric piano's stereo tremolo: the sound swings left ↔ right in **eighth notes of your song's tempo** (4.5 Hz if the host sends no tempo). 100 = full swing. Classic on Tine Electric. |
+
 ## CHARACTER
 | Control | What it does |
 |---|---|
@@ -71,7 +80,7 @@ Gamelan Glass, Harmonic Strings.
 | **WIDTH** | Stereo. + = player's view (bass left, treble right), – = audience view (flipped), 0 = mono. Spreads the keys across the stereo field and widens the soundboard (100 = very wide). |
 | **WARMTH** | Soft tube-style saturation: rounder, thicker, a little grit on hard notes. Great on the tine electric and lo-fi sounds. 0 = clean. |
 | **COMPRESS** | Glue compressor on the piano (before the reverb), with make-up gain. 0 = off. |
-| **REVERB / ROOM** | Room sound level, and the room's size (studio .. hall). |
+| **REVERB / ROOM** | Room sound level, and the room's size: studio (0) .. hall. Above ~80 the hall gets long and lush (ROOM 100 ≈ 8 s tail); every reverb line moves slowly so the tail shimmers instead of ringing metallic. |
 | **VOLUME** | Output level (-36..+12 dB). Ivory leaves headroom: a mf melody peaks around -20 dBFS. A safety limiter keeps everything below -1 dBFS. |
 
 ## TUNING (right panel)
@@ -88,6 +97,10 @@ scale it makes (in cents, 1200 = an octave) so you can see what you get.
 | **Harmonic / Subharmonic series** | Nature's scale: harmonics HARMONIC .. 2×HARMONIC (8 → 8/8, 9/8 ... 15/8). Subharmonic = the mirror (minor-ish). Set STIFFNESS 0 for perfectly fusing chords. | HARMONIC |
 | **Slendro / Pelog / Bohlen-Pierce / Maqam Rast** | World scales (gamelan 5 and 7 notes, the 3/1-based BP scale, Arabic neutral thirds). | ROOT KEY |
 | **Scala file / .tun file** | Your own files: **LOAD** a `.scl` (+ optional `.kbm` mapping) or a `.tun` (a frequency per key). Thousands of free scales: the Scala archive. **CLEAR FILES** forgets them. Files are saved in the FL project. | ROOT KEY (scale start when no .kbm) |
+
+**EXPORT** (top right of the panel): saves the tuning you hear now as two files, `<name>.scl` (the scale: load it in Seed,
+Strand or any microtonal synth) and `<name>.tun` (every key's exact frequency, your hand-set keys included). Default folder:
+`Documents/Partial/Ivory Tunings`. Use it to keep a calculated tuning you found here.
 
 Always there: **ROOT KEY** (the scale starts here and this key keeps its normal pitch, so you stay in tune with other
 instruments — C4 by default), **A4 =** (concert pitch, 440), **BEND** (pitch-wheel range in semitones), **KEYS**:
@@ -117,4 +130,4 @@ and slow, slightly detuned "aftersound" copies (the unison strings). Every key o
 overtone irregularities. The hammer is a soft low-pass whose corner rises with velocity and HARDNESS, times the
 strike-point comb. Then: the soundboard (a generated stereo impulse response — hundreds of decaying wood resonances,
 different left / right — run through a zero-latency convolution), sympathetic strings tuned to your tuning, tone,
-warmth, compressor, reverb, volume, safety stage.
+warmth, compressor, tremolo, chorus, reverb, tape, volume, safety stage.

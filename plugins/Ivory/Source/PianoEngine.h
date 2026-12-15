@@ -41,6 +41,7 @@ struct EngineParams
     float body = 0.65f, knock = 0.4f, mechanics = 0.3f, release = 0.2f;
     float tone = 0.0f /* -1..1 */, width = 0.6f /* -1..1 */, comp = 0.2f, reverb = 0.25f, room = 0.45f, warmth = 0.0f;
     float volumeDb = 0.0f;
+    float tape = 0.0f, chorus = 0.0f, tremolo = 0.0f; // v0.3 MOTION (0 = untouched)
 };
 
 // ---- small helpers ---------------------------------------------------------------------------------
@@ -110,6 +111,9 @@ public:
         resBuf.assign ((size_t) (kRes * resLen), 0.0f);
         for (auto& r : res) r = Resonator {};
         room.prepare (sr, 160.0, 40.0);
+        tapeFx.prepare (sr);
+        chorusFx.prepare (sr);
+        tremoloFx.prepare (sr);
         comp.prepare (sr);
         bursts.clear();
         bursts.reserve (32);
@@ -212,6 +216,8 @@ public:
     }
     void setSoftPedal (bool on) { softPedal = on; shapeDirty = true; }
     void setBendCents (double c) { bendCentsTarget = c; }
+    /// Song tempo from the host (0 = unknown): the tremolo swings in eighth notes.
+    void setTempo (double bpm) { tremoloFx.setRateHz (bpm > 20.0 ? bpm / 60.0 * 2.0 : 4.5); }
     void allNotesOff()
     {
         for (auto& v : voices) { v.keyHeld = false; v.sostenuto = false; }
@@ -663,7 +669,9 @@ private:
     {
         static constexpr std::array<double, 8> roomMs { 29.7, 37.1, 41.1, 43.7, 53.3, 59.9, 67.7, 73.1 };
         const double size = 0.45 + 1.25 * p.room;
-        room.set (roomMs, size, 0.5 + 3.8 * std::pow ((double) p.room, 1.4), 7500.0 - 3500.0 * p.room, 6.0 + 22.0 * p.room, 0.35);
+        // v0.3: the top of ROOM reaches a long, lush hall (~8 s at 100; the default 45 stays ~1.9 s as before).
+        const double t60 = 0.5 + 3.8 * std::pow ((double) p.room, 1.4) + 4.0 * std::pow ((double) p.room, 4.0);
+        room.set (roomMs, size, t60, 7500.0 - 3500.0 * p.room, 6.0 + 22.0 * p.room, 0.35 + 0.5 * p.room);
         const float tone = init ? p.tone : toneSm + (p.tone - toneSm) * 0.2f;
         toneSm = tone;
         for (size_t c = 0; c < 2; ++c)
@@ -860,15 +868,25 @@ private:
             sL[s] = l; sR[s] = r;
         }
         comp.process (sL, sR, n, p.comp);
+        // MOTION (v0.3): tremolo and chorus on the piano (before the room, like pedals before an amp in a room) ...
+        tremoloFx.process (sL, sR, n, p.tremolo);
+        chorusFx.process (sL, sR, n, p.chorus);
         const float wet = 0.9f * std::pow (p.reverb, 1.3f);
         const float outG = std::pow (10.0f, p.volumeDb / 20.0f);
         float wL[kBlock] {}, wR[kBlock] {};
         room.process (sL, sR, wL, wR, n, 1.0f);
         for (int s = 0; s < n; ++s)
         {
+            sL[s] += wet * wL[s];
+            sR[s] += wet * wR[s];
+        }
+        // ... and the tape last: the whole recording, room included, wobbles.
+        tapeFx.process (sL, sR, n, p.tape);
+        for (int s = 0; s < n; ++s)
+        {
             volSm += (outG - volSm) * 0.003f;
-            outL[s] = (sL[s] + wet * wL[s]) * volSm;
-            outR[s] = (sR[s] + wet * wR[s]) * volSm;
+            outL[s] = sL[s] * volSm;
+            outR[s] = sR[s] * volSm;
         }
     }
 
@@ -954,6 +972,9 @@ private:
     BoardConvolver board;
     Fdn room;
     Compressor comp;
+    TapeWobble tapeFx;
+    Chorus chorusFx;
+    Tremolo tremoloFx;
     std::array<Biquad, 2> lowShelf, highShelf;
     std::pair<float, float> bodySm { 1.0f, 0.0f };
     float toneSm = 0.0f, volSm = 1.0f, sideSm = 1.0f, warmSm = 0.0f;
