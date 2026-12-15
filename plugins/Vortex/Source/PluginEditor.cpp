@@ -5,7 +5,7 @@ namespace th = pvst::theme;
 
 namespace
 {
-constexpr int kW = 960, kH = 680;
+constexpr int kW = 1080, kH = 680; // v0.3: +120 px for the 4th knob column (FALL)
 constexpr int kPanelX = 590; // knob panel
 const juce::Colour kLeftRay { 0xff9fb4ff }, kRightRay { 0xffffb38a };
 const juce::Colour kHoleCol[3] = { juce::Colour (0xffe8923a), juce::Colour (0xff5ec8e8), juce::Colour (0xffd86ef0) };
@@ -158,6 +158,7 @@ void FieldView::tick()
         {
             rays[c][b] = std::max (eng.display[c][b].load(), rays[c][b] * 0.88f);
             turns[c][b] = eng.displayTurn[c][b].load();
+            falls[c][b] = eng.displayFall[c][b].load();
         }
     animPhase += 1.0 / 30.0;
     repaint();
@@ -223,12 +224,13 @@ void FieldView::paint (juce::Graphics& g)
             juce::Colour rc = col;
             for (auto& H : live)
             {
-                const auto [pull, core] = Engine::holePull (H.shape, c, u);
+                auto [pull, core] = Engine::holePull (H.shape, c, u);
+                pull *= falls[(size_t) c][(size_t) b]; // FALL: a fresh note starts straight and bends in over time
                 if (pull <= 0.001f)
                     continue;
                 bend += (H.pos - tip) * pull;
                 pullSum += pull;
-                keep *= 1.0f - H.shape.swallow * core;
+                keep *= 1.0f - H.shape.swallow * core * falls[(size_t) c][(size_t) b];
                 rc = rc.interpolatedWith (H.col, std::min (1.0f, pull) * 0.7f);
             }
             if (pullSum > 1.0f)
@@ -405,6 +407,10 @@ VortexEditor::VortexEditor (VortexProcessor& p) : AudioProcessorEditor (p), proc
                  "MASS of black hole " + juce::String (h + 1) + " - how hard and how wide it pulls. Low = nearby frequencies bend "
                  "towards its pitch. ~60 % = an octave either side collapses onto its pitch. Up to 70 % nothing gets quieter; "
                  "70-100 % it starts eating what it caught, 100 % = the void (silence).");
+    addKnob (ids::fall, "FALL",
+             "FALL - how long sound takes to fall into the black holes. 0 = at once (a hole is a fixed pitch bend). "
+             "Turn it up: every new note / hit starts at its OWN pitch and then accelerates into the hole like gravity, "
+             "reaching it after this many seconds (watch the lines bend in). With MASS above 70 % it vanishes as it arrives.");
     for (int h = 0; h < kHoles; ++h)
         addKnob (ids::hole (h, "spin"), "SPIN " + juce::String (h + 1),
                  "SPIN of black hole " + juce::String (h + 1) + " - the frequencies it holds orbit around it (wobble up and down "
@@ -468,6 +474,8 @@ void VortexEditor::addKnob (const juce::String& id, const juce::String& title, c
             return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB";
         if (kid == vortex::ids::speed)
             return juce::String (v, 2) + " turns/s";
+        if (kid == vortex::ids::fall)
+            return v < 0.005 ? juce::String ("at once") : juce::String (v, 2) + " s";
         if (kid.endsWith ("spin"))
             return juce::String (v, 2) + " Hz";
         return juce::String (juce::roundToInt (v)) + " %";
@@ -578,17 +586,16 @@ void VortexEditor::resized()
     saveButton.setBounds (686, 18, 60, 28);
     folderButton.setBounds (750, 18, 70, 28);
     field.setBounds (10, 66, 570, kH - 66 - 66);
-    // 3 columns x 4 rows: CRUSH DISSOLVE MIX / WHIRL SPEED OUTPUT / MASS 1-3 / SPIN 1-3.
-    const int colW = 118, rowH = 126, knobH = 96;
+    // CRUSH DISSOLVE MIX / WHIRL SPEED OUTPUT / MASS 1-3 + FALL / SPIN 1-3 (knobs are added in this order).
+    const int colW = 118, knobH = 96, smallH = 84;
     const int rowY[4] = { 114, 254, 394, 518 };
-    const int smallH = 84;
-    for (size_t i = 0; i < knobs.size(); ++i)
+    const int place[][2] = { { 0, 0 }, { 0, 1 }, { 0, 2 }, { 1, 0 }, { 1, 1 }, { 1, 2 },
+                             { 2, 0 }, { 2, 1 }, { 2, 2 }, { 2, 3 }, { 3, 0 }, { 3, 1 }, { 3, 2 } };
+    for (size_t i = 0; i < knobs.size() && i < std::size (place); ++i)
     {
-        const int row = (int) i / 3, col = (int) i % 3;
-        const int h = row == 3 ? smallH : knobH;
-        knobs[i]->slider->setBounds (kPanelX + col * colW, rowY[row], colW - 8, h);
+        const int row = place[i][0], col = place[i][1];
+        knobs[i]->slider->setBounds (kPanelX + col * colW, rowY[row], colW - 8, row == 3 ? smallH : knobH);
     }
-    juce::ignoreUnused (rowH);
 }
 
 void VortexEditor::timerCallback() { field.tick(); }

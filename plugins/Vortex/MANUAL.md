@@ -1,4 +1,4 @@
-# Vortex — manual (v0.2.0)
+# Vortex — manual (v0.3.0)
 
 An audio effect. Your sound's spectrum is drawn around a circle, and you change the sound by changing
 the picture: move the circle's center, drop black holes that suck frequencies in, stir a whirlpool.
@@ -55,6 +55,13 @@ Drag a hole anywhere.
   Also: wheel over a hole = mass; double-click a hole = on (50 %) / off.
 - **SPIN 1–3** (0–10 Hz): the frequencies a hole holds orbit around its pitch: they wobble up and down
   this many times per second (a whirling, warbling capture). 0 = still.
+- **FALL** (0–4 s, next to MASS 3; one knob for all holes): how long sound takes to fall into the holes.
+  **0 = "at once"** (default): a hole is a fixed pitch bend, everything near it sits in it all the time.
+  Turn it up and every **new** note / hit starts at its **own** pitch, then accelerates into the hole like
+  something falling under gravity, arriving after this many seconds (the lines start straight and bend in).
+  Sustained sound stays in; the next note starts outside again. With MASS above 70 % a note is heard first
+  and then disappears as it falls in ("Event horizon" preset). Short FALL (0.2–0.5 s) on drums with a low
+  hole = every hit dives in pitch ("Gravity drop" preset).
 - Holes add up: two holes close together fight over the frequencies between them.
 
 ## Whirlpool
@@ -70,8 +77,8 @@ Drag a hole anywhere.
 ## Output
 
 - **MIX** (0–100 %): dry / Vortex.
-- **OUTPUT** (-24 … +12 dB): final level. Pulling and swirling can make the sound quieter (frequencies
-  collapse into fewer, and phases scramble): compensate here.
+- **OUTPUT** (-24 … +12 dB): final level. Pulling keeps the level (v0.3); swirling and DISSOLVE can make
+  the sound a bit quieter (phases scramble): compensate here.
 - After that the safety stage, always on: NaN scrub, DC blocker (4 Hz, inaudible) and a limiter that
   only stops Vortex from making anything **louder than what came in** (or than -2 dBFS for quiet input);
   hard ceiling -0.1 dBFS. So a loud kick passing through untouched stays exactly as it was.
@@ -87,9 +94,11 @@ Drag a hole anywhere.
 
 A phase vocoder: the sound is cut into overlapping 2048-sample frames (43 ms at 48 kHz), each frame
 is FFT'd into 1024 frequency bins, every bin is moved / re-levelled / re-phased according to the picture,
-and the frames are put back together. **Latency: 2048 samples** (4096 at 88.2 / 96 kHz), reported to FL,
+and the frames are put back together. Since v0.3 each bin is moved by its *true* frequency and the bins of one
+tone move together, locked to their loudest bin ("phase locking"), so a bent tone stays one clean tone
+(before, a pulled sine wobbled in level by up to 30 dB and lost ~3 dB). **Latency: 2048 samples** (4096 at 88.2 / 96 kHz), reported to FL,
 whose delay compensation keeps it in time. With every control neutral the output is a sample-exact copy of
 the input. Every control glides (~50 ms), so dragging and automating are smooth, also on held sounds.
 
-All 20 controls are automatable host parameters (center X / Y and each hole's X / Y included, so FL can
+All 21 controls are automatable host parameters (center X / Y and each hole's X / Y included, so FL can
 draw a hole's path).

@@ -1,24 +1,25 @@
 # Status
 
-_Last updated: 2026-12-15 (Ivory v0.2.0: piano types, presets, calculated tunings; Vortex v0.2.0: real black-hole pull, center line, presets)_
+_Last updated: 2026-12-15 (Vortex v0.3.0: clean pull + FALL; Ivory v0.2.0: piano types, presets, calculated tunings)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
 
-## Vortex v0.2.0 — the user's first feedback (2026-12-15) — waiting for the user's ears
-`plugins/Vortex/` (effect, "Partial", `Vrtx`). **Manual: `plugins/Vortex/MANUAL.md`.** User on v0.1: "HOLY SHIT, Vortex is
-amazing". Fixed / added: holes now really PULL (frequencies slide onto the hole's pitch, rays visibly bend into it; quiet only
-from 70 % mass, void at 100 %); hole pitch = rim frequency straight above / below it, height = channel; dashed center line
-both the center and holes snap to (= left and right alike, Alt = no snap); presets (10 built in + SAVE / FOLDER, user files in
-Documents/Partial/Vortex Presets); at defaults nothing changes any more (safety limiter is level-matched to the input; phase
-leftovers from earlier tweaks fade out). 31 headless checks pass. Demos: project files `vortex/demos-v0.2/`.
-### What to listen for (Vortex v0.2.0)
-1. Kick through Vortex at defaults: identical to bypass (also after playing with DISSOLVE / WHIRL / holes and setting them back).
-2. Preset "Bass collapse": the bass line becomes one 100 Hz drone; lines bend into hole 1. MASS 0 -> 70: slides, no volume loss.
-3. MASS 70 -> 100: the caught region fades into the void.
-4. Drag a hole left / right (pitch) and up / down (channel); it snaps to the dashed line.
-5. SAVE a preset, reload it; FOLDER opens the folder.
+## Vortex v0.3.0 (review of v0.2 with fresh eyes) — waiting for the user's ears
+`plugins/Vortex/` (effect, "Partial", `Vrtx`). **Manual: `plugins/Vortex/MANUAL.md`.** v0.2 (user's v0.1 wishes: holes really
+pull + bent rays, center-line snap, presets, transparent at zero) checked again: all of that works. Found + fixed: a pulled tone
+**wobbled in level by 15-30 dB and lost ~3 dB** (the bins of one tone were pulled by different amounts and beat against each
+other) -> now moved by true frequency + phase-locked: wobble < 0.5 dB, level kept (also cleaner SPIN / WHIRL). **New: FALL**
+(knob next to MASS 3, default 0 = v0.2 behaviour): each new note / hit starts at its own pitch and accelerates into the hole
+(the user's original "200 Hz would become *slowly* 100 Hz"); with mass 100 it is heard, then vanishes. 2 new presets
+("Gravity drop", "Event horizon"). 42 headless checks pass. Demos: project files `vortex/demos-v0.3/`.
+### What to listen for (Vortex v0.3.0)
+1. Kick through Vortex at defaults: identical to bypass (v0.2 fix; also after using DISSOLVE / WHIRL / holes and setting them back).
+2. Preset "Bass collapse": the bass becomes one steady 100 Hz drone, no tremolo / flutter, no volume drop (MASS 0 -> 70).
+3. Preset "Gravity drop" on drums / a bass line: every hit dives into 55 Hz. Turn FALL 0.1 -> 2 s.
+4. Preset "Event horizon" on chords / vocals: each note is heard, then falls into 300 Hz and vanishes.
+5. Drag a hole left / right (pitch) and up / down (channel); it snaps to the dashed line. SAVE / load a preset.
 
 ## Ivory v0.2.0 — richer piano after "not yet impressive" (2026-12-15)
 `plugins/Ivory/` (instrument, code `Ivry`). Manual: `plugins/Ivory/MANUAL.md`; research: `plugins/Ivory/README.md`.

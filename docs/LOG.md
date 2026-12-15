@@ -637,3 +637,24 @@ leaves right alone, kick at -0.2 dBFS = input through the 4 Hz DC blocker within
 returning to 0, boosted output still limited, all presets load, preset file round trip). CPU unchanged (2.6 / 5.9 %).
 **Failed on the way:** whirl spring-back at WHIRL 0 took ~3 s (test caught it) -> faster spring near 0. Kick test first "failed"
 by 0.053: that is the safety DC blocker removing the kick's DC offset, not limiting (reference now includes it).
+
+## 2026-12-15 — Vortex v0.3.0 (review of v0.2 with fresh eyes) (thread "Review and polish Vortex v0.2")
+**Ask (user):** "when they finish, Opus High should have a look at it, if he finds things to improve he should do it, if not I
+trust his opinion". Checked against the user's v0.1 feedback (holes must really pull / bend, presets, center snap, transparent
+at zero): all present and working in v0.2 (31 checks green).
+**Found:** a new measurement (max-min of 20 ms RMS on a steady 200 Hz sine) showed every pulled tone **wobbling 15-30 dB in level
+and ~3 dB quieter** (mass 15..60), SPIN 21 dB. Cause: the pull was computed from each bin's centre frequency; the ~3 bins of
+one sine got different pulls = 3 tones a few Hz apart beating. Likely part of what the user heard as "it just gets quiet".
+**Fixed:** bins are mapped by their true (phase-derived) frequency, and every bin follows its spectral peak (identity phase
+locking, Laroche & Dolson: same shift, channel and phase rotation per peak region; DISSOLVE stays unlocked on purpose).
+Result: wobble 0.08-0.3 dB, level -0.02..-0.16 dB, SPIN 4.4 dB, 55 Hz saw collapsing into 100 Hz -0.46 dB (was -3.5).
+Pulled pitch error at 100 Hz: 104 Hz (was 106.9; 23 Hz bins at 48 kHz). **Tried and dropped:** splitting a fractional shift
+over two bins (power-sum smear: level -0.7..-1.9 dB, no pitch gain).
+**Added FALL** (param `fall`, 0-4 s, added last in the layout, default 0 = v0.2 sound): per-bin "fallen" state; new energy in a
+bin (above its 0.25 s held level) enters un-fallen (energy-weighted), then falls with constant acceleration (in after FALL s).
+Swallow also scales with it (mass 100: note heard, then vanishes). Rays in the editor bend in as they fall (displayFall).
+From the user's first description: "200 Hz would become *slowly* 100 Hz". Presets "Gravity drop (hits dive to 55 Hz)" and
+"Event horizon (notes fall in and vanish)". Window 960 -> 1080 px wide (FALL in a 4th column next to MASS 3).
+**Verified (Linux):** 42 checks (new: pulled sine steady at mass 15/30/60, spin level, saw collapse level, FALL bursts start at
+~294 Hz and land at 200 Hz, FALL 0 = instant, mass 100 + FALL heard then -102 dBFS, FALL switched off mid-note). CPU 3.0 % /
+6.3 % of one core (was 2.6 / 5.9). Editor snapshot checked. Demos: project files `vortex/demos-v0.3/`. **Not verified:** by ear, FL.

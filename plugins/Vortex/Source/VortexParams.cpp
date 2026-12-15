@@ -29,6 +29,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (std::make_unique<F> (pid (ids::mix), "Mix", R (0.0f, 100.0f, 0.1f), defaults::mix, pct));
     l.add (std::make_unique<F> (pid (ids::out), "Output", R (-24.0f, 12.0f, 0.1f), defaults::out,
                                 juce::AudioParameterFloatAttributes().withLabel ("dB")));
+    // v0.3: added LAST so every older parameter keeps its index (FL projects / automation); 0 = v0.2 sound.
+    l.add (std::make_unique<F> (pid (ids::fall), "Fall time", R (0.0f, 4.0f, 0.001f, 0.4f), defaults::fall,
+                                juce::AudioParameterFloatAttributes().withLabel ("s")));
     return l;
 }
 } // namespace vortex

@@ -50,6 +50,7 @@ vortex::Params VortexProcessor::readParams() const
         p.spin[(size_t) h] = value (ids::hole (h, "spin"));
     }
     p.mix = value (ids::mix) / 100.0f;
+    p.fall = value (ids::fall);
     return p;
 }
 
@@ -160,6 +161,11 @@ const std::vector<Factory>& factory()
         { "Dissolved air", { { ids::cx, 0.6f }, { ids::cy, 0.0f }, { ids::dissolve, 85.0f } } },
         { "Whirlpool wobble", { { ids::whirl, 60.0f }, { ids::speed, 0.5f } } },
         { "Tornado", { { ids::whirl, 100.0f }, { ids::speed, 0.8f } } },
+        // v0.3 FALL presets: every hit / note starts at its own pitch and then drops into the hole.
+        { "Gravity drop (hits dive to 55 Hz)", { { ids::hole (0, "x"), hx (55) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 65.0f },
+                                                 { ids::fall, 0.35f } } },
+        { "Event horizon (notes fall in and vanish)", { { ids::hole (1, "x"), hx (300) }, { ids::hole (1, "y"), 0.0f }, { ids::hole (1, "mass"), 100.0f },
+                                                        { ids::fall, 1.2f } } },
     };
     return list;
 }

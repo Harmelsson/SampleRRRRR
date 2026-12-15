@@ -92,6 +92,7 @@ User idea from a Paint sketch: spectrum around a circle, change the sound by cha
 | V1 | Movable center = "point where nothing exists" (level by distance, CRUSH, DISSOLVE) | **shipped v0.1.0** |
 | V2 | Black holes pull rays towards their frequency; 100 % mass swallows into silence; SPIN | **shipped v0.1.0**, real pull + bent rays v0.2.0 |
 | V9 | Center line snap (L+R alike) and presets | **shipped v0.2.0** |
+| V10 | FALL: new notes start at their own pitch and accelerate into the holes (user's "200 Hz becomes *slowly* 100 Hz") | **shipped v0.3.0** |
 | V3 | Whirlpool: frequencies rotate around the circle (loud = fast), crossing into the other channel | **shipped v0.1.0** |
 | V4 | White holes (the opposite: push frequencies away = spectral spread / stretch) | idea |
 | V5 | Freeze ring: click the rim to hold that region's spectrum while the rest moves on | idea |
