@@ -200,3 +200,11 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   pads but smears every transient (user heard it on a kick at "zero" settings). (Vortex, 2026-12-15)
 - **The -2 dBFS safety limiter colours pass-through effects** on loud material. For effects that are transparent at defaults,
   scale the safety stage to the input's own peak level (limit only what the plugin makes louder). (Vortex v0.2)
+- **Move bins by their TRUE frequency, and phase-lock them to their peak** (Laroche & Dolson 1999). A sine lights ~3 bins
+  (window main lobe). Mapping each bin by its own bin-centre frequency through a non-linear map (pull, warp) sends the 3 lobe
+  bins to 3 different frequencies -> they beat: a steady pulled sine wobbled 15-30 dB and lost ~3 dB (Vortex v0.2, caught only
+  by measuring 20 ms RMS ripple, every other test passed). Fix: map with the true (phase-derived) frequency, then give every
+  bin of a peak's region the peak's shift, channel and phase rotation -> wobble < 0.5 dB, level kept. Keep scrambling
+  effects (DISSOLVE) unlocked on purpose. Splitting the fractional shift over two bins made it worse (power-sum smear). (v0.3)
+- **Add a level-steadiness check to every spectral effect test** (max-min of 20 ms RMS on a steady sine): peak-frequency and
+  overall-level checks do not see tremolo / beating.
