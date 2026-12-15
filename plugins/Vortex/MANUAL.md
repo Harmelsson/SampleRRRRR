@@ -1,8 +1,9 @@
-# Vortex — manual (v0.1.0)
+# Vortex — manual (v0.2.0)
 
 An audio effect. Your sound's spectrum is drawn around a circle, and you change the sound by changing
 the picture: move the circle's center, drop black holes that suck frequencies in, stir a whirlpool.
 A play-around experiment (user's idea 2026-12-15, from a Paint sketch): keep what sounds good, kill the rest.
+All controls at their defaults = Vortex changes nothing (bit-exact apart from an inaudible DC filter).
 
 ## The field (the circle)
 
@@ -12,8 +13,9 @@ A play-around experiment (user's idea 2026-12-15, from a Paint sketch): keep wha
   - On a mono track only the top half is used.
 - **The rays** (lines from the rim inwards) are the live spectrum, like a dynamic EQ display: each ray
   starts at its frequency on the rim and points at the center. The louder that frequency, the longer the
-  ray (full level reaches the center). The rays show the sound *after* Vortex, so you can see
-  frequencies being pulled into a hole or swirled around.
+  ray (full level reaches the center). The rays show the incoming sound, moved the way Vortex moves it, so you can see
+  frequencies bending into a hole or being swirled around (a caught line curves into its hole; a
+  swallowed one fades).
 - The sound uses exactly these positions. Nothing is decorative.
 
 ## The center (white cross)
@@ -31,23 +33,29 @@ A play-around experiment (user's idea 2026-12-15, from a Paint sketch): keep wha
 - **DISSOLVE** (0–100 %): scrambles the phase of the frequencies close to the center: tones turn into
   breath / noise / smear. 100 % with the center near the rim = that region becomes pure noise.
 
+## The center line (dashed)
+
+The horizontal line from 20 Hz to 20 kHz. The center cross and the black holes **snap to it** while you drag
+(hold **Alt** to place them freely). On the line they act on the left and right channel equally: use it
+when you don't want any panning effect.
+
 ## Black holes (numbered circles 1, 2, 3)
 
-Drag a hole anywhere. **Its angle is the frequency it pulls towards** (top half and bottom half work the
-same way here; a hole pulls in both channels if rays of both pass near it). The coloured disc around it is
-its reach.
-
-- **MASS 1–3** (0–100 %): 0 = the hole does nothing (default). Up = it pulls every ray that passes
-  through its reach towards its own frequency (a 200 Hz tone bends down towards a 100 Hz hole; pitches
-  slide, chords collapse into one note). Bigger mass = stronger pull and a bigger reach.
-  Frequencies that fall in also lose level; **at 100 % everything inside most of its reach is swallowed
-  into silence** (the void).
+Drag a hole anywhere.
+- **Left / right = its pitch:** a hole pulls towards **the rim frequency straight above / below it**
+  (the dotted guide line shows which). Far left = deep bass, far right = top end.
+- **Up / down = which channel:** on the dashed center line it works on both channels. Moving it up fades
+  it out of the right channel (left only from about halfway to the rim); moving it down = right only.
+- **MASS 1–3** (0–100 %): 0 = the hole does nothing (default). Up = every frequency near the hole's pitch
+  **slides towards it**, and you see its line bend into the hole. Bigger mass = it pulls harder and from
+  further away. Inside its "event horizon" frequencies land exactly on its pitch: at ~60 % a 100 Hz hole
+  turns everything from about 50 to 200 Hz into 100 Hz (chords collapse into one note, bass lines become one
+  drone). **Up to 70 % nothing gets quieter** (the caught energy is kept). From 70 % the hole starts eating
+  what it caught, and **at 100 % it is a void: silence there.**
   Also: wheel over a hole = mass; double-click a hole = on (50 %) / off.
-- **Why the position inside matters:** near the rim, a hole only touches the rays of its neighbouring
-  frequencies (precise). Deeper inside, it touches only the *long* rays = the LOUD frequencies of a wide
-  range. So a hole near the middle grabs whatever is loudest at the moment: it moves with the music.
-- **SPIN 1–3** (0–10 Hz): the frequencies a hole holds orbit around it: they wobble up and down in pitch
+- **SPIN 1–3** (0–10 Hz): the frequencies a hole holds orbit around its pitch: they wobble up and down
   this many times per second (a whirling, warbling capture). 0 = still.
+- Holes add up: two holes close together fight over the frequencies between them.
 
 ## Whirlpool
 
@@ -64,8 +72,16 @@ its reach.
 - **MIX** (0–100 %): dry / Vortex.
 - **OUTPUT** (-24 … +12 dB): final level. Pulling and swirling can make the sound quieter (frequencies
   collapse into fewer, and phases scramble): compensate here.
-- After that the shared safety stage (NaN scrub, DC blocker, limiter at -2 dBFS, ceiling -1 dBFS).
-  Always on.
+- After that the safety stage, always on: NaN scrub, DC blocker (4 Hz, inaudible) and a limiter that
+  only stops Vortex from making anything **louder than what came in** (or than -2 dBFS for quiet input);
+  hard ceiling -0.1 dBFS. So a loud kick passing through untouched stays exactly as it was.
+
+## Presets (top bar)
+
+- The list: **built-in** starting points first, then **yours**. Picking one glides every control to it.
+- **SAVE**: asks for a name, stores the current settings as your own preset in
+  `Documents / Partial / Vortex Presets` (one small .xml file each; copy them to share).
+- **FOLDER**: opens that folder. FL's own preset menu (the plugin's top-left arrow) works too.
 
 ## How it works (for the curious)
 

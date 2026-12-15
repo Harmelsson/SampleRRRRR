@@ -1,25 +1,24 @@
 # Status
 
-_Last updated: 2026-12-15 (NEW: Ivory v0.1.0 lifelike microtonal piano; Vortex v0.1.0 circular frequency field)_
+_Last updated: 2026-12-15 (Vortex v0.2.0: real black-hole pull, center line, presets, transparent at zero)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
 
-## Vortex v0.1.0 (NEW: circular frequency field effect) — waiting for the user's ears (2026-12-15)
-`plugins/Vortex/` (effect, "Partial", code `Vrtx`). From the user's Paint sketch. **Manual: `plugins/Vortex/MANUAL.md`.**
-Spectrum drawn around a circle (20 Hz at 9 o'clock, 20 kHz at 3; top half = LEFT, bottom half = RIGHT); rays = live levels
-pointing at the center. Drag the CENTER (level by distance + CRUSH + DISSOLVE near it), 3 BLACK HOLES (MASS pulls rays passing
-through the reach to the hole's frequency, 100 % = void; SPIN), WHIRLPOOL (WHIRL / SPEED: frequencies orbit, loud ones fastest,
-crossing channels; 100 % = tornado). MIX, OUTPUT. Latency 2048 samples (FL compensates). 22 headless checks pass; demos in
-project files `vortex/demos/`. Not tested by ear / in FL.
-### What to listen for (Vortex v0.1.0)
-1. Defaults = no change at all (null). Window shows rays moving with the music.
-2. Hole 1: MASS up to ~60 on a bass / chord: notes bend towards ~120 Hz. Drag it around while playing. MASS 100 = silence there.
-3. Hole deep inside vs near the rim: inside grabs only the loudest stuff from a wide range.
-4. SPIN 1-3 Hz on a held hole: warble. Drag the center towards a region + CRUSH / DISSOLVE.
-5. WHIRL 50 (wobble) vs 100 (tornado, sounds jump left / right). Back to 0: everything returns.
-6. Which of these sounds are keepers, which to kill? Ideas for v0.2 in IDEAS.md (V4-V8).
+## Vortex v0.2.0 — the user's first feedback (2026-12-15) — waiting for the user's ears
+`plugins/Vortex/` (effect, "Partial", `Vrtx`). **Manual: `plugins/Vortex/MANUAL.md`.** User on v0.1: "HOLY SHIT, Vortex is
+amazing". Fixed / added: holes now really PULL (frequencies slide onto the hole's pitch, rays visibly bend into it; quiet only
+from 70 % mass, void at 100 %); hole pitch = rim frequency straight above / below it, height = channel; dashed center line
+both the center and holes snap to (= left and right alike, Alt = no snap); presets (10 built in + SAVE / FOLDER, user files in
+Documents/Partial/Vortex Presets); at defaults nothing changes any more (safety limiter is level-matched to the input; phase
+leftovers from earlier tweaks fade out). 31 headless checks pass. Demos: project files `vortex/demos-v0.2/`.
+### What to listen for (Vortex v0.2.0)
+1. Kick through Vortex at defaults: identical to bypass (also after playing with DISSOLVE / WHIRL / holes and setting them back).
+2. Preset "Bass collapse": the bass line becomes one 100 Hz drone; lines bend into hole 1. MASS 0 -> 70: slides, no volume loss.
+3. MASS 70 -> 100: the caught region fades into the void.
+4. Drag a hole left / right (pitch) and up / down (channel); it snaps to the dashed line.
+5. SAVE a preset, reload it; FOLDER opens the folder.
 
 ## Ivory v0.1.0 (NEW: lifelike microtonal piano) — waiting for the user's ears (2026-12-15)
 `plugins/Ivory/` (instrument, "Partial", code `Ivry`). Manual: `plugins/Ivory/MANUAL.md`; research notes: `plugins/Ivory/README.md`.
