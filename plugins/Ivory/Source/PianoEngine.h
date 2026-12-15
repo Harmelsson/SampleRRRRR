@@ -462,8 +462,8 @@ private:
             energy += H * S * H * S;
         }
         const double norm = 1.0 / std::sqrt (std::max (energy, 1e-12));
-        // Loudness: velocity curve over DYNAMICS dB (14..50 dB between velocity 1 and 127).
-        const double rangeDb = 14.0 + 36.0 * p.dynamics;
+        // Loudness: velocity curve over DYNAMICS dB (12..42 dB between velocity 1 and 127).
+        const double rangeDb = 12.0 + 30.0 * p.dynamics;
         const double vg = std::pow (10.0, rangeDb * (std::pow (std::max (0.0f, vel), 0.8) - 1.0) / 20.0);
         // Register balance (treble a bit quieter, like a real one) + per-key level (AGE) + una corda.
         const double reg = 1.0 / (1.0 + std::pow (f0 / 3000.0, 2.0)) * std::pow (10.0, 1.8 * p.age * keyRand (p.seed, v.key, 8) / 20.0)
@@ -850,8 +850,8 @@ private:
                 v.im[(size_t) (base + k)] = im[k];
                 mx = std::max (mx, re[k] * re[k] + im[k] * im[k]);
             }
-            // A group whose modes are all below ~-130 dB is switched off (saves CPU; high partials die first).
-            if (mx < 1e-13f)
+            // A group whose modes are all below ~-110 dB is switched off (saves CPU; high partials die first).
+            if (mx < 1e-11f)
             {
                 v.alive[(size_t) g] = false;
                 for (int k = 0; k < kLanes && base + k < v.nOsc; ++k) { v.re[(size_t) (base + k)] = 0.0f; v.im[(size_t) (base + k)] = 0.0f; }
@@ -867,7 +867,7 @@ private:
 
     // ---- members ------------------------------------------------------------------------------------
     static constexpr int kThirdString = 12;  // partials that get a third (unison) string mode
-    static constexpr double kVoiceLevel = 0.13;
+    static constexpr double kVoiceLevel = 0.163;
     static constexpr double kPhantom = 0.05;
     static constexpr int kBody = 10;
     static constexpr float kBodyGain[kBody] = { 1.0f, 1.1f, 1.0f, 0.9f, 0.8f, 0.7f, 0.55f, 0.45f, 0.35f, 0.25f };

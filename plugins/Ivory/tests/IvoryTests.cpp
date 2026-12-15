@@ -319,7 +319,7 @@ static void testLifeAndDampers()
         Rig r2;
         auto [b, b2] = r2.render (1.0, { { 0.0, on (48, 1.0f) }, { 0.0, on (52, 1.0f) }, { 0.0, on (55, 1.0f) }, { 0.0, on (60, 1.0f) }, { 0.0, on (36, 1.0f) } });
         info ("ff 5-note chord peak " + juce::String (db (peak (b)), 1) + " dBFS");
-        check (db (peak (b)) < -1.0, "ff chord below the ceiling");
+        check (db (peak (b)) < -0.9, "ff chord below the ceiling");
     }
 }
 

@@ -280,7 +280,7 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
              "HARDNESS - the felt of the hammers. Low = soft, dark, round (an old, well-played felt). High = hard and bright "
              "(a freshly voiced concert grand / pop piano). Also changes held notes.");
     addKnob (ids::dynamics, "DYNAMICS", 0,
-             "DYNAMICS - how much louder a hard key press is than a soft one (14 to 50 dB). Loud notes are also brighter, like "
+             "DYNAMICS - how much louder a hard key press is than a soft one (12 to 42 dB). Loud notes are also brighter, like "
              "a real hammer that squashes its felt. Low = even, compressed playing; high = a wide, expressive range.");
     addKnob (ids::strike, "STRIKE", 0,
              "STRIKE - where the hammer hits the string. Low = very close to the end (thin, nasal, hollow). Middle = a real piano "
