@@ -637,3 +637,26 @@ leaves right alone, kick at -0.2 dBFS = input through the 4 Hz DC blocker within
 returning to 0, boosted output still limited, all presets load, preset file round trip). CPU unchanged (2.6 / 5.9 %).
 **Failed on the way:** whirl spring-back at WHIRL 0 took ~3 s (test caught it) -> faster spring near 0. Kick test first "failed"
 by 0.053: that is the safety DC blocker removing the kick's DC offset, not limiting (reference now includes it).
+
+## 2026-12-15 — Ivory v0.3.0 (fresh-eyes review of v0.2, thread "Review and polish Ivory v0.2")
+User asked (via the project chat) for Opus High to review Ivory v0.2 against the v0.1 feedback ("not yet impressive ... can't
+create anything lush or characteristic", piano types, release hitback, PIANO # / width / resonance, tuning UX, "find new
+tunings") and improve what it finds.
+- **Review:** built + ran v0.2 (144 checks pass), rendered single notes and spectrograms. Release noise measured ~-40 dB
+  under the attack (fixed in v0.2), WIDTH / RESONANCE / PIANO # audible (tests). Real gap: everything after the strings was
+  static: no tape, no chorus, no tremolo (the "Lo-Fi Tape" preset had no tape; the tine EP had no tremolo), the room reverb
+  topped out ~4 s with only 2 of 8 lines modulated. Also: PIANO # help text still said "only audible with AGE / BODY".
+- **New (v0.3.0):** MOTION section (TAPE wow + drift + flutter + head loss, ~±25 c at 100; CHORUS 2+2-voice stereo BBD-style;
+  TREMOLO stereo auto-pan in eighth notes of the host tempo, 4.5 Hz fallback). Order: comp -> tremolo -> chorus -> room ->
+  tape -> volume. Room: all 8 FDN lines modulated, mod depth grows with ROOM, T60 gets +4*room^4 s (default 45 ~unchanged,
+  100 = ~8 s hall). Tuning EXPORT button (.scl of the current system or loaded .scl, .tun with every key incl. hand-set).
+  6 presets (Cassette Felt, Suitcase Tines, Chorus Tines, Ensemble Upright, Endless Hall Grand, Seasick Toy); Lo-Fi Tape
+  Upright gets TAPE 40. New params `tape`, `chorus`, `tremolo` default 0: old projects sound the same (except ROOM > ~70,
+  now longer).
+- **Verified:** 175 checks (new: motion at 0 after use = bit-identical output; tape pitch swing 0 / 30 / 100 % = 0.03 / 3.5 /
+  51 c p-p; knob jumps 0->100->0 on ringing notes without clicks; tremolo pans -1..+1 at 4.47 Hz; chorus L/R corr 1.0 -> 0.33;
+  room 100 tail at 3.5 s -32 dB vs -115 dB at 45; export round trip .tun and .scl exact). Preset RMS levels all -27..-34 dBFS.
+  CPU 21 % (40 notes, unchanged). Demos: project files `ivory/demos-v0.3/`.
+- **Failed on the way:** first tremolo test used L/R envelope correlation (-0.03, "failed"): the note's decay dominated; the
+  pan-position measure shows the full swing. First tape drift draft would have jumped pitch (one-pole on a stepped target):
+  replaced by a two-stage smoothed drift before testing.

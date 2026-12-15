@@ -109,6 +109,9 @@ EngineParams IvoryProcessor::readParams() const
     p.model = (int) value (ids::model);
     p.release = value (ids::release) / 100.0f;
     p.warmth = value (ids::warmth) / 100.0f;
+    p.tape = value (ids::tape) / 100.0f;
+    p.chorus = value (ids::chorus) / 100.0f;
+    p.tremolo = value (ids::tremolo) / 100.0f;
     return p;
 }
 
@@ -190,6 +193,12 @@ void IvoryProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         }
     }
     engine.setParams (readParams());
+    // The tremolo follows the song tempo (FL gives it even when stopped).
+    double bpm = 0.0;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto b = pos->getBpm()) bpm = *b;
+    engine.setTempo (bpm);
     // Bend range is live too.
     engine.setBendCents ((pitchWheel - 8192) / 8192.0 * value (ids::bendRange) * 100.0);
 
@@ -231,7 +240,7 @@ void IvoryProcessor::publishSource (const TuningSource& s)
     sourceVersion.fetch_add (1);
 }
 
-void IvoryProcessor::rebuildSourceFromState()
+TuningSource IvoryProcessor::sourceFromState() const
 {
     TuningSource s;
     const auto scl = apvts.state.getProperty ("sclText").toString();
@@ -252,12 +261,57 @@ void IvoryProcessor::rebuildSourceFromState()
     s.timbreCount = timbre.timbreCount;
     s.timbreCents = timbre.timbreCents;
     s.timbrePeriod = timbre.timbrePeriod;
+    return s;
+}
+
+void IvoryProcessor::rebuildSourceFromState()
+{
+    const TuningSource s = sourceFromState();
     publishSource (s);
     // Show the table right away, even before audio runs (UI before playback, tests).
     const TuningParams tp = tuningParams();
     std::array<double, 128> hz {};
     buildTable (s, tp, hz);
     for (size_t k = 0; k < 128; ++k) { uiHz[k].store ((float) hz[k]); uiExact[k].store (s.overrideHz[k] > 0.0); }
+}
+
+juce::String IvoryProcessor::exportTuning (const juce::File& f)
+{
+    // Tunings found here (calculated ones especially) should be usable elsewhere: Seed and Strand read .scl,
+    // most microtonal synths read .scl or .tun. Keys set by hand only exist per key, so they go into the .tun.
+    const TuningSource src = sourceFromState();
+    const TuningParams tp = tuningParams();
+    const auto name = f.getFileNameWithoutExtension();
+    juce::StringArray written;
+    juce::String scl;
+    if (tp.mode == ScalaFile && apvts.state.getProperty ("sclText").toString().isNotEmpty())
+        scl = apvts.state.getProperty ("sclText").toString();
+    else
+    {
+        ScaleDef sc;
+        if (scaleFor (src, tp, sc) && sc.count > 0)
+        {
+            scl << "! " << name << ".scl\n!\n"
+                << "Ivory export: " << tuneModeNames()[tp.mode] << ", " << sc.count << " notes, period "
+                << juce::String (sc.period, 3) << " c\n " << sc.count << "\n!\n";
+            for (int i = 1; i < sc.count; ++i) scl << " " << juce::String (sc.notes[(size_t) i], 6) << "\n";
+            scl << " " << juce::String (sc.period, 6) << "\n";
+        }
+    }
+    if (scl.isNotEmpty() && f.withFileExtension ("scl").replaceWithText (scl)) written.add (name + ".scl");
+    std::array<double, 128> hz {};
+    buildTable (src, tp, hz);
+    juce::String tun;
+    tun << "; " << name << ".tun - exported by Ivory " << kVersion << " (every key's frequency, hand-set keys included)\n"
+        << "[Tuning]\n";
+    for (int k = 0; k < 128; ++k)
+        if (hz[(size_t) k] > 0.0) tun << "note " << k << " = " << juce::String (1200.0 * std::log2 (hz[(size_t) k] / 8.1757989156), 4) << "\n";
+    tun << "\n[Exact Tuning]\nbasefreq = 8.1757989156\n";
+    for (int k = 0; k < 128; ++k)
+        if (hz[(size_t) k] > 0.0) tun << "note " << k << " = " << juce::String (hz[(size_t) k], 6) << "\n";
+    if (f.withFileExtension ("tun").replaceWithText (tun)) written.add (name + ".tun");
+    if (written.isEmpty()) return "Could not write to " + f.getParentDirectory().getFullPathName();
+    return "Exported " + written.joinIntoString (" + ") + " to " + f.getParentDirectory().getFullPathName();
 }
 
 juce::String IvoryProcessor::loadTuningFile (const juce::File& f)

@@ -204,6 +204,13 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   knock / pedal noises relative to the attack (dB) in a test, not by eye.
 - **Adding a convolution body changes overall level a lot** (+9 dB here): normalise the IR to unit energy and re-check
   every level test after.
+- **"Lush" is mostly what comes after the instrument** (Ivory v0.3): a clean physical model sounds simple however exact it is;
+  tape wobble, chorus, tremolo and a long modulated hall are what people call lush / characterful.
+- **Modulated delays: change the swing slowly.** Pitch deviation = delay change per sample, so a knob jump on the delay
+  depth is a pitch blip. Slew-limit the depth (TAPE: 0.0025 samples/sample ≈ 4 c) and fade in/out of the delayed path
+  instead of jumping to it; then "0 = bit-identical" can still hold (checked in a test).
+- **Tremolo test:** compare L/R pan position per window ((R-L)/(R+L)), not envelope correlation: the note's own decay
+  dominates the envelopes and hides the anti-correlation.
 - **Tuning UX:** users think in systems ("just", "Pelog"), not in "period in cents". Show only the settings the chosen
   system uses and print the resulting scale.
 - **Phase-vocoder phase offsets must decay** when a bin is back home: a leftover constant random phase per bin is inaudible on

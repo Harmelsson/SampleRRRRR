@@ -14,7 +14,7 @@ constexpr int kRowY1 = 100, kRowY2 = 276, kRowH = 166;
 constexpr int kTuneX = 990;
 constexpr int kKeyPanelY = 494;
 const char* kIntro = "Hover any control to see what it does.  Double-click a knob = default.  Click a key below to give it its own frequency.";
-const char* kGroupNames[] = { "HAMMER", "STRINGS", "CHARACTER", "OUTPUT" };
+const char* kGroupNames[] = { "HAMMER", "STRINGS", "CHARACTER", "OUTPUT", "MOTION" };
 }
 
 // ==== look ==================================================================================================
@@ -316,8 +316,8 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
              "AGE - the instrument's own fixed unevenness: some keys slightly out of tune, unevenly voiced hammers, wider unisons, "
              "shorter sustain. 0 = brand-new and perfect, 100 = a tired old upright in a bar.");
     addKnob (ids::seed, "PIANO #", 2,
-             "PIANO # - which piano: every number is a different instrument (its uneven keys, its soundboard's response). "
-             "Only audible with AGE / BODY above 0.");
+             "PIANO # - which piano of this type: every number is a different instrument (its own overtone balance per key, "
+             "its own soundboard sound and stereo picture). AGE makes the differences bigger. Prepared: re-places the objects.");
     addKnob (ids::body, "BODY", 2,
              "BODY - how much you hear through the instrument's body (the soundboard / box): wooden, warm and wide. 0 = bare "
              "strings (thin, direct). Every piano type has its own body, and every PIANO # its own variant.");
@@ -341,6 +341,16 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
     addKnob (ids::reverb, "REVERB", 3, "REVERB - how much room sound. 0 = dry.");
     addKnob (ids::room, "ROOM", 3, "ROOM - the room's size: small studio (0) to concert hall (100).");
     addKnob (ids::volume, "VOLUME", 3, "VOLUME - output level in dB. A safety limiter keeps the output below -1 dBFS.");
+    // MOTION (v0.3)
+    addKnob (ids::tape, "TAPE", 4,
+             "TAPE - the whole piano (and its room) played from a worn tape: slow wow, random drift and flutter, highs a bit "
+             "softer. Low = a gentle lo-fi drift, 60+ = clearly wobbly, 100 = a seasick, warped cassette. 0 = off.");
+    addKnob (ids::chorus, "CHORUS", 4,
+             "CHORUS - a stereo chorus / ensemble: moving copies of the sound, left and right in opposite motion. Shimmer, width, "
+             "the 80s electric piano and the dreamy pad-piano. More = deeper and wider. 0 = off.");
+    addKnob (ids::tremolo, "TREMOLO", 4,
+             "TREMOLO - the electric piano's stereo tremolo: the sound swings left / right in eighth notes of your song's tempo. "
+             "100 = full swing. Try it on Tine Electric. 0 = off.");
 
     // TUNING
     // PIANO TYPE + PRESETS (header).
@@ -393,9 +403,10 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
               "other instruments there. Change it to play a just / historical tuning in another key.");
     addField (ids::refHz, "A4 =", "CONCERT PITCH - the frequency of A4 (440 Hz standard; 432, 415 for baroque ...).");
     addField (ids::bendRange, "BEND", "BEND - pitch wheel range in semitones (0 = wheel off).");
-    for (auto* b : { &loadBtn, &clearFilesBtn, &resetKeyBtn, &resetAllBtn, &followBtn, &minus10, &minus1, &plus1, &plus10 })
+    for (auto* b : { &exportBtn, &loadBtn, &clearFilesBtn, &resetKeyBtn, &resetAllBtn, &followBtn, &minus10, &minus1, &plus1, &plus10 })
         addAndMakeVisible (*b);
     loadBtn.onClick = [this] { chooseFile(); };
+    exportBtn.onClick = [this] { exportTuning(); };
     clearFilesBtn.onClick = [this] { proc.clearTuningFiles(); fileMessage = "Files cleared."; repaint(); };
     resetKeyBtn.onClick = [this] { proc.setKeyHz (selectedKey, 0.0); refreshKeyPanel(); };
     resetAllBtn.onClick = [this] { proc.clearAllKeys(); refreshKeyPanel(); };
@@ -568,6 +579,24 @@ void IvoryEditor::chooseFile()
                           });
 }
 
+void IvoryEditor::exportTuning()
+{
+    auto folder = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Partial").getChildFile ("Ivory Tunings");
+    folder.createDirectory();
+    const int mode = juce::roundToInt (proc.value (ids::tuneMode));
+    const auto name = tuneModeNames()[mode].retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -()").trim();
+    chooser = std::make_unique<juce::FileChooser> ("Export this tuning (.scl scale + .tun key frequencies)", folder.getChildFile (name + ".scl"), "*.scl;*.tun");
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+                          [safe = juce::Component::SafePointer<IvoryEditor> (this)] (const juce::FileChooser& fc)
+                          {
+                              if (safe == nullptr) return;
+                              const auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              safe->fileMessage = safe->proc.exportTuning (f);
+                              safe->repaint();
+                          });
+}
+
 // ---- tuning menu / presets ----------------------------------------------------------------------------------
 void IvoryEditor::buildTuneMenu()
 {
@@ -730,7 +759,7 @@ void IvoryEditor::paint (juce::Graphics& g)
     g.drawHorizontalLine (60, 16.0f, (float) kW - 16.0f);
 
     // Group frames.
-    for (int grp = 0; grp < 4; ++grp)
+    for (int grp = 0; grp < 5; ++grp)
     {
         juce::Rectangle<int> box;
         for (auto& k : knobs)
@@ -812,14 +841,14 @@ void IvoryEditor::paint (juce::Graphics& g)
 
 void IvoryEditor::resized()
 {
-    // Knob rows: HAMMER (4) + STRINGS (6) on row 1; CHARACTER (5) + OUTPUT (6) on row 2.
+    // Knob rows: HAMMER (4) + STRINGS (6) + MOTION (3) on row 1; CHARACTER (6) + OUTPUT (7) on row 2.
     int x1 = 30, x2 = 30;
     int lastGroup = -1;
     for (auto& k : knobs)
     {
-        const bool row1 = k->group <= 1;
+        const bool row1 = k->group <= 1 || k->group == 4;
         int& x = row1 ? x1 : x2;
-        if (k->group != lastGroup && (k->group == 1 || k->group == 3)) x += 26; // gap between frames
+        if (k->group != lastGroup && (k->group == 1 || k->group == 3 || k->group == 4)) x += 26; // gap between frames
         lastGroup = k->group;
         k->slider->setBounds (x, (row1 ? kRowY1 : kRowY2) + 46, kKnobW, kKnobH);
         x += kKnobW;
@@ -831,6 +860,7 @@ void IvoryEditor::resized()
     nextPreset.setBounds (presetBox.getRight() + 4, 18, 26, 26);
     savePresetBtn.setBounds (nextPreset.getRight() + 8, 18, 60, 26);
     // Tuning panel: the system menu, then only the settings it uses (updateTuningVisibility).
+    exportBtn.setBounds (kW - 16 - 10 - 78, kRowY1 + 5, 78, 20);
     int y = kRowY1 + 30;
     const int fx = kTuneX + 90, fw = kW - 16 - 10 - fx;
     modeBox.setBounds (fx, y, fw, 26);
@@ -900,6 +930,9 @@ juce::String IvoryEditor::helpFor (juce::Component* c) const
                "It then appears in the preset menu under 'Your presets'.";
     if (c == &loadBtn) return "LOAD - a .scl (scale), .kbm (which key plays which scale note + reference) or .tun (frequency per key) file. "
                               "Thousands of free .scl scales: the Scala archive (huygens-fokker.org).";
+    if (c == &exportBtn) return "EXPORT - save the tuning you hear now as a .scl (the scale: load it in Seed, Strand or any "
+                                "microtonal synth) and a .tun (every key's exact frequency, your hand-set keys included). Great for "
+                                "keeping a calculated tuning you found here.";
     if (c == &clearFilesBtn) return "CLEAR FILES - forget the loaded .scl / .kbm / .tun files.";
     if (c == &hzEdit) return "FREQUENCY of the selected key. Type Hz (300), cents from now (+15c, -3.5c), a ratio to REF HZ (3/2), "
                              "or 'auto' to go back to the tuning. Enter = apply. The note glides there even while it rings.";

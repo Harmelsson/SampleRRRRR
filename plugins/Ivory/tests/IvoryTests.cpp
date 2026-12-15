@@ -5,6 +5,7 @@
 //   IvoryTests --wav dir           also write demo renders (WAV)
 //   IvoryTests --snapshot x.png    also render the editor to a PNG (xvfb-run on Linux)
 //   IvoryTests --bench             print CPU use
+//   IvoryTests --probe dir         single dry notes (3 registers, 2 velocities, 4 types) + repeats, for spectrograms
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_dsp/juce_dsp.h>
@@ -524,6 +525,132 @@ static void testV02()
     }
 }
 
+// ==== v0.3: MOTION (tape / chorus / tremolo), long hall, tuning export ====================================
+static void testV03()
+{
+    // 1. At 0 the motion effects are bit-exactly out of the way, also after having been used.
+    std::vector<Ev> piece { { 2.0, on (48, 0.6f) }, { 2.0, on (64, 0.5f) }, { 2.3, on (72, 0.7f) }, { 3.0, off (72) } };
+    std::vector<float> plainL;
+    { Rig r; plainL = r.render (4.0, piece).first; }
+    {
+        Rig r;
+        r.set (ids::tape, 90); r.set (ids::chorus, 90); r.set (ids::tremolo, 90);
+        auto [L, R] = r.render (4.0, piece, [&] (double t) { if (t >= 0.4 && t < 0.45) { r.set (ids::tape, 0); r.set (ids::chorus, 0); r.set (ids::tremolo, 0); } });
+        double maxDiff = 0;
+        for (size_t i = (size_t) (2.0 * kSr); i < L.size(); ++i) maxDiff = std::max (maxDiff, (double) std::abs (L[i] - plainL[i]));
+        check (maxDiff == 0.0, "motion knobs back at 0: output bit-identical to never having used them (diff " + juce::String (maxDiff) + ")");
+    }
+
+    // 2. TAPE: the pitch wobbles; gentle at 30, seasick at 100. (Pitch of a long glass-bar note in 0.17 s windows.)
+    auto wobble = [] (float tape)
+    {
+        Rig r; r.lab(); r.set (ids::model, 8); r.set (ids::sustain, 100); r.set (ids::tape, tape); r.serviceBoard();
+        r.render (3.0, {}); // the tape gets up to speed (the wobble depth ramps in, no pitch jump)
+        const auto L = r.render (4.0, { { 0.0, on (81, 0.8f) } }).first;
+        double lo = 1e9, hi = -1e9;
+        for (double t = 0.2; t < 3.6; t += 0.1)
+        {
+            const double f = peakHz (spectrum (L, t, 13), 13, 800.0, 1000.0);
+            const double c = cents (f, 880.0);
+            lo = std::min (lo, c); hi = std::max (hi, c);
+        }
+        return hi - lo;
+    };
+    const double w0 = wobble (0), w30 = wobble (30), w100 = wobble (100);
+    info ("tape pitch swing: 0 % " + juce::String (w0, 2) + " c, 30 % " + juce::String (w30, 2) + " c, 100 % " + juce::String (w100, 2) + " c");
+    check (w0 < 0.5, "tape 0: steady pitch");
+    check (w30 > 1.0 && w30 < 12.0, "tape 30: gentle drift");
+    check (w100 > 20.0 && w100 < 100.0, "tape 100: seasick wobble");
+
+    // 3. Knob jumps on a ringing note: no clicks (largest sample step stays near the note's own).
+    for (const char* id : { ids::tape, ids::chorus, ids::tremolo })
+    {
+        Rig r; r.set (ids::life, 0);
+        auto [L, R] = r.render (2.0, { { 0.0, on (60, 0.8f) }, { 0.0, on (67, 0.7f) } },
+                                [&] (double t) { if (t >= 0.6 && t < 0.61) r.set (id, 100); if (t >= 1.3 && t < 1.31) r.set (id, 0); });
+        float before = 0, during = 0;
+        for (size_t i = (size_t) (0.3 * kSr); i < (size_t) (0.6 * kSr); ++i) before = std::max (before, std::abs (L[i] - L[i - 1]));
+        for (size_t i = (size_t) (0.6 * kSr); i < (size_t) (2.0 * kSr); ++i) during = std::max ({ during, std::abs (L[i] - L[i - 1]), std::abs (R[i] - R[i - 1]) });
+        check (finite (L) && finite (R) && during < 2.5f * before + 1e-4f, juce::String (id) + " 0 -> 100 -> 0 on ringing notes: no click (step "
+                                                                   + juce::String (during / before, 2) + "x)");
+        check (peakIn (L, 0, 2.0) < 0.9f && peakIn (R, 0, 2.0) < 0.9f, juce::String (id) + " 100: level safe");
+    }
+
+    // 4. TREMOLO: left and right swing in opposite directions (4.5 Hz without a host tempo).
+    {
+        Rig r; r.lab(); r.set (ids::width, 0); r.set (ids::tremolo, 100);
+        auto [L, R] = r.render (2.5, { { 0.0, on (69, 0.8f) } });
+        std::vector<double> eL, eR;
+        for (double t = 0.5; t < 2.4; t += 0.01) { eL.push_back (rms (L, t, t + 0.01)); eR.push_back (rms (R, t, t + 0.01)); }
+        // Pan position per 10 ms window: -1 = all left, +1 = all right (the note's own decay cancels out).
+        double lo = 1, hi = -1;
+        int crossings = 0;
+        for (size_t i = 0; i < eL.size(); ++i)
+        {
+            const double pan = (eR[i] - eL[i]) / (eL[i] + eR[i] + 1e-12);
+            lo = std::min (lo, pan); hi = std::max (hi, pan);
+            if (i > 0) crossings += ((eL[i] - eR[i]) > 0) != ((eL[i - 1] - eR[i - 1]) > 0);
+        }
+        const double hz = crossings / 2.0 / 1.9;
+        info ("tremolo: pan swings " + juce::String (lo, 2) + " .. " + juce::String (hi, 2) + ", rate " + juce::String (hz, 2) + " Hz");
+        check (hi - lo > 1.5, "tremolo pans left / right");
+        check (hz > 3.8 && hz < 5.2, "tremolo rate ~4.5 Hz without host tempo");
+    }
+
+    // 5. CHORUS widens a mono piano (width 0): left / right decorrelate.
+    {
+        auto corrLR = [] (float ch)
+        {
+            Rig r; r.lab(); r.set (ids::width, 0); r.set (ids::chorus, ch);
+            auto [L, R] = r.render (2.0, { { 0.0, on (60, 0.7f) }, { 0.0, on (64, 0.7f) }, { 0.0, on (67, 0.7f) } });
+            double a = 0, b = 0, c = 0;
+            for (size_t i = (size_t) (0.5 * kSr); i < L.size(); ++i) { a += L[i] * R[i]; b += L[i] * L[i]; c += R[i] * R[i]; }
+            return a / std::sqrt (b * c + 1e-30);
+        };
+        const double c0 = corrLR (0), c100 = corrLR (100);
+        info ("chorus: L/R correlation " + juce::String (c0, 3) + " (off) -> " + juce::String (c100, 3) + " (100)");
+        check (c0 > 0.98 && c100 < c0 - 0.15, "chorus widens");
+    }
+
+    // 6. ROOM 100 = a long hall (v0.3), the default room unchanged in character.
+    {
+        auto tail = [] (float roomPct)
+        {
+            Rig r; r.set (ids::reverb, 100); r.set (ids::room, roomPct); r.set (ids::life, 0);
+            auto [L, R] = r.render (6.0, { { 0.0, on (60, 0.9f) }, { 0.3, off (60) } });
+            return db (rms (L, 3.5, 4.0) / rms (L, 0.0, 0.3));
+        };
+        const double t45 = tail (45), t100 = tail (100);
+        info ("reverb tail at 3.5 s vs note: room 45 " + juce::String (t45, 1) + " dB, room 100 " + juce::String (t100, 1) + " dB");
+        check (t100 > t45 + 20.0 && t100 > -50.0, "room 100 rings like a long hall");
+    }
+
+    // 7. EXPORT: the .tun brings back every key exactly (hand-set keys included); the .scl the same scale.
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ivory_export_test");
+        dir.deleteRecursively(); dir.createDirectory();
+        Rig a; a.set (ids::tuneMode, (float) GeneratorMos); a.set (ids::edoSteps, 7); a.set (ids::generator, 720.0f);
+        a.p.setKeyHz (62, 301.5);
+        a.render (0.05, {});
+        const auto msg = a.p.exportTuning (dir.getChildFile ("found.scl"));
+        info ("export: " + msg);
+        check (dir.getChildFile ("found.scl").existsAsFile() && dir.getChildFile ("found.tun").existsAsFile(), "export writes .scl + .tun");
+        Rig b; check (b.p.loadTuningFile (dir.getChildFile ("found.tun")).isEmpty(), "exported .tun loads");
+        b.render (0.05, {});
+        double worst = 0;
+        for (int k = 0; k < 128; ++k)
+            if (a.p.uiHz[(size_t) k].load() > 0.0f) worst = std::max (worst, std::abs (cents (b.p.uiHz[(size_t) k].load(), a.p.uiHz[(size_t) k].load())));
+        check (worst < 0.01, "exported .tun = the same tuning on every key (worst " + juce::String (worst, 4) + " c)");
+        Rig c; check (c.p.loadTuningFile (dir.getChildFile ("found.scl")).isEmpty(), "exported .scl loads");
+        c.render (0.05, {});
+        double worstS = 0;
+        for (int k = 40; k < 90; ++k)
+            if (k != 62) worstS = std::max (worstS, std::abs (cents (c.p.uiHz[(size_t) k].load(), a.p.uiHz[(size_t) k].load())));
+        check (worstS < 0.01, "exported .scl = the same scale (worst " + juce::String (worstS, 4) + " c)");
+        dir.deleteRecursively();
+    }
+}
+
 static void bench()
 {
     Rig r;
@@ -586,10 +713,28 @@ static void demos (const juce::File& dir)
     { Rig r; r.set (ids::release, 100); save ("r2_release_100.wav", r.render (5.0, stacc())); }
 }
 
+
+/// Single notes for analysis (spectrograms): dry (no reverb) grand, three registers, three velocities, repeats.
+static void probes (const juce::File& dir)
+{
+    dir.createDirectory();
+    auto save = [&] (const juce::String& name, std::pair<std::vector<float>, std::vector<float>> lr) { writeWav (dir.getChildFile (name), lr.first, lr.second); };
+    for (int model : { 0, 1, 2, 4 })
+        for (int key : { 36, 60, 84 })
+            for (float vel : { 0.3f, 0.8f })
+            {
+                Rig r; r.set (ids::model, (float) model); r.set (ids::reverb, 0); r.serviceBoard();
+                save ("n_m" + juce::String (model) + "_k" + juce::String (key) + "_v" + juce::String ((int) (vel * 100)) + ".wav",
+                      r.render (5.0, { { 0.05, on (key, vel) }, { 3.5, off (key) } }));
+            }
+    { Rig r; r.set (ids::reverb, 0); std::vector<Ev> e; for (int i = 0; i < 6; ++i) { e.push_back ({ 0.05 + i * 0.6, on (60, 0.7f) }); e.push_back ({ 0.05 + i * 0.6 + 0.5, off (60) }); }
+      save ("rep_c4.wav", r.render (4.0, e)); }
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
-    juce::String wavDir, snap;
+    juce::String wavDir, snap, probeDir;
     bool doBench = false;
     for (int i = 1; i < argc; ++i)
     {
@@ -597,6 +742,7 @@ int main (int argc, char** argv)
         if (a == "--wav" && i + 1 < argc) wavDir = argv[++i];
         else if (a == "--snapshot" && i + 1 < argc) snap = argv[++i];
         else if (a == "--bench") doBench = true;
+        else if (a == "--probe" && i + 1 < argc) probeDir = argv[++i];
     }
     testBoard();
     testTuningMaths();
@@ -604,8 +750,10 @@ int main (int argc, char** argv)
     testLifeAndDampers();
     testState();
     testV02();
+    testV03();
     if (doBench) bench();
     if (wavDir.isNotEmpty()) demos (juce::File (wavDir));
+    if (probeDir.isNotEmpty()) probes (juce::File (probeDir));
     if (snap.isNotEmpty())
     {
         Rig r;

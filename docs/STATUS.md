@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-15 (Ivory v0.2.0: piano types, presets, calculated tunings; Vortex v0.2.0: real black-hole pull, center line, presets)_
+_Last updated: 2026-12-15 (Ivory v0.3.0: MOTION tape / chorus / tremolo, long hall, tuning export; Vortex v0.2.0)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
@@ -20,23 +20,22 @@ leftovers from earlier tweaks fade out). 31 headless checks pass. Demos: project
 4. Drag a hole left / right (pitch) and up / down (channel); it snaps to the dashed line.
 5. SAVE a preset, reload it; FOLDER opens the folder.
 
-## Ivory v0.2.0 — richer piano after "not yet impressive" (2026-12-15)
+## Ivory v0.3.0 — lush: MOTION section, long hall, tuning export (2026-12-15)
 `plugins/Ivory/` (instrument, code `Ivry`). Manual: `plugins/Ivory/MANUAL.md`; research: `plugins/Ivory/README.md`.
-v0.1 feedback fixed: release "hitback" now its own RELEASE knob (default ≈ -44 dB under the attack); WIDTH (M/S + key pan +
-stereo body; corr 1.0 / 0.5 / 0.0 at 0 / 60 / 100), RESONANCE (+4 dB default, +11 dB at 100) and PIANO # (each number =
-own per-key overtones + own soundboard, 3.5 dB difference) measurably work. New: 10 PIANO TYPES (grand, upright, felt,
-honky-tonk, tine electric, toy, celesta, prepared, glass, cimbalom), generated stereo soundboard (zero-latency convolution),
-WARMTH, 18 factory presets + SAVE own (`.ivorypreset`, never touch tuning). Tuning: one grouped SYSTEM menu with only the
-needed settings; ROOT KEY anchoring; Just / Pythagorean / Meantone / Werckmeister / Vallotti / Slendro / Pelog / BP / Rast;
-calculated: "Fits the piano's timbre" (Sethares dissonance minima of the current type), Generator stack (MOS), harmonic /
-subharmonic series; "white keys only" layout. 144 headless checks pass; CPU 40 notes ≈ 22 %.
-Demos: project files `ivory/demos-v0.2/` (every preset + 3 calculated tunings + release default vs 100).
-### What to listen for (Ivory v0.2.0)
-1. Step through the presets (< >): enough variety? Which types are keepers, which sound fake?
-2. Staccato notes: release noise now quiet; RELEASE 100 = audible felt. Is 20 a good default?
-3. WIDTH 0 → 100, BODY 0 → 100, RESONANCE 0 → 100 with pedal, PIANO # 1 vs 2: all clearly audible now?
-4. Tuning: SYSTEM → "Fits the piano's timbre" with Glass / Toy / Prepared; Generator stack, sweep GENERATOR while holding a chord.
-5. Prepared piano: change PIANO # to re-place the bolts / rubber / screws.
+v0.2 (piano types, stereo soundboard, presets, RELEASE / WARMTH, calculated tunings, working WIDTH / RESONANCE / PIANO #)
+reviewed with fresh eyes: it held up; the missing piece for "lush / characteristic" was everything after the strings.
+New: **MOTION** (TAPE wow / drift / flutter up to a seasick cassette, CHORUS stereo ensemble, TREMOLO stereo auto-pan in
+eighth notes of FL's tempo); ROOM 100 now a long shimmering hall (~8 s, all reverb lines move); **EXPORT** in the tuning
+panel saves the current tuning as .scl + .tun (keep calculated tunings, use them in Seed / Strand); 6 new presets.
+All three motion knobs are bit-exact "off" at 0, so old projects sound the same (except ROOM > ~70: longer now).
+175 headless checks pass; CPU 40 notes ≈ 21 %. Demos: project files `ivory/demos-v0.3/` (new presets).
+### What to listen for (Ivory v0.3.0)
+1. Presets Cassette Felt, Suitcase Tines, Chorus Tines, Ensemble Upright, Endless Hall Grand, Seasick Toy: lush enough now?
+2. TAPE 30 (gentle drift) vs 100 (seasick) while holding a chord; turning it up fades the wobble in (~2 s), no jumps.
+3. Tine Electric + TREMOLO 60: does it swing in time with FL's tempo? Change the tempo.
+4. ROOM 100 + REVERB 70: long hall without metallic ringing?
+5. Tuning: pick "Fits the piano's timbre" or a Generator stack, EXPORT, then load the .scl in Seed / Strand.
+6. Still open from v0.2's list: which piano types are keepers, RELEASE default 20 OK?
 
 ## Sane v0.3.0 — merged 2026-12-10, waiting for the user's ears (2026-12-09)
 Built from mockup 3 + the user's v0.1 wishes (the user never gave an explicit verdict on mockup 3; built per the plan).
