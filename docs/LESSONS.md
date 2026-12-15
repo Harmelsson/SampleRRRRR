@@ -191,3 +191,8 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   over ~12 ms makes repeated notes start muffled. Lift it instantly on note-on, smooth only the fall.
 - **Modal synth tuning check:** measure the fundamental with a 2^16 FFT + parabolic interpolation on log magnitude: exact to
   ~0.2 c at C4; partial ratios against `partialRatio(n, B)` catch any stiffness mistake.
+## Spectral (phase vocoder) effects (Vortex, 2026-12-15)
+- **Identity for free:** keep a phase OFFSET per source bin that accumulates (new freq - true freq) x hop. Neutral settings
+  -> offset stays 0 -> output = input exactly; a bin that stops moving keeps its offset (no phase jump).
+- **Test the engine without the safety stage** for exactness: the DC blocker changes anything with sub-5 Hz content.
+- **Geometry tests:** "is X near the ray" must use the whole segment, not the tip: loud bins have tips near the center.

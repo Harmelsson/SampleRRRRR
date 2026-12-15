@@ -568,3 +568,27 @@ damper smoothing took 12 ms to lift -> the key lifts its damper instantly on not
 almost like no pedal (linear) -> damping ~ (1-lift)^2.5. (4) Levels were low (mf piece -35 dB RMS) -> +2 dB and DYNAMICS range
 12..42 dB (was 14..50); ff 5-note chord at -2 dBFS.
 **Verified (Linux):** 44 checks pass, VST3 target compiles, editor snapshot checked. **Not verified:** by ear, FL Studio.
+## 2026-12-15 — Vortex v0.1.0 (NEW: circular frequency field) (thread "Build circular frequency field plugin")
+**User (verbatim-ish, voice + a Paint sketch):** a circle like a clock, frequency range on the edge (sketch: 0 Hz at 9 o'clock,
+20 kHz at 3 o'clock, ticks at 12 and 6), lines inside moving like a dynamic EQ, "their loudness would go towards the middle
+point". Idea 1: move the middle point visually -> changes volume and adds distortion to certain frequencies ("where is the
+point where nothing exists"). Idea 2: whirlpool / frequency puller / black hole placed anywhere inside, pulls frequencies
+around it into itself (hole at 100 Hz cranked up: 50 Hz and 200 Hz slowly become 100 Hz), automatable. "Go free", "no crazy
+UI, simplest thing, see if it even works"; keep what he likes, kill the rest. Follow-up: black hole at max should put sounds
+into "an inaudible void"; whirlpool = jumble the frequencies from the middle in a circular motion like a tornado.
+**Interpretation (flagged to the user):** sketch has 0 Hz left and 20 kHz right with both halves -> top half = left channel,
+bottom half = right channel (mirrored). Lets the whirlpool carry sound between channels.
+**Built:** `plugins/Vortex/` (effect, `Prtl` / `Vrtx`). Phase vocoder (2048 / hop 512, Hann, latency reported). Rays = bins;
+ray length = smoothed level. Center: gain d^1.5 (max +6 dB), CRUSH (spectral clip + dB stairs + 2nd/3rd harmonics), DISSOLVE
+(phase scramble). 3 black holes: pull = rays passing through the reach (point-to-segment distance), log-frequency pull to the
+hole's angle, swallow mass^3, SPIN wobble. Whirlpool: per-bin angle offset, speed x closeness of the ray tip to the center,
+spring-back = 1 - WHIRL; crossing 9/3 o'clock changes channel. Per-source-bin phase offset accumulator = identity is exact.
+**Verified (Linux):** 22 checks: engine neutral = exact delayed copy (err 0), hole pulls 200 Hz down, mass 100 swallows
+(< -30 dB), far hole leaves tone alone, spin wobbles, center gain / crush harmonics / dissolve, whirl moves L-only tone into R and
+springs back, random param jumps + extremes: no NaN, below ceiling, silence stays silent, mono, state. CPU 2.4 % (defaults) /
+5.9 % (everything on) of one core. Demo renders: project files `vortex/demos/`. VST3 compiles.
+**Failed / fixed:** (1) first pull used the ray TIP: a loud 200 Hz tone's tip sits near the center, so a hole near the rim at
+100 Hz missed it -> pull by distance to the whole ray (rim..tip). (2) Swallow at 100 % was only -3 dB / -16 dB -> scaled by
+closeness (1.6 x weight) so the inner ~60 % of the reach goes silent. (3) Plugin-level "exact copy" test failed by 0.048: the
+safety DC blocker ate a chirp starting at 0 Hz (engine alone was exact). (4) Demo song clipped (peak 1.0) -> halved.
+**Not verified:** by ear; in FL. Pulling / whirling loses some level (phase incoherence when bins collapse); OUTPUT compensates.

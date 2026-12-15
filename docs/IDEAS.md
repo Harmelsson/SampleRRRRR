@@ -84,3 +84,16 @@ cross-note consonance `R ≈ (m/n)^S`.
 | B5 | MELT pitch ratio: comb at the 5th / octave above instead of the octave below (metallic) | idea 🔴 |
 | B6 | Transient knob (punch vs. body) if drums need more snap after squashing | idea |
 | B7 | Presets ("Drum bus", "Vocal monster", ...) | idea |
+
+## Vortex (circular frequency field) — ideas (2026-12-15)
+User idea from a Paint sketch: spectrum around a circle, change the sound by changing the picture.
+| # | Idea | Status |
+|---|---|---|
+| V1 | Movable center = "point where nothing exists" (level by distance, CRUSH, DISSOLVE) | **shipped v0.1.0** |
+| V2 | Black holes pull rays towards their frequency; 100 % mass swallows into silence; SPIN | **shipped v0.1.0** |
+| V3 | Whirlpool: frequencies rotate around the circle (loud = fast), crossing into the other channel | **shipped v0.1.0** |
+| V4 | White holes (the opposite: push frequencies away = spectral spread / stretch) | idea |
+| V5 | Freeze ring: click the rim to hold that region's spectrum while the rest moves on | idea |
+| V6 | Rays bounce / reflect off the rim instead of pointing at the center (feedback-ish spectral echo) | idea |
+| V7 | More / fewer holes (add with a click), holes that drift on their own (orbits) | idea |
+| V8 | Full-circle mode (one channel, 20 Hz -> 20 kHz all the way round, the ends meeting at 9 o'clock) | idea |
