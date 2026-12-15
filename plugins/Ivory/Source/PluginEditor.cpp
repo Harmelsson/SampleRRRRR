@@ -1,0 +1,707 @@
+#include "PluginEditor.h"
+#include "ui/Theme.h"
+
+namespace th = pvst::theme;
+using namespace ivory;
+
+namespace
+{
+const juce::Colour kIvory { 0xffe4d6b0 }; // Ivory's accent: old piano-key white
+constexpr int kW = 1180, kH = 760;
+constexpr int kKnobW = 72, kKnobH = 112;
+constexpr int kRowY1 = 76, kRowY2 = 252, kRowH = 166;
+constexpr int kTuneX = 884;
+constexpr int kKeyPanelY = 456;
+const char* kIntro = "Hover any control to see what it does.  Double-click a knob = default.  Click a key below to give it its own frequency.";
+const char* kGroupNames[] = { "HAMMER", "STRINGS", "CHARACTER", "OUTPUT" };
+}
+
+// ==== look ==================================================================================================
+KnobLook::KnobLook()
+{
+    setColour (juce::Slider::textBoxTextColourId, th::text());
+    setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    setColour (juce::ComboBox::backgroundColourId, th::boxFill());
+    setColour (juce::ComboBox::outlineColourId, th::frame());
+    setColour (juce::ComboBox::textColourId, th::text());
+    setColour (juce::ComboBox::arrowColourId, th::dim());
+    setColour (juce::PopupMenu::backgroundColourId, th::mix (0.06f));
+    setColour (juce::PopupMenu::textColourId, th::text());
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, th::selected());
+    setColour (juce::TextEditor::backgroundColourId, th::boxFill());
+    setColour (juce::TextEditor::textColourId, th::text());
+    setColour (juce::TextEditor::outlineColourId, th::frame());
+    setColour (juce::TextEditor::focusedOutlineColourId, kIvory);
+    setColour (juce::Label::textColourId, th::text());
+    setColour (juce::TooltipWindow::backgroundColourId, th::mix (0.1f));
+}
+
+void KnobLook::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float start, float end, juce::Slider& s)
+{
+    const auto area = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (5.0f);
+    const float r = std::min (area.getWidth(), area.getHeight()) * 0.5f;
+    const auto c = area.getCentre();
+    const float thick = std::max (3.5f, r * 0.13f);
+    const float angle = start + pos * (end - start);
+    const bool bipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
+    const float from = bipolar ? (start + end) * 0.5f : start;
+
+    juce::Path track;
+    track.addCentredArc (c.x, c.y, r - thick * 0.5f, r - thick * 0.5f, 0.0f, start, end, true);
+    g.setColour (th::mix (0.15f));
+    g.strokePath (track, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    juce::Path value;
+    value.addCentredArc (c.x, c.y, r - thick * 0.5f, r - thick * 0.5f, 0.0f, std::min (from, angle), std::max (from, angle), true);
+    g.setColour (s.isMouseOverOrDragging() ? kIvory.brighter (0.2f) : kIvory.darker (0.08f));
+    g.strokePath (value, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    const float br = r - thick * 1.7f;
+    g.setColour (th::mix (0.07f));
+    g.fillEllipse (c.x - br, c.y - br, 2.0f * br, 2.0f * br);
+    g.setColour (th::frame());
+    g.drawEllipse (c.x - br, c.y - br, 2.0f * br, 2.0f * br, 1.0f);
+    const juce::Point<float> tip (c.x + std::sin (angle) * br * 0.8f, c.y - std::cos (angle) * br * 0.8f);
+    const juce::Point<float> base (c.x + std::sin (angle) * br * 0.2f, c.y - std::cos (angle) * br * 0.2f);
+    g.setColour (th::text());
+    g.drawLine ({ base, tip }, 2.0f);
+}
+
+void KnobLook::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
+                                 juce::Slider::SliderStyle, juce::Slider& s)
+{
+    const auto b = juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h);
+    g.setColour (th::boxFill());
+    g.fillRect (b);
+    g.setColour (th::mix (0.16f).withAlpha (s.isEnabled() ? 1.0f : 0.4f));
+    g.fillRect (b.withRight (pos));
+    g.setColour (s.isMouseOverOrDragging() ? th::mix (0.45f) : th::frame());
+    g.drawRect (b, 1.0f);
+}
+
+juce::Label* KnobLook::createSliderTextBox (juce::Slider& s)
+{
+    auto* l = LookAndFeel_V4::createSliderTextBox (s);
+    l->setFont (th::mono (12.5f));
+    l->setJustificationType (juce::Justification::centred);
+    l->setColour (juce::Label::textColourId, th::text());
+    l->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
+    l->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+    return l;
+}
+
+void KnobLook::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box)
+{
+    const auto b = juce::Rectangle<int> (0, 0, w, h);
+    g.setColour (th::boxFill());
+    g.fillRect (b);
+    g.setColour (box.isMouseOver() ? th::mix (0.45f) : th::frame());
+    g.drawRect (b, 1);
+    juce::Path arrow;
+    const float ax = (float) w - 14.0f, ay = (float) h * 0.5f;
+    arrow.addTriangle (ax - 4, ay - 2, ax + 4, ay - 2, ax, ay + 3);
+    g.setColour (th::dim());
+    g.fillPath (arrow);
+}
+
+juce::Font KnobLook::getComboBoxFont (juce::ComboBox&) { return th::sans (13.0f); }
+
+// ==== key editor strip ======================================================================================
+KeyEditorStrip::KeyEditorStrip (IvoryProcessor& p) : proc (p)
+{
+    for (int k = 0; k < 128; ++k) hitsSeen[(size_t) k] = proc.uiKeyHits[(size_t) k].load();
+    startTimerHz (30);
+}
+KeyEditorStrip::~KeyEditorStrip()
+{
+    if (downKey >= 0) proc.uiKeys.noteOff (1, downKey, 0.0f);
+}
+
+int KeyEditorStrip::whiteBefore (int key) const
+{
+    int n = 0;
+    for (int k = firstKey; k < key; ++k) n += isBlack (k) ? 0 : 1;
+    return n;
+}
+float KeyEditorStrip::whiteW() const
+{
+    int whites = 0;
+    for (int k = firstKey; k < firstKey + kShown; ++k) whites += isBlack (k) ? 0 : 1;
+    return (float) getWidth() / (float) std::max (1, whites);
+}
+juce::Rectangle<float> KeyEditorStrip::keyRect (int key) const
+{
+    const float ww = whiteW(), top = (float) kCurveH, H = (float) getHeight() - top;
+    const float x = (float) whiteBefore (key) * ww;
+    if (! isBlack (key)) return { x, top, ww, H };
+    const float bw = ww * 0.64f;
+    return { x - bw * 0.5f, top, bw, H * 0.6f };
+}
+int KeyEditorStrip::keyAt (juce::Point<float> pt) const
+{
+    for (int k = firstKey; k < firstKey + kShown; ++k)
+        if (isBlack (k) && keyRect (k).contains (pt)) return k;
+    for (int k = firstKey; k < firstKey + kShown; ++k)
+        if (! isBlack (k) && keyRect (k).contains (pt)) return k;
+    // Over the curve: the key under the x position.
+    if (pt.y < (float) kCurveH)
+        for (int k = firstKey; k < firstKey + kShown; ++k)
+            if (pt.x >= keyRect (k).getX() && pt.x < keyRect (k).getRight() && ! isBlack (k)) return k;
+    return -1;
+}
+
+void KeyEditorStrip::paint (juce::Graphics& g)
+{
+    const float ww = whiteW();
+    // ---- the tuning curve: cents away from 12-tone equal tuning (A4 = 440), clamped to +-100 c ----------
+    const auto curve = juce::Rectangle<float> (0, 0, (float) getWidth(), (float) kCurveH - 4.0f);
+    g.setColour (th::boxFill());
+    g.fillRect (curve);
+    g.setColour (th::grid());
+    g.drawHorizontalLine ((int) curve.getCentreY(), 0.0f, curve.getRight());
+    g.setColour (th::dim());
+    g.setFont (th::sans (10.0f));
+    g.drawText ("+100 c", 4, 1, 50, 12, juce::Justification::centredLeft);
+    g.drawText ("-100 c", 4, (int) curve.getBottom() - 13, 50, 12, juce::Justification::centredLeft);
+    for (int k = firstKey; k < firstKey + kShown; ++k)
+    {
+        const float hz = shownHz[(size_t) k];
+        const auto kr = keyRect (k);
+        const float cx = kr.getCentreX();
+        if (hz <= 0.0f)
+        {
+            g.setColour (th::mix (0.3f));
+            g.drawText ("x", juce::Rectangle<float> (cx - 5, curve.getCentreY() - 6, 10, 12), juce::Justification::centred);
+            continue;
+        }
+        const double et = 440.0 * std::pow (2.0, (k - 69) / 12.0);
+        const double c = 1200.0 * std::log2 (hz / et);
+        const float yc = curve.getCentreY() - (float) std::clamp (c / 100.0, -1.0, 1.0) * (curve.getHeight() * 0.5f - 3.0f);
+        const bool clipped = std::abs (c) > 100.0;
+        g.setColour (shownExact[(size_t) k] ? th::modified : (k == selected ? kIvory : th::mix (clipped ? 0.45f : 0.75f)));
+        const float d = k == selected ? 6.0f : 4.0f;
+        g.fillEllipse (cx - d * 0.5f, yc - d * 0.5f, d, d);
+    }
+    // ---- keys -----------------------------------------------------------------------------------------
+    for (int pass = 0; pass < 2; ++pass)
+        for (int k = firstKey; k < firstKey + kShown; ++k)
+        {
+            if (isBlack (k) != (pass == 1)) continue;
+            const auto r = keyRect (k);
+            const bool unmapped = shownHz[(size_t) k] <= 0.0f;
+            auto col = isBlack (k) ? th::mix (0.12f) : th::mix (0.78f);
+            if (unmapped) col = isBlack (k) ? th::mix (0.06f) : th::mix (0.3f);
+            col = col.interpolatedWith (kIvory, 0.85f * light[(size_t) k]);
+            if (! isBlack (k) && light[(size_t) k] > 0.0f) col = col.interpolatedWith (kIvory.darker (0.35f), 0.7f * light[(size_t) k]);
+            g.setColour (col);
+            g.fillRect (r);
+            g.setColour (th::bg);
+            g.drawRect (r, 1.0f);
+            if (shownExact[(size_t) k])
+            {
+                g.setColour (th::modified);
+                g.fillRect (r.withTop (r.getBottom() - 6.0f).reduced (2.0f, 0.0f));
+            }
+            if (k == selected)
+            {
+                g.setColour (th::modified.withAlpha (0.95f));
+                g.drawRect (r.reduced (1.0f), 2.0f);
+            }
+            if (k % 12 == 0 && ! isBlack (k))
+            {
+                g.setColour (th::bg.withAlpha (0.8f));
+                g.setFont (th::sans (10.0f));
+                g.drawText ("C" + juce::String (k / 12 - 1), r.withTop (r.getBottom() - 20.0f).toNearestInt(), juce::Justification::centred);
+            }
+        }
+    juce::ignoreUnused (ww);
+}
+
+void KeyEditorStrip::mouseDown (const juce::MouseEvent& e)
+{
+    const int k = keyAt (e.position);
+    if (k < 0) return;
+    selected = k;
+    if (onSelect) onSelect (k);
+    if (e.position.y >= (float) kCurveH && ! e.mods.isRightButtonDown())
+    {
+        const float vel = juce::jlimit (0.2f, 1.0f, 0.3f + 0.7f * (e.position.y - (float) kCurveH) / (float) (getHeight() - kCurveH));
+        downKey = k;
+        proc.uiKeys.noteOn (1, k, vel);
+    }
+    repaint();
+}
+void KeyEditorStrip::mouseUp (const juce::MouseEvent&)
+{
+    if (downKey >= 0) proc.uiKeys.noteOff (1, downKey, 0.0f);
+    downKey = -1;
+}
+void KeyEditorStrip::mouseMove (const juce::MouseEvent& e)
+{
+    const int k = keyAt (e.position);
+    if (k < 0) { setTooltip ({}); return; }
+    const float hz = shownHz[(size_t) k];
+    juce::String t = keyName (k) + " (key " + juce::String (k) + "): ";
+    if (hz <= 0.0f) t << "not mapped (plays nothing)";
+    else t << juce::String (hz, 3) << " Hz" << (shownExact[(size_t) k] ? " (hand-set)" : "");
+    setTooltip (t);
+}
+void KeyEditorStrip::mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w)
+{
+    const int step = (w.deltaY + w.deltaX) > 0 ? -12 : 12;
+    firstKey = std::clamp (firstKey + step, 0, 128 - kShown);
+    // Keep the first key a white key.
+    while (isBlack (firstKey) && firstKey > 0) --firstKey;
+    repaint();
+}
+void KeyEditorStrip::timerCallback()
+{
+    bool changed = false;
+    for (int k = 0; k < 128; ++k)
+    {
+        const uint32_t hits = proc.uiKeyHits[(size_t) k].load (std::memory_order_relaxed);
+        const bool struck = hits != hitsSeen[(size_t) k];
+        hitsSeen[(size_t) k] = hits;
+        float& l = light[(size_t) k];
+        const float nl = (proc.uiKeyDown[(size_t) k].load() || struck) ? 1.0f : (l < 0.01f ? 0.0f : l * 0.85f);
+        if (std::abs (nl - l) > 0.002f || (nl <= 0.0f && l > 0.0f)) { l = nl; changed = true; }
+        const float hz = proc.uiHz[(size_t) k].load();
+        const bool ex = proc.uiExact[(size_t) k].load();
+        if (std::abs (hz - shownHz[(size_t) k]) > 1e-4f || ex != shownExact[(size_t) k]) { shownHz[(size_t) k] = hz; shownExact[(size_t) k] = ex; changed = true; }
+    }
+    if (changed) repaint();
+}
+
+// ==== editor ================================================================================================
+IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p), strip (p)
+{
+    // HAMMER
+    addKnob (ids::hardness, "HARDNESS", 0,
+             "HARDNESS - the felt of the hammers. Low = soft, dark, round (an old, well-played felt). High = hard and bright "
+             "(a freshly voiced concert grand / pop piano). Also changes held notes.");
+    addKnob (ids::dynamics, "DYNAMICS", 0,
+             "DYNAMICS - how much louder a hard key press is than a soft one (12 to 42 dB). Loud notes are also brighter, like "
+             "a real hammer that squashes its felt. Low = even, compressed playing; high = a wide, expressive range.");
+    addKnob (ids::strike, "STRIKE", 0,
+             "STRIKE - where the hammer hits the string. Low = very close to the end (thin, nasal, hollow). Middle = a real piano "
+             "(about 1/8 of the string). High = towards the middle (full, round, missing some overtones).");
+    addKnob (ids::knock, "KNOCK", 0,
+             "KNOCK - the thump of the key and hammer through the wooden body at every strike. Real pianos have it, most "
+             "clearly in the treble. 0 = pure strings.");
+    // STRINGS
+    addKnob (ids::sustain, "SUSTAIN", 1,
+             "SUSTAIN - how long the strings ring while the key / pedal is held (bass rings much longer than treble, like on a "
+             "real piano). Changes ringing notes.");
+    addKnob (ids::damper, "DAMPER", 1,
+             "DAMPER - how fast the felt dampers stop a note when you let go of the key. Low = slow, soft release; high = fast "
+             "stop. The top ~1.5 octaves have no dampers, like a real piano: they always ring out.");
+    addKnob (ids::unison, "UNISON", 1,
+             "UNISON - most piano keys have 2 or 3 strings tuned almost (not exactly) together. That gives the slow beating and "
+             "the long second 'aftersound'. 0 = perfectly in tune (static), 35 = concert piano, 100 = honky-tonk.");
+    addKnob (ids::stiffness, "STIFFNESS", 1,
+             "STIFFNESS - piano strings are stiff, so their overtones sit a little sharp (inharmonic) - that IS the piano sound. "
+             "100 % = real piano. 0 % = perfectly harmonic (organ-like strings). 200..1000 % = metallic, bell and gamelan pianos.");
+    addKnob (ids::stretch, "STRETCH", 1,
+             "STRETCH - piano tuners stretch the octaves (treble a bit sharp, bass a bit flat) to match the stiff strings. "
+             "0 = exactly the tuning's frequencies. 60 = a typical concert tuning. Keys you set by hand are never stretched.");
+    addKnob (ids::resonance, "RESONANCE", 1,
+             "RESONANCE - the other strings ring along (sympathetic resonance). With the sustain pedal down all strings are free "
+             "and the sound blooms; without it only held keys and the top octaves resonate. Follows your tuning (also microtonal).");
+    // CHARACTER
+    addKnob (ids::life, "LIFE", 2,
+             "LIFE - no two strikes are the same: every note gets slightly different loudness, hammer contact, strike point, "
+             "overtone balance, string coupling and timing (up to ~3 ms). 0 = machine-identical repeats.");
+    addKnob (ids::age, "AGE", 2,
+             "AGE - the instrument's own fixed unevenness: some keys slightly out of tune, unevenly voiced hammers, wider unisons, "
+             "shorter sustain. 0 = brand-new and perfect, 100 = a tired old upright in a bar.");
+    addKnob (ids::seed, "PIANO #", 2,
+             "PIANO # - which piano: every number is a different instrument (its uneven keys, its soundboard's response). "
+             "Only audible with AGE / BODY above 0.");
+    addKnob (ids::body, "BODY", 2,
+             "BODY - the wooden soundboard: its uneven frequency response and a short woody diffusion around the strings. "
+             "0 = bare strings, high = a big warm wooden body.");
+    addKnob (ids::mechanics, "MECHANICS", 2,
+             "MECHANICS - the piano's other noises: dampers landing on the strings when you release a key, the sustain pedal's "
+             "rush (dampers lifting) and thump. 0 = silent mechanics.");
+    // OUTPUT
+    addKnob (ids::tone, "TONE", 3,
+             "TONE - like the piano's lid: left = closed / dark, right = open / bright. Middle = neutral.");
+    addKnob (ids::width, "WIDTH", 3,
+             "WIDTH - stereo. Positive = the player's view (bass left, treble right), negative = the audience's view (flipped). "
+             "0 = mono.");
+    addKnob (ids::comp, "COMPRESS", 3,
+             "COMPRESSION - evens out loud and soft notes (glue for pop / mix use). 0 = off (natural dynamics).");
+    addKnob (ids::reverb, "REVERB", 3, "REVERB - how much room sound. 0 = dry.");
+    addKnob (ids::room, "ROOM", 3, "ROOM - the room's size: small studio (0) to concert hall (100).");
+    addKnob (ids::volume, "VOLUME", 3, "VOLUME - output level in dB. A safety limiter keeps the output below -1 dBFS.");
+
+    // TUNING
+    modeBox.addItemList ({ "Equal steps", "Scala file (.scl + .kbm)", ".tun file" }, 1);
+    modeBox.setLookAndFeel (&look);
+    addAndMakeVisible (modeBox);
+    modeAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, ids::tuneMode, modeBox);
+    addField (ids::edoSteps, "STEPS",
+              "STEPS (Equal mode) - how many equal steps per period. 12 = normal piano. Try 19, 22, 24 (quarter tones), 31, 53...");
+    addField (ids::period, "PERIOD",
+              "PERIOD (Equal mode) - the interval that the steps divide, in cents. 1200 = octave. 1901.96 = tritave (3/1, "
+              "Bohlen-Pierce with 13 steps).");
+    addField (ids::refKey, "REF KEY",
+              "REFERENCE KEY - the MIDI key that plays the reference frequency (69 = A4). In Scala mode without a .kbm, the "
+              "scale's first note sits on this key.");
+    addField (ids::refHz, "REF HZ", "REFERENCE HZ - the frequency of the reference key (440 = concert A).");
+    addField (ids::bendRange, "BEND", "BEND - pitch wheel range in semitones (0 = wheel off).");
+    for (auto* b : { &loadBtn, &clearFilesBtn, &resetKeyBtn, &resetAllBtn, &followBtn, &minus10, &minus1, &plus1, &plus10 })
+        addAndMakeVisible (*b);
+    loadBtn.onClick = [this] { chooseFile(); };
+    clearFilesBtn.onClick = [this] { proc.clearTuningFiles(); fileMessage = "Files cleared."; repaint(); };
+    resetKeyBtn.onClick = [this] { proc.setKeyHz (selectedKey, 0.0); refreshKeyPanel(); };
+    resetAllBtn.onClick = [this] { proc.clearAllKeys(); refreshKeyPanel(); };
+    followBtn.onClick = [this] { follow = ! follow; followBtn.setActive (follow); };
+    followBtn.setActive (follow);
+    minus10.onClick = [this] { nudgeKey (-10.0); };
+    minus1.onClick = [this] { nudgeKey (-1.0); };
+    plus1.onClick = [this] { nudgeKey (1.0); };
+    plus10.onClick = [this] { nudgeKey (10.0); };
+
+    hzEdit.setLookAndFeel (&look);
+    hzEdit.setFont (th::mono (14.0f));
+    hzEdit.setJustification (juce::Justification::centredLeft);
+    hzEdit.setSelectAllWhenFocused (true);
+    hzEdit.onReturnKey = [this] { applyKeyText(); };
+    hzEdit.onFocusLost = [this] { applyKeyText(); };
+    addAndMakeVisible (hzEdit);
+
+    strip.onSelect = [this] (int k) { selectKey (k); };
+    addAndMakeVisible (strip);
+    selectKey (60);
+
+    helpText = kIntro;
+    addMouseListener (this, true);
+    setSize (kW, kH);
+    startTimerHz (20);
+}
+
+IvoryEditor::~IvoryEditor()
+{
+    removeMouseListener (this);
+    for (auto& k : knobs) k->slider->setLookAndFeel (nullptr);
+    for (auto& f : fields) f->slider->setLookAndFeel (nullptr);
+    modeBox.setLookAndFeel (nullptr);
+    hzEdit.setLookAndFeel (nullptr);
+}
+
+void IvoryEditor::addKnob (const char* id, const char* title, int group, const char* help)
+{
+    auto k = std::make_unique<Knob>();
+    k->id = id; k->title = title; k->group = group; k->help = help;
+    k->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+    k->slider->setLookAndFeel (&look);
+    k->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, kKnobW, 18);
+    k->slider->setMouseDragSensitivity (220);
+    addAndMakeVisible (*k->slider);
+    k->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, *k->slider);
+    if (auto* prm = proc.apvts.getParameter (id))
+        k->slider->setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
+    const juce::String kid = id;
+    k->slider->textFromValueFunction = [kid] (double v)
+    {
+        if (kid == ids::volume) return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB";
+        if (kid == ids::seed) return "#" + juce::String (juce::roundToInt (v));
+        if (kid == ids::tone) { const int t = juce::roundToInt (v); return t < 0 ? "dark " + juce::String (-t) : (t > 0 ? "bright " + juce::String (t) : juce::String ("neutral")); }
+        if (kid == ids::width) { const int t = juce::roundToInt (v); return t < 0 ? "audience " + juce::String (-t) : (t > 0 ? "player " + juce::String (t) : juce::String ("mono")); }
+        return juce::String (juce::roundToInt (v)) + " %";
+    };
+    k->slider->valueFromTextFunction = [kid] (const juce::String& t)
+    {
+        const double v = t.retainCharacters ("-0123456789.").getDoubleValue();
+        if (t.containsIgnoreCase ("dark") || t.containsIgnoreCase ("audience")) return -std::abs (v);
+        return v;
+    };
+    k->slider->updateText();
+    knobs.push_back (std::move (k));
+}
+
+void IvoryEditor::addField (const char* id, const char* title, const char* help)
+{
+    auto f = std::make_unique<Field>();
+    f->id = id; f->title = title; f->help = help;
+    f->slider = std::make_unique<juce::Slider> (juce::Slider::LinearBar, juce::Slider::TextBoxRight);
+    f->slider->setLookAndFeel (&look);
+    addAndMakeVisible (*f->slider);
+    f->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, *f->slider);
+    if (auto* prm = proc.apvts.getParameter (id))
+        f->slider->setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
+    const juce::String fid = id;
+    f->slider->textFromValueFunction = [fid] (double v)
+    {
+        if (fid == ids::refKey) return juce::String (juce::roundToInt (v)) + "  (" + keyName (juce::roundToInt (v)) + ")";
+        if (fid == ids::refHz) return juce::String (v, 3) + " Hz";
+        if (fid == ids::period) return juce::String (v, 2) + " c";
+        if (fid == ids::bendRange) return juce::String (v, 2) + " st";
+        return juce::String (juce::roundToInt (v));
+    };
+    f->slider->valueFromTextFunction = [] (const juce::String& t) { return t.retainCharacters ("-0123456789.").getDoubleValue(); };
+    f->slider->updateText();
+    fields.push_back (std::move (f));
+}
+
+// ---- key editor ---------------------------------------------------------------------------------------------
+void IvoryEditor::selectKey (int key)
+{
+    selectedKey = std::clamp (key, 0, 127);
+    strip.selected = selectedKey;
+    if (selectedKey < strip.firstKey || selectedKey >= strip.firstKey + KeyEditorStrip::kShown)
+    {
+        strip.firstKey = std::clamp ((selectedKey / 12) * 12 - 36, 0, 128 - KeyEditorStrip::kShown);
+    }
+    refreshKeyPanel();
+    strip.repaint();
+}
+
+void IvoryEditor::refreshKeyPanel()
+{
+    if (! hzEdit.hasKeyboardFocus (true))
+    {
+        const float hz = proc.uiHz[(size_t) selectedKey].load();
+        hzEdit.setText (hz > 0.0f ? juce::String (hz, 4) : juce::String ("unmapped"), false);
+    }
+    resetKeyBtn.setActive (proc.keyOverride (selectedKey) > 0.0);
+    repaint (0, kKeyPanelY - 4, kW, 40);
+}
+
+void IvoryEditor::applyKeyText()
+{
+    // Accepts: "300" or "300 Hz" (frequency), "+15c" / "-20 c" (cents from the current value), "3/2" (ratio to the
+    // reference Hz), "" or "auto" (back to the tuning).
+    auto t = hzEdit.getText().trim().toLowerCase();
+    const float cur = proc.uiHz[(size_t) selectedKey].load();
+    double hz = -1.0;
+    if (t.isEmpty() || t == "auto" || t == "reset") hz = 0.0;
+    else if (t.endsWithChar ('c') || t.contains ("cent"))
+    {
+        const double c = t.retainCharacters ("-+0123456789.").getDoubleValue();
+        if (cur > 0.0f) hz = cur * std::pow (2.0, c / 1200.0);
+    }
+    else if (t.containsChar ('/'))
+    {
+        const double a = t.upToFirstOccurrenceOf ("/", false, false).getDoubleValue();
+        const double b = t.fromFirstOccurrenceOf ("/", false, false).getDoubleValue();
+        if (a > 0.0 && b > 0.0) hz = proc.value (ids::refHz) * a / b;
+    }
+    else
+    {
+        const double v = t.retainCharacters ("0123456789.").getDoubleValue();
+        if (v > 0.0) hz = v;
+    }
+    if (hz < 0.0) { fileMessage = "Could not read that (type Hz like 300, cents like +15c, or a ratio like 3/2)."; refreshKeyPanel(); return; }
+    if (hz > 0.0 && cur > 0.0f && std::abs (hz - cur) < 1e-4 && proc.keyOverride (selectedKey) <= 0.0) { refreshKeyPanel(); return; }
+    proc.setKeyHz (selectedKey, hz);
+    fileMessage.clear();
+    juce::Timer::callAfterDelay (60, [safe = juce::Component::SafePointer<IvoryEditor> (this)] { if (safe != nullptr) safe->refreshKeyPanel(); });
+}
+
+void IvoryEditor::nudgeKey (double c)
+{
+    const float cur = proc.uiHz[(size_t) selectedKey].load();
+    if (cur <= 0.0f) return;
+    proc.setKeyHz (selectedKey, cur * std::pow (2.0, c / 1200.0));
+    juce::Timer::callAfterDelay (60, [safe = juce::Component::SafePointer<IvoryEditor> (this)] { if (safe != nullptr) safe->refreshKeyPanel(); });
+}
+
+void IvoryEditor::chooseFile()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Load a tuning (.scl scale, .kbm keyboard mapping, .tun)", juce::File(), "*.scl;*.kbm;*.tun");
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [safe = juce::Component::SafePointer<IvoryEditor> (this)] (const juce::FileChooser& fc)
+                          {
+                              if (safe == nullptr) return;
+                              const auto f = fc.getResult();
+                              if (f == juce::File()) return;
+                              const auto err = safe->proc.loadTuningFile (f);
+                              safe->fileMessage = err.isEmpty() ? "Loaded " + f.getFileName() : err;
+                              safe->repaint();
+                          });
+}
+
+// ---- paint / layout -----------------------------------------------------------------------------------------
+void IvoryEditor::paint (juce::Graphics& g)
+{
+    g.fillAll (th::bg);
+    g.setColour (kIvory);
+    g.setFont (th::sans (36.0f, true).withExtraKerningFactor (0.14f));
+    g.drawText ("IVORY", 22, 10, 200, 44, juce::Justification::centredLeft);
+    g.setColour (th::dim());
+    g.setFont (th::sans (14.0f));
+    g.drawText ("lifelike microtonal piano", 170, 24, 260, 22, juce::Justification::centredLeft);
+    g.setFont (th::mono (12.0f));
+    juce::String status = juce::String ("v") + ivory::kVersion + th::dot() + "build " + PVST_BUILD_NUMBER + th::dot() + PVST_GIT_HASH;
+    g.drawText (status, kW - 430, 10, 410, 18, juce::Justification::centredRight);
+    juce::String live = juce::String (proc.uiVoices.load()) + " notes ringing" + th::dot() + "pedal "
+                      + juce::String (juce::roundToInt (proc.uiPedal.load() * 100.0f)) + " %";
+    g.drawText (live, kW - 430, 30, 410, 18, juce::Justification::centredRight);
+    g.setColour (th::frame());
+    g.drawHorizontalLine (60, 16.0f, (float) kW - 16.0f);
+
+    // Group frames.
+    for (int grp = 0; grp < 4; ++grp)
+    {
+        juce::Rectangle<int> box;
+        for (auto& k : knobs)
+            if (k->group == grp)
+                box = box.isEmpty() ? k->slider->getBounds() : box.getUnion (k->slider->getBounds());
+        box = box.withTop (box.getY() - 40).withBottom (box.getBottom() + 6).expanded (8, 0);
+        th::drawSection (g, box, kGroupNames[grp]);
+    }
+    for (auto& k : knobs)
+    {
+        const auto b = k->slider->getBounds();
+        g.setColour (th::text());
+        g.setFont (th::sans (11.5f, true).withExtraKerningFactor (0.12f));
+        g.drawText (k->title, b.getX() - 4, b.getY() - 17, b.getWidth() + 8, 16, juce::Justification::centred);
+    }
+
+    // Tuning panel.
+    const auto tune = juce::Rectangle<int> (kTuneX, kRowY1, kW - 16 - kTuneX, kRowY2 + kRowH - kRowY1 - 8);
+    th::drawSection (g, tune, "TUNING");
+    for (auto& f : fields)
+    {
+        const auto b = f->slider->getBounds();
+        g.setColour (th::dim());
+        g.setFont (th::sans (11.0f).withExtraKerningFactor (0.1f));
+        g.drawText (f->title, kTuneX + 10, b.getY(), 70, b.getHeight(), juce::Justification::centredLeft);
+    }
+    {
+        const int mode = (int) proc.value (ids::tuneMode);
+        g.setColour (th::dim());
+        g.setFont (th::sans (11.0f).withExtraKerningFactor (0.1f));
+        g.drawText ("MODE", kTuneX + 10, modeBox.getY(), 70, modeBox.getHeight(), juce::Justification::centredLeft);
+        auto r = juce::Rectangle<int> (kTuneX + 10, clearFilesBtn.getBottom() + 6, tune.getWidth() - 20, 52);
+        g.setFont (th::sans (12.0f));
+        auto line = [&] (const juce::String& s, bool on) { g.setColour (on ? th::text() : th::dim()); g.drawFittedText (s, r.removeFromTop (17), juce::Justification::centredLeft, 1); };
+        const auto scl = proc.sclName(), kbm = proc.kbmName(), tun = proc.tunName();
+        line ("scale: " + (scl.isEmpty() ? juce::String ("none") : scl + "  " + proc.sclDescription()), mode == ScalaFile);
+        line ("mapping: " + (kbm.isEmpty() ? juce::String ("none (scale starts on REF KEY)") : kbm), mode == ScalaFile);
+        line (".tun: " + (tun.isEmpty() ? juce::String ("none") : tun), mode == TunFile);
+        if (fileMessage.isNotEmpty())
+        {
+            g.setColour (th::modified);
+            g.drawFittedText (fileMessage, juce::Rectangle<int> (kTuneX + 10, r.getY(), tune.getWidth() - 20, 16), juce::Justification::centredLeft, 1);
+        }
+    }
+
+    // Key editor panel.
+    const auto keyBox = juce::Rectangle<int> (16, kKeyPanelY - 26, kW - 32, strip.getBottom() - kKeyPanelY + 34);
+    th::drawSection (g, keyBox, "KEY EDITOR  -  click a key (or play it with FOLLOW MIDI on), then type its frequency");
+    {
+        const float hz = proc.uiHz[(size_t) selectedKey].load();
+        g.setColour (kIvory);
+        g.setFont (th::sans (16.0f, true));
+        g.drawText (keyName (selectedKey) + "  (key " + juce::String (selectedKey) + ")", 28, kKeyPanelY, 150, 26, juce::Justification::centredLeft);
+        g.setColour (th::dim());
+        g.setFont (th::sans (12.0f));
+        g.drawText ("Hz", hzEdit.getRight() + 4, kKeyPanelY, 24, 26, juce::Justification::centredLeft);
+        juce::String cinfo;
+        if (hz > 0.0f)
+        {
+            const double et = 440.0 * std::pow (2.0, (selectedKey - 69) / 12.0);
+            const double c = 1200.0 * std::log2 (hz / et);
+            cinfo << (c >= 0 ? "+" : "") << juce::String (c, 2) << " c vs 12-TET";
+            if (selectedKey > 0 && proc.uiHz[(size_t) selectedKey - 1].load() > 0.0f)
+                cinfo << th::dot() << "key below +" << juce::String (1200.0 * std::log2 (hz / proc.uiHz[(size_t) selectedKey - 1].load()), 2) << " c";
+        }
+        else cinfo = "this key is not mapped by the tuning (plays nothing) - type a frequency to give it one";
+        g.drawText (cinfo, plus10.getRight() + 12, kKeyPanelY, resetKeyBtn.getX() - plus10.getRight() - 16, 26, juce::Justification::centredLeft);
+    }
+
+    // Help line.
+    auto help = juce::Rectangle<int> (16, kH - 52, kW - 32, 40);
+    g.setColour (th::frame());
+    g.drawRect (help, 1);
+    g.setColour (th::text());
+    g.setFont (th::sans (13.0f));
+    g.drawFittedText (helpText, help.reduced (10, 3), juce::Justification::centredLeft, 2);
+}
+
+void IvoryEditor::resized()
+{
+    // Knob rows: HAMMER (4) + STRINGS (6) on row 1; CHARACTER (5) + OUTPUT (6) on row 2.
+    int x1 = 30, x2 = 30;
+    int lastGroup = -1;
+    for (auto& k : knobs)
+    {
+        const bool row1 = k->group <= 1;
+        int& x = row1 ? x1 : x2;
+        if (k->group != lastGroup && (k->group == 1 || k->group == 3)) x += 26; // gap between frames
+        lastGroup = k->group;
+        k->slider->setBounds (x, (row1 ? kRowY1 : kRowY2) + 46, kKnobW, kKnobH);
+        x += kKnobW;
+    }
+    // Tuning panel.
+    int y = kRowY1 + 30;
+    const int fx = kTuneX + 82, fw = kW - 16 - 10 - fx;
+    modeBox.setBounds (fx, y, fw, 24);
+    y += 32;
+    for (auto& f : fields)
+    {
+        f->slider->setBounds (fx, y, fw, 24);
+        y += 30;
+    }
+    loadBtn.setBounds (kTuneX + 10, y + 4, 180, 26);
+    clearFilesBtn.setBounds (loadBtn.getRight() + 8, y + 4, kW - 16 - 10 - loadBtn.getRight() - 8, 26);
+
+    // Key editor.
+    hzEdit.setBounds (180, kKeyPanelY + 1, 110, 24);
+    minus10.setBounds (hzEdit.getRight() + 32, kKeyPanelY + 1, 52, 24);
+    minus1.setBounds (minus10.getRight() + 4, kKeyPanelY + 1, 46, 24);
+    plus1.setBounds (minus1.getRight() + 4, kKeyPanelY + 1, 46, 24);
+    plus10.setBounds (plus1.getRight() + 4, kKeyPanelY + 1, 52, 24);
+    followBtn.setBounds (kW - 28 - 110, kKeyPanelY + 1, 110, 24);
+    resetAllBtn.setBounds (followBtn.getX() - 8 - 122, kKeyPanelY + 1, 122, 24);
+    resetKeyBtn.setBounds (resetAllBtn.getX() - 8 - 92, kKeyPanelY + 1, 92, 24);
+    strip.setBounds (26, kKeyPanelY + 34, kW - 52, kH - 64 - (kKeyPanelY + 34));
+}
+
+void IvoryEditor::timerCallback()
+{
+    // FOLLOW MIDI: the key editor selects the last key played.
+    const int lk = proc.lastKey.load();
+    if (follow && lk >= 0 && lk != lastSeenMidiKey && ! hzEdit.hasKeyboardFocus (true))
+        selectKey (lk);
+    lastSeenMidiKey = lk;
+    // The selected key's frequency may change (tuning knobs / files): keep the box current.
+    const float hz = proc.uiHz[(size_t) selectedKey].load();
+    if (std::abs (hz - lastHz) > 1e-4f) { lastHz = hz; refreshKeyPanel(); repaint (kTuneX, kRowY1, kW - kTuneX, kRowH * 2); }
+    repaint (kW - 440, 28, 430, 22);
+}
+
+juce::String IvoryEditor::helpFor (juce::Component* c) const
+{
+    for (auto& k : knobs) if (c == k->slider.get() || k->slider->isParentOf (c)) return k->help;
+    for (auto& f : fields) if (c == f->slider.get() || f->slider->isParentOf (c)) return f->help;
+    if (c == &modeBox || modeBox.isParentOf (c))
+        return "MODE - Equal steps: N equal steps per period (normal piano = 12 per 1200 c). Scala file: a loaded .scl scale "
+               "(+ optional .kbm mapping). .tun file: one exact frequency per key. Hand-set keys (key editor) always win.";
+    if (c == &loadBtn) return "LOAD - a .scl (scale), .kbm (which key plays which scale note + reference) or .tun (frequency per key) file. "
+                              "Thousands of free .scl scales: the Scala archive (huygens-fokker.org).";
+    if (c == &clearFilesBtn) return "CLEAR FILES - forget the loaded .scl / .kbm / .tun and go back to Equal steps.";
+    if (c == &hzEdit) return "FREQUENCY of the selected key. Type Hz (300), cents from now (+15c, -3.5c), a ratio to REF HZ (3/2), "
+                             "or 'auto' to go back to the tuning. Enter = apply. The note glides there even while it rings.";
+    if (c == &minus10 || c == &minus1 || c == &plus1 || c == &plus10) return "Nudge the selected key by cents (tune it by ear while it rings).";
+    if (c == &resetKeyBtn) return "RESET KEY - the selected key goes back to what the tuning says.";
+    if (c == &resetAllBtn) return "RESET ALL KEYS - remove every hand-set key frequency.";
+    if (c == &followBtn) return "FOLLOW MIDI - when lit, the key editor jumps to every key you play on your MIDI keyboard / piano roll.";
+    if (c == &strip || strip.isParentOf (c))
+        return "KEYBOARD - click a key to select (and hear) it. The dots above show how far each key is from normal 12-tone "
+               "tuning (+-100 c). Orange = hand-set. Mouse wheel = scroll octaves (all 128 MIDI keys).";
+    return kIntro;
+}
+
+void IvoryEditor::mouseMove (const juce::MouseEvent& e)
+{
+    const auto wanted = helpFor (e.eventComponent);
+    if (wanted != helpText)
+    {
+        helpText = wanted;
+        repaint (0, kH - 56, kW, 56);
+    }
+}

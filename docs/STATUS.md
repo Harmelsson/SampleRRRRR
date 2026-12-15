@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-15 (NEW: Vortex v0.1.0, circular frequency field)_
+_Last updated: 2026-12-15 (NEW: Ivory v0.1.0 lifelike microtonal piano; Vortex v0.1.0 circular frequency field)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
@@ -20,6 +20,24 @@ project files `vortex/demos/`. Not tested by ear / in FL.
 4. SPIN 1-3 Hz on a held hole: warble. Drag the center towards a region + CRUSH / DISSOLVE.
 5. WHIRL 50 (wobble) vs 100 (tornado, sounds jump left / right). Back to 0: everything returns.
 6. Which of these sounds are keepers, which to kill? Ideas for v0.2 in IDEAS.md (V4-V8).
+
+## Ivory v0.1.0 (NEW: lifelike microtonal piano) — waiting for the user's ears (2026-12-15)
+`plugins/Ivory/` (instrument, "Partial", code `Ivry`). Manual: `plugins/Ivory/MANUAL.md`; research notes: `plugins/Ivory/README.md`.
+Modal string model (no samples): inharmonic partials (B per register), prompt + aftersound with detuned unisons, felt hammer
+(velocity = louder + brighter), strike point, phantom partials, ff pitch glide, dampers (none in the top 1.5 octaves),
+sustain (half-pedal) / sostenuto / soft pedal, 128 sympathetic strings tuned to the current tuning, knock + mechanical noises,
+soundboard, tone, compressor, reverb. LIFE = every strike different; AGE + PIANO # = fixed per-key unevenness.
+Tuning: Equal steps (N per period, ref key/Hz), Scala .scl + .kbm, .tun, and a KEY EDITOR to type any Hz on any key
+(follows the last MIDI key). Everything live on ringing notes. 44 headless checks (pitch exact to 0.2 c, 19-EDO, JI, .kbm
+unmapped keys, live retune, dampers, Life 0 identical / Life 60 different, levels, state). CPU (Linux): 40 notes with pedal ~23 %.
+Demos: project files `ivory/demos/` (piece default / 19-EDO / just / old upright / bells / soft felt, Life 0 vs 70, pedal bloom).
+### What to listen for (Ivory v0.1.0)
+1. Play a melody + chords: does it sound like a piano? What sounds fake first (attack, decay, bass, treble)?
+2. Repeat one key: LIFE 0 = identical, LIFE 50 = alive. Too much / too little variation?
+3. Sustain pedal (and half-pedal if your controller does it), RESONANCE up: bloom after staccato chords with pedal.
+4. Release keys high up (above ~F6): they ring on (no dampers, like a real piano).
+5. KEY EDITOR: play a key, type 300 + Enter while holding it: it glides there. Load a .scl (e.g. from Seed), a .tun.
+6. STIFFNESS 300-1000 % (bells), AGE 100 (bar upright), HARDNESS / TONE extremes. Levels OK? (Ivory leaves headroom.)
 
 ## Sane v0.3.0 — merged 2026-12-10, waiting for the user's ears (2026-12-09)
 Built from mockup 3 + the user's v0.1 wishes (the user never gave an explicit verdict on mockup 3; built per the plan).

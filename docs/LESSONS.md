@@ -184,6 +184,13 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - **Linux build in a fresh container:** JUCE needs X11/ALSA/freetype dev packages (see LOG 2026-12-09); keep JUCE's source
   outside the build dir and pass `-DFETCHCONTENT_SOURCE_DIR_JUCE`, or a generator switch (Makefiles → Ninja) forces a re-clone.
 
+## Ivory (piano, 2026-12-15)
+- **Voice allocation with delayed (humanised) note-ons:** a voice whose strike is pending is NOT free, or two notes in the same
+  sample share one voice and one of them vanishes. Count `pending` as taken.
+- **Re-strikes must not inherit the damper state:** a real key lifts its damper before the hammer lands; smoothing the damper off
+  over ~12 ms makes repeated notes start muffled. Lift it instantly on note-on, smooth only the fall.
+- **Modal synth tuning check:** measure the fundamental with a 2^16 FFT + parabolic interpolation on log magnitude: exact to
+  ~0.2 c at C4; partial ratios against `partialRatio(n, B)` catch any stiffness mistake.
 ## Spectral (phase vocoder) effects (Vortex, 2026-12-15)
 - **Identity for free:** keep a phase OFFSET per source bin that accumulates (new freq - true freq) x hop. Neutral settings
   -> offset stays 0 -> output = input exactly; a bin that stops moving keeps its offset (no phase jump).

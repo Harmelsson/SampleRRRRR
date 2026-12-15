@@ -546,6 +546,28 @@ v0.2.0 + manuals) and #6 (Sane v0.3.0). CI had passed on every PR. All three con
 (stale Strand v0.1.0 section dropped), CLAUDE.md took the MANUAL.md rule and added Beef to the `Prtl` list. No code files
 overlapped (no PR touched `shared/` or the top-level build), so each plugin builds as on its PR.
 
+## 2026-12-15 — Ivory v0.1.0: lifelike microtonal piano (new plugin, thread "Build lifelike microtonal piano synth")
+**User (verbatim-ish):** "a piano synth, but as lifelike as possible, so each sound it produces should be a little different,
+just like in a real one. All the typical piano synth knobs: compression, hardness, reverb, etc... do your best to get the most out
+of it based on research. It should also be microtonally tuneable, like Seed: tuning files, and manually attach different
+frequencies to different keys on MIDI."
+**Research used:** Fletcher inharmonicity; Weinreich coupled strings (two-stage decay, beating); Bank et al. 2003 overview (hammer
+p / K per register, loss filter c1 + c3 f^2, soundboard options); Wogram decay times; piano feature lists (half-pedal, damperless
+treble, key-off / damper noises, sympathetic resonance). Notes in `plugins/Ivory/README.md`.
+**Built:** modal engine (complex rotators, 8-lane groups, dead groups skipped), up to 64 partials x (prompt + 1-2 detuned
+aftersound) + phantoms; re-strike adds to the ringing string; per-strike LIFE randoms (velocity, contact time, strike point,
+partial levels, coupling, timing <= 3 ms); per-key AGE (detune, voicing, level, decay) from PIANO #; soundboard (radiation
+high-pass, per-instrument uneven response, 10 body resonances for knock/noises, tiny FDN); 128 comb "strings" for sympathetic
+resonance tuned from the live tuning table; tilt EQ, compressor, 8-line FDN room. Tuning: Equal / .scl (+.kbm incl. 'x') / .tun
+([Tuning] + [Exact Tuning]) / per-key overrides (state property `keyHz`), handed to the audio thread by try-lock copy.
+Editor: 4 knob groups, tuning panel, key editor (keyboard over 128 keys, cents curve vs 12-TET, Hz box: Hz / +c / ratio / auto,
+nudge buttons, follow MIDI). Manual `plugins/Ivory/MANUAL.md`.
+**Failed / fixed on the way:** (1) two note-ons in the same sample got the same voice (allocation ignored voices whose strike was
+still pending from the timing jitter) -> pending counts as taken. (2) A re-strike right after a release started damped: the
+damper smoothing took 12 ms to lift -> the key lifts its damper instantly on note-on (as in a real action). (3) Half pedal damped
+almost like no pedal (linear) -> damping ~ (1-lift)^2.5. (4) Levels were low (mf piece -35 dB RMS) -> +2 dB and DYNAMICS range
+12..42 dB (was 14..50); ff 5-note chord at -2 dBFS.
+**Verified (Linux):** 44 checks pass, VST3 target compiles, editor snapshot checked. **Not verified:** by ear, FL Studio.
 ## 2026-12-15 — Vortex v0.1.0 (NEW: circular frequency field) (thread "Build circular frequency field plugin")
 **User (verbatim-ish, voice + a Paint sketch):** a circle like a clock, frequency range on the edge (sketch: 0 Hz at 9 o'clock,
 20 kHz at 3 o'clock, ticks at 12 and 6), lines inside moving like a dynamic EQ, "their loudness would go towards the middle
