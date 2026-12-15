@@ -1,6 +1,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <map>
+#include "Presets.h"
 
 using namespace ivory;
 
@@ -12,7 +13,8 @@ IvoryProcessor::IvoryProcessor()
     for (auto& e : uiExact) e.store (false);
     for (auto& h : uiKeyHits) h.store (0);
     for (auto& d : uiKeyDown) d.store (false);
-    rebuildSourceFromState();
+    serviceMessageThread(); // timbre-matched scale + first tuning table
+    startTimerHz (10);
 }
 
 bool IvoryProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -23,10 +25,61 @@ bool IvoryProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 
 void IvoryProcessor::prepareToPlay (double sampleRate, int)
 {
+    sampleRateNow = sampleRate;
     engine.setParams (readParams());
     engine.prepare (sampleRate);
+    rebuildBoard (true);
     safety.prepare (sampleRate);
     tableValid = false;
+}
+
+void IvoryProcessor::rebuildBoard (bool now)
+{
+    const int model = (int) value (ids::model), seed = (int) value (ids::seed);
+    auto& conv = engine.boardConvolver();
+    auto set = conv.build (makeBoardIr (modelSpec (model), seed, sampleRateNow));
+    if (now) conv.setNow (std::move (set));
+    else conv.publish (std::move (set));
+    boardModel = model;
+    boardSeed = seed;
+}
+
+ivory::TuningParams IvoryProcessor::tuningParams() const
+{
+    TuningParams tp;
+    tp.mode = (int) value (ids::tuneMode);
+    tp.edoSteps = (int) value (ids::edoSteps);
+    tp.period = value (ids::period);
+    tp.refKey = (int) value (ids::refKey);
+    tp.refHz = value (ids::refHz);
+    tp.root = (int) value (ids::root);
+    tp.generator = value (ids::generator);
+    tp.harmonic = (int) value (ids::harmonic);
+    tp.layout = (int) value (ids::layout);
+    return tp;
+}
+
+void IvoryProcessor::serviceMessageThread()
+{
+    const int model = (int) value (ids::model), seed = (int) value (ids::seed);
+    if (boardModel >= 0 && (model != boardModel || seed != boardSeed)) rebuildBoard (false);
+    engine.boardConvolver().collectGarbage();
+    // Timbre-matched tuning follows the piano type and stiffness (live: the notes glide to the new scale).
+    const int steps = (int) value (ids::edoSteps);
+    const float stiff = value (ids::stiffness);
+    if (model != timbreModel || steps != timbreSteps || std::abs (stiff - timbreStiff) > 0.05f)
+    {
+        timbreModel = model; timbreSteps = steps; timbreStiff = stiff;
+        computeTimbreScale (modelSpec (model), stiff / 100.0, steps, timbre);
+        rebuildSourceFromState();
+    }
+}
+
+std::vector<double> IvoryProcessor::timbreNotes() const
+{
+    std::vector<double> v;
+    for (int i = 0; i < timbre.timbreCount; ++i) v.push_back (timbre.timbreCents[(size_t) i]);
+    return v;
 }
 
 EngineParams IvoryProcessor::readParams() const
@@ -53,6 +106,9 @@ EngineParams IvoryProcessor::readParams() const
     p.reverb = value (ids::reverb) / 100.0f;
     p.room = value (ids::room) / 100.0f;
     p.volumeDb = value (ids::volume);
+    p.model = (int) value (ids::model);
+    p.release = value (ids::release) / 100.0f;
+    p.warmth = value (ids::warmth) / 100.0f;
     return p;
 }
 
@@ -116,14 +172,8 @@ void IvoryProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
                 tableValid = false;
             }
         }
-        TuningParams tp;
-        tp.mode = (int) value (ids::tuneMode);
-        tp.edoSteps = (int) value (ids::edoSteps);
-        tp.period = value (ids::period);
-        tp.refKey = (int) value (ids::refKey);
-        tp.refHz = value (ids::refHz);
-        if (! tableValid || tp.mode != lastTp.mode || tp.edoSteps != lastTp.edoSteps || tp.refKey != lastTp.refKey
-            || std::abs (tp.period - lastTp.period) > 1e-9 || std::abs (tp.refHz - lastTp.refHz) > 1e-9)
+        const TuningParams tp = tuningParams();
+        if (! tableValid || ! (tp == lastTp))
         {
             std::array<double, 128> hz {};
             std::array<bool, 128> exact {};
@@ -199,14 +249,12 @@ void IvoryProcessor::rebuildSourceFromState()
         const double hz = it.fromFirstOccurrenceOf ("=", false, false).getDoubleValue();
         if (k >= 0 && k < 128 && hz > 0.0) s.overrideHz[(size_t) k] = hz;
     }
+    s.timbreCount = timbre.timbreCount;
+    s.timbreCents = timbre.timbreCents;
+    s.timbrePeriod = timbre.timbrePeriod;
     publishSource (s);
     // Show the table right away, even before audio runs (UI before playback, tests).
-    TuningParams tp;
-    tp.mode = (int) value (ids::tuneMode);
-    tp.edoSteps = (int) value (ids::edoSteps);
-    tp.period = value (ids::period);
-    tp.refKey = (int) value (ids::refKey);
-    tp.refHz = value (ids::refHz);
+    const TuningParams tp = tuningParams();
     std::array<double, 128> hz {};
     buildTable (s, tp, hz);
     for (size_t k = 0; k < 128; ++k) { uiHz[k].store ((float) hz[k]); uiExact[k].store (s.overrideHz[k] > 0.0); }
@@ -301,6 +349,66 @@ void IvoryProcessor::clearAllKeys()
 {
     apvts.state.removeProperty ("keyHz", nullptr);
     rebuildSourceFromState();
+}
+
+// ---- presets -------------------------------------------------------------------------------------------
+juce::File IvoryProcessor::userPresetFolder()
+{
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Partial").getChildFile ("Ivory Presets");
+}
+
+void IvoryProcessor::setSoundValues (const std::map<juce::String, float>& values)
+{
+    // Sound parameters only: the tuning (and hand-set keys) stays, so presets can be browsed in any tuning.
+    for (auto* prm : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+        {
+            const auto id = rp->getParameterID();
+            if (isTuningParam (id)) continue;
+            const auto it = values.find (id);
+            const float plain = it != values.end() ? it->second : rp->convertFrom0to1 (rp->getDefaultValue());
+            rp->setValueNotifyingHost (rp->convertTo0to1 (plain));
+        }
+}
+
+void IvoryProcessor::applyFactoryPreset (int index)
+{
+    const auto& list = factoryPresets();
+    if (index < 0 || index >= (int) list.size()) return;
+    std::map<juce::String, float> v;
+    for (auto& kv : list[(size_t) index].values) v[kv.first] = kv.second;
+    setSoundValues (v);
+    apvts.state.setProperty ("presetName", list[(size_t) index].name, nullptr);
+}
+
+bool IvoryProcessor::saveUserPreset (const juce::File& f)
+{
+    juce::XmlElement x ("IvoryPreset");
+    x.setAttribute ("version", kVersion);
+    for (auto* prm : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+            if (! isTuningParam (rp->getParameterID()))
+            {
+                auto* e = x.createNewChildElement ("PARAM");
+                e->setAttribute ("id", rp->getParameterID());
+                e->setAttribute ("value", rp->convertFrom0to1 (rp->getValue()));
+            }
+    f.getParentDirectory().createDirectory();
+    if (! x.writeTo (f)) return false;
+    apvts.state.setProperty ("presetName", f.getFileNameWithoutExtension(), nullptr);
+    return true;
+}
+
+bool IvoryProcessor::loadUserPreset (const juce::File& f)
+{
+    const auto x = juce::XmlDocument::parse (f);
+    if (x == nullptr || ! x->hasTagName ("IvoryPreset")) return false;
+    std::map<juce::String, float> v;
+    for (auto* e : x->getChildWithTagNameIterator ("PARAM"))
+        v[e->getStringAttribute ("id")] = (float) e->getDoubleAttribute ("value");
+    setSoundValues (v);
+    apvts.state.setProperty ("presetName", f.getFileNameWithoutExtension(), nullptr);
+    return true;
 }
 
 // ---- state ---------------------------------------------------------------------------------------------

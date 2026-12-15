@@ -196,3 +196,13 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   -> offset stays 0 -> output = input exactly; a bin that stops moving keeps its offset (no phase jump).
 - **Test the engine without the safety stage** for exactness: the DC blocker changes anything with sub-5 Hz content.
 - **Geometry tests:** "is X near the ray" must use the whole segment, not the tip: loud bins have tips near the center.
+
+## Ivory v0.2 (2026-12-15)
+- **Measure every knob's audible effect in a test** (dB difference / correlation) before shipping: v0.1 had WIDTH,
+  RESONANCE and PIANO # technically working but inaudible, and the user's verdict was "does nothing".
+- **Noise bursts through resonant body filters get MUCH louder** than their input level suggests: calibrate release /
+  knock / pedal noises relative to the attack (dB) in a test, not by eye.
+- **Adding a convolution body changes overall level a lot** (+9 dB here): normalise the IR to unit energy and re-check
+  every level test after.
+- **Tuning UX:** users think in systems ("just", "Pelog"), not in "period in cents". Show only the settings the chosen
+  system uses and print the resulting scale.

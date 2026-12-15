@@ -1,4 +1,5 @@
 #include "IvoryParams.h"
+#include "Models.h"
 
 namespace ivory
 {
@@ -42,7 +43,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                                 juce::AudioParameterFloatAttributes().withLabel ("dB")));
 
     l.add (std::make_unique<juce::AudioParameterChoice> (pid (ids::tuneMode), "Tuning",
-                                                         juce::StringArray { "Equal steps", "Scala file", ".tun file" }, 0));
+                                                         tuneModeNames(), 0));
     l.add (std::make_unique<I> (pid (ids::edoSteps), "Steps per period", 1, 144, (int) defaults::edoSteps));
     l.add (std::make_unique<F> (pid (ids::period), "Period", R (100.0f, 2400.0f, 0.01f), defaults::period,
                                 juce::AudioParameterFloatAttributes().withLabel ("c")));
@@ -51,6 +52,16 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                                 juce::AudioParameterFloatAttributes().withLabel ("Hz")));
     l.add (std::make_unique<F> (pid (ids::bendRange), "Bend range", R (0.0f, 24.0f, 0.01f), defaults::bendRange,
                                 juce::AudioParameterFloatAttributes().withLabel ("st")));
+    // v0.2
+    l.add (std::make_unique<juce::AudioParameterChoice> (pid (ids::model), "Piano type", modelNames(), 0));
+    add01 (ids::release, "Release noise", defaults::release);
+    add01 (ids::warmth, "Warmth", defaults::warmth);
+    l.add (std::make_unique<I> (pid (ids::root), "Root key", 0, 127, (int) defaults::root));
+    l.add (std::make_unique<F> (pid (ids::generator), "Generator", R (0.0f, 1200.0f, 0.01f), defaults::generator,
+                                juce::AudioParameterFloatAttributes().withLabel ("c")));
+    l.add (std::make_unique<I> (pid (ids::harmonic), "First harmonic", 2, 64, (int) defaults::harmonic));
+    l.add (std::make_unique<juce::AudioParameterChoice> (pid (ids::layout), "Key layout",
+                                                         juce::StringArray { "Every key", "White keys only" }, 0));
     return l;
 }
 } // namespace ivory

@@ -2,12 +2,13 @@
 // Ivory — the plugin shell: parameters -> engine, MIDI (notes, sustain / sostenuto / soft pedal, pitch bend),
 // tuning (files + hand-set keys), safety stage, state. The sound lives in PianoEngine.h, tuning in Tuning.h.
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <map>
 #include "IvoryParams.h"
 #include "PianoEngine.h"
 #include "Tuning.h"
 #include "dsp/SafetyStage.h"
 
-class IvoryProcessor : public juce::AudioProcessor
+class IvoryProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     IvoryProcessor();
@@ -66,10 +67,29 @@ public:
     /// For tests: direct engine access.
     ivory::PianoEngine& engineForTests() { return engine; }
 
+    // ---- message-thread services (a 10 Hz timer calls this; tests call it directly) -------------------
+    /// Rebuilds the soundboard when the piano type / PIANO # changed, recomputes the timbre-matched tuning when
+    /// the piano type / stiffness / note count changed, frees retired soundboard data.
+    void serviceMessageThread();
+    /// The timbre-matched scale as computed last (for the UI): notes in cents + period.
+    std::vector<double> timbreNotes() const;
+    double timbrePeriod() const { return timbre.timbrePeriod; }
+    ivory::TuningParams tuningParams() const;
+
+    // ---- presets ----------------------------------------------------------------------------------------
+    static juce::File userPresetFolder();
+    void applyFactoryPreset (int index);
+    bool saveUserPreset (const juce::File& f);
+    bool loadUserPreset (const juce::File& f);
+    juce::String presetName() const { return apvts.state.getProperty ("presetName").toString(); }
+
 private:
     void rebuildSourceFromState();   // message thread: state properties -> TuningSource (+ publish)
     void publishSource (const ivory::TuningSource& s);
     void handleMidi (const juce::MidiMessage& m);
+    void timerCallback() override { serviceMessageThread(); }
+    void rebuildBoard (bool now);
+    void setSoundValues (const std::map<juce::String, float>& values); // sound params only, others to default
 
     ivory::PianoEngine engine;
     pvst::SafetyStage safety;
@@ -82,6 +102,12 @@ private:
     int audioSourceVersion = 0;
     ivory::TuningParams lastTp;
     bool tableValid = false;
+
+    ivory::TuningSource timbre;          // timbre-matched scale (message thread), copied into every published source
+    int timbreModel = -1, timbreSteps = -1;
+    float timbreStiff = -1.0f;
+    int boardModel = -1, boardSeed = -1;
+    double sampleRateNow = 48000.0;
 
     int pitchWheel = 8192;
     bool sostenuto = false, soft = false;
