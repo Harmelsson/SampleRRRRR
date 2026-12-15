@@ -494,6 +494,13 @@ static void renderDemos (const juce::File& dir)
           [] (Rig& rig, int blk) { const float a = (float) blk * 0.012f; rig.apply ({ { ids::cx, 0.7f * std::cos (a) }, { ids::cy, 0.7f * std::sin (a) } }); } },
         { "6_whirlpool_wobble", { { ids::whirl, 60.0f }, { ids::speed, 0.5f } }, {} },
         { "7_tornado", { { ids::whirl, 100.0f }, { ids::speed, 0.8f } }, {} },
+        // v0.3 FALL: every note / hit starts at its own pitch, then sinks into the hole.
+        { "8_fall_gravity_drop", { { ids::hole (0, "x"), holeX (55.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 65.0f },
+                                   { ids::fall, 0.35f } }, {} },
+        { "9_fall_event_horizon", { { ids::hole (1, "x"), holeX (300.0) }, { ids::hole (1, "y"), 0.0f }, { ids::hole (1, "mass"), 100.0f },
+                                    { ids::fall, 1.2f } }, {} },
+        { "10_fall_slow_bass_melt", { { ids::hole (0, "x"), h100.x }, { ids::hole (0, "y"), h100.y }, { ids::hole (0, "mass"), 65.0f },
+                                      { ids::fall, 1.5f } }, {} },
     };
     for (auto& d : demos)
     {
@@ -537,6 +544,103 @@ static void bench()
     }
 }
 
+
+// ---- v0.3 helpers ----------------------------------------------------------------------------
+static float rippleDb (const Sig& x, size_t from) // max-min of 20 ms RMS in dB
+{
+    float lo = 1e9f, hi = -1e9f;
+    for (size_t a = from; a + 960 < x.size(); a += 960)
+    {
+        const float r = db (rms (x, a, a + 960));
+        lo = std::min (lo, r); hi = std::max (hi, r);
+    }
+    return hi - lo;
+}
+static Sig saw (double hz, double sec, float amp)
+{
+    Sig x ((size_t) (kSr * sec));
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        double v = 0; const double t = (double) i / kSr;
+        for (int h = 1; h * hz < 4000; ++h) v += std::sin (2.0 * juce::MathConstants<double>::pi * hz * h * t) / h;
+        x[i] = amp * (float) v;
+    }
+    return x;
+}
+// v0.3: a pulled tone must stay ONE clean tone. Before phase locking + true-frequency mapping, the ~3 bins
+// of a sine were pulled by different amounts -> 3 tones beating: 15-30 dB deep tremolo and ~3 dB lost.
+static void testPullQuality()
+{
+    auto s = sine (200.0, 3.0);
+    for (float m : { 15.0f, 30.0f, 60.0f })
+    {
+        Rig r ({ { ids::hole (0, "x"), holeX (100.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), m } });
+        auto [l, rr] = r.run (s, s);
+        const float rip = rippleDb (l, l.size() / 2);
+        const float lvl = db (rms (l, l.size() / 2, l.size())) - db (rms (s, s.size() / 2, s.size()));
+        check (rip < 2.0f && std::abs (lvl) < 1.5f, "mass " + juce::String (m, 0) + ": pulled sine stays one steady tone ("
+                                                        + juce::String (peakHz (l, l.size() - 32768), 1) + " Hz, level wobble "
+                                                        + juce::String (rip, 2) + " dB, level " + juce::String (lvl, 2) + " dB)");
+    }
+    // Spin: the wobbling tone keeps a fairly even level (was ~21 dB).
+    Rig r ({ { ids::hole (0, "x"), holeX (100.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 50.0f }, { ids::hole (0, "spin"), 1.0f } });
+    auto [l, rr] = r.run (s, s);
+    check (rippleDb (l, l.size() / 2) < 8.0f, "spin: wobbling tone keeps an even level (wobble " + juce::String (rippleDb (l, l.size() / 2), 1) + " dB)");
+    // A sawtooth bass collapsing into the hole keeps its level.
+    auto sw = saw (55.0, 3.0, 0.2f);
+    Rig r2 ({ { ids::hole (0, "x"), holeX (100.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 60.0f } });
+    auto [sl, sr2] = r2.run (sw, sw);
+    const float lv = db (rms (sl, sl.size() / 2, sl.size())) - db (rms (sw, sw.size() / 2, sw.size()));
+    check (std::abs (lv) < 2.0f, "55 Hz saw collapsing into a 100 Hz hole keeps its level (" + juce::String (lv, 2) + " dB)");
+}
+
+/// Peak frequency of a short stretch (4096 samples, zero-padded to the 2^15 analysis).
+static double peakHzAt (const Sig& x, size_t from) { return peakHz (Sig (x.begin() + (long) from, x.begin() + (long) std::min (x.size(), from + 4096)), 0); }
+
+// v0.3 FALL: a new note starts at its own pitch and then sinks into the hole.
+static void testFall()
+{
+    // 300 Hz bursts (0.9 s on, 0.6 s off), hole at 200 Hz mass 60 (300 Hz is well inside), FALL 0.6 s.
+    Sig x ((size_t) (kSr * 4.5), 0.0f);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = std::fmod ((double) i / kSr, 1.5);
+        if (t < 0.9) x[i] = 0.3f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 300.0 * (double) i / kSr) * (float) std::min (1.0, t / 0.005);
+    }
+    Rig r ({ { ids::hole (0, "x"), holeX (200.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 60.0f }, { ids::fall, 0.6f } });
+    const size_t lat = (size_t) r.p.getLatencySamples();
+    auto [l, rr] = r.run (x, x);
+    for (int burst : { 1, 2 }) // not the first: the plugin starts "fallen" (no jump when FALL is turned up)
+    {
+        const size_t on = (size_t) (burst * 1.5 * kSr) + lat;
+        const double early = peakHzAt (l, on + (size_t) (0.03 * kSr)), late = peakHzAt (l, on + (size_t) (0.75 * kSr));
+        check (early > 260.0 && late < 215.0, "FALL 0.6 s: burst " + juce::String (burst) + " starts near its own 300 Hz ("
+                                                  + juce::String (early, 0) + " Hz) and lands in the 200 Hz hole (" + juce::String (late, 0) + " Hz)");
+    }
+    check (finiteAll (l) && finiteAll (rr), "FALL: no NaN");
+
+    // FALL 0 = no fall (v0.2): every burst sits in the hole from the start.
+    Rig r0 ({ { ids::hole (0, "x"), holeX (200.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 60.0f } });
+    auto [l0, rr0] = r0.run (x, x);
+    const double f0 = peakHzAt (l0, (size_t) (1.5 * kSr) + lat + (size_t) (0.03 * kSr));
+    check (f0 < 215.0, "FALL 0: a new burst is in the hole at once (" + juce::String (f0, 0) + " Hz)");
+
+    // Mass 100 + FALL: the note is heard first, then vanishes as it falls in.
+    Rig rv ({ { ids::hole (0, "x"), holeX (200.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 100.0f }, { ids::fall, 0.6f } });
+    auto [lv, rv2] = rv.run (x, x);
+    const size_t on = (size_t) (1.5 * kSr) + lat;
+    const float startLvl = db (rms (lv, on + 960, on + 4800)), endLvl = db (rms (lv, on + (size_t) (0.75 * kSr), on + (size_t) (0.85 * kSr)));
+    check (startLvl > -16.0f && endLvl < startLvl - 20.0f, "mass 100 + FALL: the note sounds first (" + juce::String (startLvl, 1)
+                                                               + " dBFS), then vanishes into the hole (" + juce::String (endLvl, 1) + " dBFS)");
+
+    // Turning FALL from 0.6 s to 0 while a note holds: no blow-up, the tone glides into the hole.
+    Rig rs ({ { ids::hole (0, "x"), holeX (200.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 60.0f }, { ids::fall, 2.0f } });
+    auto tone = sine (300.0, 3.0);
+    auto [ls, rs2] = rs.run (tone, tone, [&rs] (int blk) { if (blk == 100) rs.apply ({ { ids::fall, 0.0f } }); });
+    check (finiteAll (ls) && peakHz (ls, ls.size() - 32768) < 215.0, "FALL turned to 0 mid-note: lands in the hole, no NaN ("
+                                                                       + juce::String (peakHz (ls, ls.size() - 32768), 0) + " Hz)");
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -548,6 +652,8 @@ int main (int argc, char** argv)
     testEngineNeutral();
     testNeutral();
     testHolePull();
+    testPullQuality();
+    testFall();
     testTransparency();
     testCenter();
     testWhirl();

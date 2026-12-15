@@ -32,7 +32,7 @@ private:
     juce::String helpFor (int target) const;
 
     VortexProcessor& proc;
-    std::array<std::array<float, Engine::kBands>, 2> rays {}, turns {};
+    std::array<std::array<float, Engine::kBands>, 2> rays {}, turns {}, falls {};
     int dragging = -1;
     juce::Point<float> snapField (juce::Point<float> f, bool allowSnap) const; // snap y to the center line
     double animPhase = 0.0;

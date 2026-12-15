@@ -23,6 +23,11 @@
 //               mass 70 %; from 70 to 100 % the horizon starts swallowing, at 100 % it is silent (void).
 //               Spin wobbles the captured bins around the hole's pitch. holePull() is shared with the
 //               editor, which bends the drawn rays into the hole by the same amount.
+//               FALL (v0.2.1, user's first description: "200 Hz would become SLOWLY 100 Hz"): with FALL > 0
+//               the pull is not instant. Every bin carries how far it has fallen (0..1); NEW energy arriving
+//               in a bin (a note, a hit) enters un-fallen at its own pitch and then accelerates into the hole
+//               like gravity (falls all the way in FALL seconds). With mass > 70 % it is swallowed as it
+//               arrives. FALL 0 = v0.2 behaviour (everything sits in the hole at once).
 //
 //   WHIRLPOOL   Every bin gets an angle offset that keeps turning at SPEED turns/s, faster the closer
 //               its tip is to the center (= the loud stuff spins, the quiet edge barely moves).
@@ -45,6 +50,7 @@ struct Params
     float cx = 0, cy = 0;          // -1..1
     float crush = 0, dissolve = 0; // 0..1
     float whirl = 0, speed = 0.25f;
+    float fall = 0;                // s: how long sound takes to fall into the holes (0 = at once)
     std::array<float, 3> hx {}, hy {}, mass {}, spin {};
     float mix = 1;
 };
@@ -134,6 +140,9 @@ public:
             s.offset.assign ((size_t) nb, 0.0f);
             s.level.assign ((size_t) nb, 0.0f);
             s.turn.assign ((size_t) nb, 0.0f);
+            s.fallen.assign ((size_t) nb, 1.0f);
+            s.fallV.assign ((size_t) nb, 0.0f);
+            s.fallRef.assign ((size_t) nb, 0.0f);
             s.rimX.resize ((size_t) nb);
             s.rimY.resize ((size_t) nb);
             for (int k = 0; k < nb; ++k)
@@ -145,6 +154,13 @@ public:
         }
         work.assign ((size_t) (2 * N), 0.0f);
         mag.assign ((size_t) nb, 0.0f);
+        binGain.assign ((size_t) nb, 0.0f);
+        binHarm.assign ((size_t) nb, 0.0f);
+        binShift.assign ((size_t) nb, 0.0f);
+        binDissolve.assign ((size_t) nb, 0.0f);
+        lockedOffset.assign ((size_t) nb, 0.0f);
+        binDest.assign ((size_t) nb, 0);
+        peakOf.assign ((size_t) nb, -1);
         phs.assign ((size_t) nb, 0.0f);
         for (auto& v : outPow) v.assign ((size_t) nb, 0.0f);
         for (auto& v : outBest) v.assign ((size_t) nb, 0.0f);
@@ -161,6 +177,9 @@ public:
         for (auto& half : displayTurn)
             for (auto& b : half)
                 b.store (0.0f);
+        for (auto& half : displayFall)
+            for (auto& b : half)
+                b.store (1.0f);
     }
 
     void setParams (const Params& p) { target = p; }
@@ -197,11 +216,14 @@ public:
     std::array<std::array<std::atomic<float>, kBands>, 2> display;
     /// Whirlpool angle of the loudest bin in each band (radians).
     std::array<std::array<std::atomic<float>, kBands>, 2> displayTurn;
+    /// FALL: how far the loudest bin in each band has fallen into the holes (0..1; 1 when FALL is 0).
+    std::array<std::array<std::atomic<float>, kBands>, 2> displayFall;
 
 private:
     struct Channel
     {
         std::vector<float> in, out, lastPhase, offset, level, turn, rimX, rimY;
+        std::vector<float> fallen, fallV, fallRef; // FALL: how far in (0..1), speed, held level
     };
 
     static float wrapPi (float a)
@@ -224,7 +246,7 @@ private:
         auto ease = [a] (float& v, float t) { v += (t - v) * a; };
         ease (cur.cx, target.cx); ease (cur.cy, target.cy);
         ease (cur.crush, target.crush); ease (cur.dissolve, target.dissolve);
-        ease (cur.whirl, target.whirl); ease (cur.speed, target.speed);
+        ease (cur.whirl, target.whirl); ease (cur.speed, target.speed); ease (cur.fall, target.fall);
         for (size_t h = 0; h < 3; ++h)
         {
             ease (cur.hx[h], target.hx[h]); ease (cur.hy[h], target.hy[h]);
@@ -260,6 +282,11 @@ private:
             H.ph = (float) spinPhase[h];
         }
         const float whirlRate = twoPi * cur.speed * hopSec * cur.whirl;
+        // FALL: constant acceleration g so a bin starting at rest is all the way in after FALL seconds
+        // (f = g t^2 / 2 = 1). Below 5 ms: no fall (everything in at once), reached by a quick glide.
+        const bool falling = cur.fall >= 0.005f;
+        const float fallG = falling ? 2.0f / (cur.fall * cur.fall) : 0.0f;
+        const float refDecay = std::exp (-hopSec / 0.25f); // a dip shorter than ~0.25 s is not a new note
         const float calm = 1.0f - cur.whirl;
         // Spring-back: v0.1 strength (0.05 x (1 - WHIRL)) plus a fast extra near WHIRL 0, so turning
         // WHIRL off brings every frequency home within ~0.5 s (and the sound back to exact).
@@ -288,6 +315,12 @@ private:
                 phs[(size_t) k] = std::atan2 (im, re);
             }
 
+            // Pass 1, per bin: true frequency, level, the center's gain / crush, and WHERE the bin goes.
+            // v0.2.1: the destination is computed from the bin's TRUE frequency (tf), not from the bin's
+            // centre. A sine lights up ~3 neighbouring bins (the window's main lobe) that all report the
+            // same true frequency, so now they all move by the same amount and the tone stays ONE tone.
+            // Before, each lobe bin was pulled by a different amount -> 3 tones a few Hz apart beating
+            // against each other: 15-30 dB deep tremolo on a steady sine and ~3 dB lost (measured).
             for (int k = 1; k < nb - 1; ++k)
             {
                 const auto kk = (size_t) k;
@@ -295,6 +328,7 @@ private:
                 const float dphi = wrapPi (phs[kk] - s.lastPhase[kk] - expect * (float) k);
                 s.lastPhase[kk] = phs[kk];
                 const float tf = (float) k + dphi / expect;
+                const float uTrue = (float) uOfFreq (std::max (1.0, (double) tf * sr / N));
 
                 // Ray: rim point R, tip T reaching towards the center by the (smoothed) level.
                 const float db = 20.0f * std::log10 (mag[kk] / ref + 1.0e-9f);
@@ -324,23 +358,50 @@ private:
                     harm = 0.6f * crush; // ... and real harmonics (2nd + 3rd), added below.
                 }
                 const bool dissolving = cur.dissolve > 1.0e-3f && close > 0.0f;
-                if (dissolving)
-                    s.offset[kk] += noise() * 2.0f * pi * cur.dissolve * close; // at full: a fresh random phase each hop
+
+                // --- FALL: how far this bin's sound has fallen into the holes -----------------
+                float& f = s.fallen[kk];
+                float& fv = s.fallV[kk];
+                float& fref = s.fallRef[kk];
+                if (falling)
+                {
+                    if (mag[kk] > fref)
+                    {
+                        // New energy enters un-fallen: the bin's fall state becomes the energy-weighted
+                        // mix of what was already there (fallen f) and what just arrived (0).
+                        const float old = fref / mag[kk];
+                        f *= old * old;
+                        fv *= old * old;
+                        fref = mag[kk];
+                    }
+                    else
+                        fref = std::max (mag[kk], fref * refDecay);
+                    fv += fallG * hopSec;
+                    f = std::min (1.0f, f + fv * hopSec);
+                }
+                else
+                {
+                    f += (1.0f - f) * 0.5f; // FALL turned to 0: glide the rest of the way in (~30 ms)
+                    if (f > 0.9999f) f = 1.0f;
+                    fv = 0.0f;
+                    fref = mag[kk];
+                }
 
                 // --- BLACK HOLES: pull towards their frequency, swallow -----------------------
                 float du = 0.0f, pullSum = 0.0f, keep = 1.0f;
                 for (int h = 0; h < nHoles; ++h)
                 {
                     const auto& H = holes[(size_t) h];
-                    const auto [pull, core] = holePull (H.shape, c, (float) uBin[kk]);
+                    const auto [pull, core] = holePull (H.shape, c, uTrue);
                     if (pull <= 0.0f)
                         continue;
-                    du += pull * (H.shape.u - (float) uBin[kk]) + pull * H.shape.wobble * std::sin (H.ph + 7.0f * (float) uBin[kk]);
+                    du += pull * (H.shape.u - uTrue) + pull * H.shape.wobble * std::sin (H.ph + 7.0f * uTrue);
                     pullSum += pull;
-                    keep *= 1.0f - H.shape.swallow * core;
+                    keep *= 1.0f - H.shape.swallow * core * f;
                 }
                 if (pullSum > 1.0f)
                     du /= pullSum;
+                du *= f;
                 m *= keep;
 
                 // --- WHIRLPOOL: angle offset turning faster near the center -------------------
@@ -355,7 +416,7 @@ private:
 
                 // Where does this bin land? (half, u) after pull + rotation.
                 int dest = c;
-                double u1 = juce::jlimit (0.0, 1.0, uBin[kk] + (double) du);
+                double u1 = juce::jlimit (0.0, 1.0, (double) uTrue + (double) du);
                 if (std::abs (turn) > 0.0f)
                 {
                     constexpr double dpi = juce::MathConstants<double>::pi;
@@ -365,30 +426,86 @@ private:
                     else          { dest = 1; u1 = a / dpi - 1.0; }
                     if (numCh == 1) dest = 0;
                 }
-                const double shiftU = u1 - uBin[kk];
-                const float ratio = std::abs (shiftU) < 1.0e-6 ? 1.0f : (float) std::pow (1000.0, shiftU);
-                const float newBin = tf * ratio;
-                s.offset[kk] = wrapPi (s.offset[kk] + expect * (newBin - tf));
+                const double shiftU = u1 - (double) uTrue;
+                const bool moved = std::abs (shiftU) >= 1.0e-6 || dest != c;
+                const float ratio = moved ? (float) std::pow (1000.0, shiftU) : 1.0f;
+                const float shift = tf * ratio - tf; // in bins
+                s.offset[kk] = wrapPi (s.offset[kk] + expect * shift);
                 // Back home (no shift, no dissolve): ease the leftover phase offset to 0 over ~0.1 s.
                 // Without this every bin kept a random constant phase after DISSOLVE / WHIRL / a hole was
                 // used once, which smeared transients forever (user 2026-12-15: "changes the sound with
                 // nothing turned up, very apparent on a kick").
-                if (std::abs (shiftU) < 1.0e-6 && ! dissolving)
+                if (! moved && ! dissolving)
                 {
                     s.offset[kk] *= 0.8f;
                     if (std::abs (s.offset[kk]) < 1.0e-5f) s.offset[kk] = 0.0f;
                 }
+                binGain[kk] = m;
+                binHarm[kk] = harm;
+                binShift[kk] = shift;
+                binDest[kk] = dest;
+                binDissolve[kk] = dissolving ? cur.dissolve * close : 0.0f;
+            }
+
+            // Pass 2: PHASE LOCKING (Laroche & Dolson 1999). Every bin belongs to the spectral peak it sits
+            // under (region = up to the lowest bin between two peaks) and moves WITH that peak: same
+            // shift, same channel, same phase rotation. So a moved tone keeps its exact lobe shape and
+            // the relation between its bins = a clean tone instead of a phasey, beating smear.
+            // DISSOLVE deliberately breaks this (its job is to scramble phases), so dissolving bins keep
+            // their own random-walking phase as before.
+            int prevPeak = -1, regionStart = 1;
+            auto assign = [&] (int from, int to, int p) { for (int k = from; k <= to; ++k) peakOf[(size_t) k] = p; };
+            for (int k = 1; k < nb - 1; ++k)
+            {
+                const bool isPeak = mag[(size_t) k] > mag[(size_t) k - 1] && mag[(size_t) k] >= mag[(size_t) k + 1];
+                if (! isPeak)
+                    continue;
+                if (prevPeak < 0)
+                    assign (regionStart, k, k);
+                else
+                {
+                    int lowest = prevPeak;
+                    for (int q = prevPeak + 1; q < k; ++q)
+                        if (mag[(size_t) q] < mag[(size_t) lowest]) lowest = q;
+                    assign (prevPeak + 1, lowest, prevPeak);
+                    assign (lowest + 1, k, k);
+                }
+                prevPeak = k;
+                regionStart = k + 1;
+            }
+            assign (regionStart, nb - 2, prevPeak < 0 ? -1 : prevPeak);
+
+            for (int k = 1; k < nb - 1; ++k)
+            {
+                const auto kk = (size_t) k;
+                const int p = peakOf[kk] < 0 ? k : peakOf[kk];
+                const auto pp = (size_t) p;
+                if (binDissolve[kk] > 0.0f)
+                    s.offset[kk] += noise() * 2.0f * pi * binDissolve[kk]; // at full: a fresh random phase each hop
+                else
+                    lockedOffset[kk] = s.offset[pp];
+            }
+            for (int k = 1; k < nb - 1; ++k)
+            {
+                const auto kk = (size_t) k;
+                const int p = peakOf[kk] < 0 ? k : peakOf[kk];
+                const auto pp = (size_t) p;
+                const bool locked = binDissolve[kk] <= 0.0f;
+                if (locked)
+                    s.offset[kk] = lockedOffset[kk]; // the region carries its peak's rotation into the next frame
+                const float m = binGain[kk];
                 if (m <= 0.0f)
                     continue;
-                const int j = k + (int) std::lround (newBin - tf);
+                const int j = k + (int) std::lround (locked ? binShift[pp] : binShift[kk]);
                 if (j < 1 || j >= nb - 1)
                     continue;
                 const float ph = phs[kk] + s.offset[kk];
+                const int dest = locked ? binDest[pp] : binDest[kk];
                 deposit (dest, j, m, ph);
-                if (harm > 0.0f)
+                if (binHarm[kk] > 0.0f)
                 {
-                    deposit (dest, j * 2, m * harm, 2.0f * ph);
-                    deposit (dest, j * 3, m * harm * 0.5f, 3.0f * ph);
+                    deposit (dest, j * 2, m * binHarm[kk], 2.0f * ph);
+                    deposit (dest, j * 3, m * binHarm[kk] * 0.5f, 3.0f * ph);
                 }
             }
         }
@@ -397,11 +514,17 @@ private:
         for (int c = 0; c < numCh; ++c)
         {
             auto& s = st[(size_t) c];
-            std::array<float, kBands> bands {}, turns {};
+            std::array<float, kBands> bands {}, turns {}, falls {};
+            falls.fill (1.0f);
             for (int k = 1; k < nb - 1; ++k)
             {
                 const auto b = (size_t) bandOf[(size_t) k];
-                if (s.level[(size_t) k] > bands[b]) { bands[b] = s.level[(size_t) k]; turns[b] = s.turn[(size_t) k]; }
+                if (s.level[(size_t) k] > bands[b])
+                {
+                    bands[b] = s.level[(size_t) k];
+                    turns[b] = s.turn[(size_t) k];
+                    falls[b] = s.fallen[(size_t) k];
+                }
             }
             work[0] = dcNyq[(size_t) c].first;
             work[1] = 0.0f;
@@ -422,6 +545,7 @@ private:
             {
                 display[(size_t) c][(size_t) b].store (bands[(size_t) b]);
                 displayTurn[(size_t) c][(size_t) b].store (turns[(size_t) b]);
+                displayFall[(size_t) c][(size_t) b].store (falls[(size_t) b]);
             }
         }
     }
@@ -444,6 +568,9 @@ private:
     int pos = 0, hopCount = 0;
     std::unique_ptr<juce::dsp::FFT> fft;
     std::vector<float> window, work, mag, phs;
+    // Per-frame scratch (one channel at a time): pass 1 results, then the phase-locked deposit.
+    std::vector<float> binGain, binHarm, binShift, binDissolve, lockedOffset;
+    std::vector<int> binDest, peakOf;
     std::vector<double> uBin;
     std::vector<int> bandOf;
     float olaScale = 1.0f, ref = 512.0f;

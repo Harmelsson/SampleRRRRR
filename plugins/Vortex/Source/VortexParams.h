@@ -8,7 +8,7 @@
 
 namespace vortex
 {
-inline constexpr const char* kVersion = "0.2.0";
+inline constexpr const char* kVersion = "0.3.0";
 inline constexpr int kHoles = 3;
 
 namespace ids
@@ -20,6 +20,7 @@ namespace ids
     inline constexpr const char* whirl = "whirl";       // %      whirlpool depth (inner = loud frequencies spin)
     inline constexpr const char* speed = "speed";       // turns / s, sign = direction
     inline constexpr const char* mix = "mix";           // %
+    inline constexpr const char* fall = "fall";         // s      v0.3: time for sound to fall into the holes (0 = at once)
     inline constexpr const char* out = "out";           // dB
 
     // Black hole n (1..3): "h1x", "h1y", "h1mass", "h1spin".
@@ -29,7 +30,7 @@ namespace ids
 namespace defaults
 {
     inline constexpr float cx = 0.0f, cy = 0.0f, crush = 0.0f, dissolve = 0.0f, whirl = 0.0f, speed = 0.25f,
-                           mix = 100.0f, out = 0.0f;
+                           mix = 100.0f, out = 0.0f, fall = 0.0f;
     // Holes start on the horizontal center line (= both channels) at ~100 Hz, 1 kHz, 5 kHz, mass 0 = no
     // effect. A hole's pitch is the rim frequency straight above / below it: x = cos((1 - u) * pi).
     inline constexpr float holeX[kHoles] = { -0.743f, 0.207f, 0.809f };
