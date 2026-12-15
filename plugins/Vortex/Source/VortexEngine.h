@@ -13,12 +13,16 @@
 //               louder, max +6 dB). CRUSH distorts bins whose rim is near the center (spectral clip,
 //               dB-step quantise, added 2nd/3rd harmonics); DISSOLVE scrambles their phase (noise / smear).
 //
-//   BLACK HOLES (x, y, mass, spin). A hole pulls bins whose RAY passes near it towards the hole's own
-//               frequency (= its angle on the circle), in log-frequency. Mass = pull strength + reach.
-//               Pulled bins also fall in: they lose level by mass^3 (x closeness), so mass 100 %
-//               swallows the inner part of its reach into silence (the void). Spin wobbles the captured bins around the hole.
-//               Because the pull follows the rays, loud partials (long rays) are also caught by holes deep
-//               inside the circle while quiet ones (short rays) only near the rim: it moves with the music.
+//   BLACK HOLES (x, y, mass, spin). v0.2 (user: "it just makes things quiet, the lines should bend
+//               into the hole"): a hole's FREQUENCY is the rim frequency straight above / below it
+//               (x only, see holeU). Its height picks the channels: on the horizontal center line it
+//               works on both, moving up fades out the right channel, moving down the left (holeChannel).
+//               Every bin within the hole's reach (in log-frequency, grows with mass) slides towards the
+//               hole's frequency; inside the "event horizon" (pull >= 1) it lands EXACTLY on it, so at
+//               ~60 % a 100 Hz hole turns 50..200 Hz into 100 Hz. Level is kept (power sum) until
+//               mass 70 %; from 70 to 100 % the horizon starts swallowing, at 100 % it is silent (void).
+//               Spin wobbles the captured bins around the hole's pitch. holePull() is shared with the
+//               editor, which bends the drawn rays into the hole by the same amount.
 //
 //   WHIRLPOOL   Every bin gets an angle offset that keeps turning at SPEED turns/s, faster the closer
 //               its tip is to the center (= the loud stuff spins, the quiet edge barely moves).
@@ -57,6 +61,39 @@ public:
     /// Angle (math convention, y up) of rim position u on half `ch` (0 = top / left channel).
     static double angleOf (int ch, double u) { return ch == 0 ? juce::MathConstants<double>::pi * (1.0 - u)
                                                               : juce::MathConstants<double>::pi * (1.0 + u); }
+    /// A black hole's frequency position: the rim frequency straight above / below it.
+    static double holeU (double x) { return 1.0 - std::acos (juce::jlimit (-1.0, 1.0, x)) / juce::MathConstants<double>::pi; }
+    static double holeXForU (double u) { return std::cos ((1.0 - u) * juce::MathConstants<double>::pi); }
+    /// How much a hole at height y acts on channel ch (top = left). 1 on the center line for both.
+    static float holeChannel (int ch, float y)
+    {
+        const float side = ch == 0 ? -y : y; // > 0 = the hole is on the OTHER channel's half
+        return juce::jlimit (0.0f, 1.0f, 1.0f - side / 0.45f);
+    }
+    struct HoleShape { float u = 0, width = 0.02f, strength = 0, swallow = 0, wobble = 0, y = 0; };
+    static HoleShape holeShape (float x, float y, float mass01, float spinHz)
+    {
+        HoleShape H;
+        const float m = juce::jlimit (0.0f, 1.0f, mass01);
+        H.u = (float) holeU (x);
+        H.y = y;
+        H.width = 0.02f + 0.22f * m;                      // reach in u (1 u = 3 decades)
+        H.strength = 2.2f * std::pow (m, 0.8f);           // pull >= 1 inside the event horizon
+        const float sw = juce::jlimit (0.0f, 1.0f, (m - 0.7f) / 0.3f);
+        H.swallow = sw * sw;                              // only above 70 % mass
+        H.wobble = 0.04f * std::min (1.0f, spinHz);       // spin depth (u units, ~0.4 oct)
+        return H;
+    }
+    /// Pull (0..1) of hole H on a bin at u in channel ch, and how deep inside it sits ("core", 0..1).
+    static std::pair<float, float> holePull (const HoleShape& H, int ch, float u)
+    {
+        if (H.strength <= 0.0f)
+            return { 0.0f, 0.0f };
+        const float d = (u - H.u) / H.width;
+        const float w = std::exp (-d * d) * holeChannel (ch, H.y);
+        return { std::min (1.0f, H.strength * w), std::min (1.0f, 1.6f * w) };
+    }
+
     /// The frequency position (u) a point inside the circle points at (its angle, mirrored halves).
     static double uOfPoint (double x, double y)
     {
@@ -121,6 +158,9 @@ public:
         for (auto& half : display)
             for (auto& b : half)
                 b.store (0.0f);
+        for (auto& half : displayTurn)
+            for (auto& b : half)
+                b.store (0.0f);
     }
 
     void setParams (const Params& p) { target = p; }
@@ -152,8 +192,11 @@ public:
         }
     }
 
-    /// Ray lengths for the editor (0..1), [half][band]; half 0 = top = left channel.
+    /// Ray lengths for the editor (0..1), [half][band]; half 0 = top = left channel. INPUT levels:
+    /// the editor bends each ray into the holes itself (holePull) and turns it by displayTurn.
     std::array<std::array<std::atomic<float>, kBands>, 2> display;
+    /// Whirlpool angle of the loudest bin in each band (radians).
+    std::array<std::array<std::atomic<float>, kBands>, 2> displayTurn;
 
 private:
     struct Channel
@@ -167,15 +210,6 @@ private:
         a = std::fmod (a + pi, twoPi);
         if (a < 0.0f) a += twoPi;
         return a - pi;
-    }
-
-    /// Distance from point (px, py) to the segment (ax, ay) - (bx, by): a hole grabs a ray if it
-    /// touches it ANYWHERE along its length (what you see is what you hear).
-    static float segmentDistance (float ax, float ay, float bx, float by, float px, float py)
-    {
-        const float vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
-        const float t = l2 > 1.0e-9f ? juce::jlimit (0.0f, 1.0f, ((px - ax) * vx + (py - ay) * vy) / l2) : 0.0f;
-        return std::hypot (px - (ax + t * vx), py - (ay + t * vy));
     }
 
     float noise() // fast uniform -1..1 (audio thread, deterministic)
@@ -211,7 +245,7 @@ private:
         const float cx = cur.cx, cy = cur.cy;
 
         // Black holes this frame.
-        struct Hole { float x, y, u, mass, reach, strength, swallow, wobble, ph; };
+        struct Hole { HoleShape shape; float ph; };
         std::array<Hole, 3> holes {};
         int nHoles = 0;
         for (size_t h = 0; h < 3; ++h)
@@ -222,17 +256,14 @@ private:
             if (m < 1.0e-4f)
                 continue;
             auto& H = holes[(size_t) nHoles++];
-            H.x = cur.hx[h]; H.y = cur.hy[h];
-            H.u = (float) uOfPoint (H.x, H.y);
-            H.mass = m;
-            H.reach = 0.08f + 0.45f * m;             // radius of influence (field units)
-            H.strength = std::pow (m, 0.75f);        // max pull at the core
-            H.swallow = m * m * m;                    // 100 % mass = everything it holds vanishes
-            H.wobble = 0.04f * std::min (1.0f, cur.spin[h]); // spin depth (u units, ~0.4 oct)
+            H.shape = holeShape (cur.hx[h], cur.hy[h], m, cur.spin[h]);
             H.ph = (float) spinPhase[h];
         }
         const float whirlRate = twoPi * cur.speed * hopSec * cur.whirl;
-        const float whirlRelax = 0.05f * (1.0f - cur.whirl);
+        const float calm = 1.0f - cur.whirl;
+        // Spring-back: v0.1 strength (0.05 x (1 - WHIRL)) plus a fast extra near WHIRL 0, so turning
+        // WHIRL off brings every frequency home within ~0.5 s (and the sound back to exact).
+        const float whirlRelax = 0.05f * calm + 0.15f * calm * calm * calm * calm;
 
         for (int c = 0; c < kMaxCh; ++c)
         {
@@ -292,7 +323,8 @@ private:
                     }
                     harm = 0.6f * crush; // ... and real harmonics (2nd + 3rd), added below.
                 }
-                if (cur.dissolve > 1.0e-3f && close > 0.0f)
+                const bool dissolving = cur.dissolve > 1.0e-3f && close > 0.0f;
+                if (dissolving)
                     s.offset[kk] += noise() * 2.0f * pi * cur.dissolve * close; // at full: a fresh random phase each hop
 
                 // --- BLACK HOLES: pull towards their frequency, swallow -----------------------
@@ -300,12 +332,12 @@ private:
                 for (int h = 0; h < nHoles; ++h)
                 {
                     const auto& H = holes[(size_t) h];
-                    const float dist = segmentDistance (rx, ry, tx, ty, H.x, H.y) / H.reach;
-                    const float w = std::exp (-dist * dist);
-                    const float pull = std::min (0.97f, H.strength * w);
-                    du += pull * (H.u - (float) uBin[kk]) + pull * H.wobble * std::sin (H.ph + 7.0f * (float) uBin[kk]);
+                    const auto [pull, core] = holePull (H.shape, c, (float) uBin[kk]);
+                    if (pull <= 0.0f)
+                        continue;
+                    du += pull * (H.shape.u - (float) uBin[kk]) + pull * H.shape.wobble * std::sin (H.ph + 7.0f * (float) uBin[kk]);
                     pullSum += pull;
-                    keep *= 1.0f - H.swallow * std::min (1.0f, 1.6f * w); // inner ~60 % of the reach: gone at 100 %
+                    keep *= 1.0f - H.shape.swallow * core;
                 }
                 if (pullSum > 1.0f)
                     du /= pullSum;
@@ -318,7 +350,7 @@ private:
                     const float spinW = 0.1f + 0.9f * juce::jlimit (0.0f, 1.0f, 1.0f - std::hypot (tx - cx, ty - cy));
                     turn = wrapPi (turn + whirlRate * spinW);
                     turn -= turn * whirlRelax;
-                    if (std::abs (turn) < 1.0e-6f) turn = 0.0f;
+                    if (std::abs (turn) < 1.0e-4f) turn = 0.0f;
                 }
 
                 // Where does this bin land? (half, u) after pull + rotation.
@@ -337,6 +369,15 @@ private:
                 const float ratio = std::abs (shiftU) < 1.0e-6 ? 1.0f : (float) std::pow (1000.0, shiftU);
                 const float newBin = tf * ratio;
                 s.offset[kk] = wrapPi (s.offset[kk] + expect * (newBin - tf));
+                // Back home (no shift, no dissolve): ease the leftover phase offset to 0 over ~0.1 s.
+                // Without this every bin kept a random constant phase after DISSOLVE / WHIRL / a hole was
+                // used once, which smeared transients forever (user 2026-12-15: "changes the sound with
+                // nothing turned up, very apparent on a kick").
+                if (std::abs (shiftU) < 1.0e-6 && ! dissolving)
+                {
+                    s.offset[kk] *= 0.8f;
+                    if (std::abs (s.offset[kk]) < 1.0e-5f) s.offset[kk] = 0.0f;
+                }
                 if (m <= 0.0f)
                     continue;
                 const int j = k + (int) std::lround (newBin - tf);
@@ -356,7 +397,12 @@ private:
         for (int c = 0; c < numCh; ++c)
         {
             auto& s = st[(size_t) c];
-            std::array<float, kBands> bands {};
+            std::array<float, kBands> bands {}, turns {};
+            for (int k = 1; k < nb - 1; ++k)
+            {
+                const auto b = (size_t) bandOf[(size_t) k];
+                if (s.level[(size_t) k] > bands[b]) { bands[b] = s.level[(size_t) k]; turns[b] = s.turn[(size_t) k]; }
+            }
             work[0] = dcNyq[(size_t) c].first;
             work[1] = 0.0f;
             work[(size_t) N] = dcNyq[(size_t) c].second;
@@ -367,8 +413,6 @@ private:
                 const float a = std::sqrt (outPow[(size_t) c][jj]);
                 work[2 * jj] = a * std::cos (outPhase[(size_t) c][jj]);
                 work[2 * jj + 1] = a * std::sin (outPhase[(size_t) c][jj]);
-                auto& b = bands[(size_t) bandOf[jj]];
-                b = std::max (b, a);
             }
             fft->performRealOnlyInverseTransform (work.data());
             for (int i = 0; i < N; ++i)
@@ -376,8 +420,8 @@ private:
 
             for (int b = 0; b < kBands; ++b)
             {
-                const float db = 20.0f * std::log10 (bands[(size_t) b] / ref + 1.0e-9f);
-                display[(size_t) c][(size_t) b].store (juce::jlimit (0.0f, 1.0f, (db + 70.0f) / 60.0f));
+                display[(size_t) c][(size_t) b].store (bands[(size_t) b]);
+                displayTurn[(size_t) c][(size_t) b].store (turns[(size_t) b]);
             }
         }
     }

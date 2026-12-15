@@ -10,8 +10,8 @@ constexpr int kPanelX = 590; // knob panel
 const juce::Colour kLeftRay { 0xff9fb4ff }, kRightRay { 0xffffb38a };
 const juce::Colour kHoleCol[3] = { juce::Colour (0xffe8923a), juce::Colour (0xff5ec8e8), juce::Colour (0xffd86ef0) };
 const juce::Colour kAccent { 0xffb9a6ff };
-const char* kIntro = "Drag the white cross (the center) or a numbered black hole. Turn a hole's MASS up to hear it. "
-                     "Wheel over a hole = mass. Double-click = reset. Hover anything for help.";
+const char* kIntro = "Drag the white cross (the center) or a numbered black hole; both snap to the dashed center line (hold Alt = no snap). "
+                     "Turn a hole's MASS up to hear it. Wheel over a hole = mass. Double-click = reset. Hover anything for help.";
 } // namespace
 
 namespace vortex
@@ -71,12 +71,14 @@ juce::String FieldView::helpFor (int t) const
                "Double-click = back to the middle.";
     if (t >= 0)
     {
-        const float u = (float) Engine::uOfPoint (proc.value (ids::hole (t, "x")), proc.value (ids::hole (t, "y")));
-        const float hz = (float) Engine::freqOfU (u);
-        return "BLACK HOLE " + juce::String (t + 1) + " (pulls towards " + (hz < 1000 ? juce::String (juce::roundToInt (hz)) + " Hz"
-                                                                                    : juce::String (hz / 1000.0f, 1) + " kHz")
-               + "). Its angle = the frequency it pulls to. Near the rim it grabs nearby frequencies; deeper inside it grabs "
-                 "the LOUD stuff of a wider range. Wheel = mass. Mass 100 % swallows into silence. Double-click = on / off.";
+        const float x = proc.value (ids::hole (t, "x")), y = proc.value (ids::hole (t, "y"));
+        const float hz = (float) Engine::freqOfU (Engine::holeU (x));
+        const juce::String where = std::abs (y) < 1.0e-4f ? "both channels" : (y > 0 ? (y > 0.44f ? "left only" : "mostly left")
+                                                                                       : (y < -0.44f ? "right only" : "mostly right"));
+        return "BLACK HOLE " + juce::String (t + 1) + " - pulls towards " + (hz < 1000 ? juce::String (juce::roundToInt (hz)) + " Hz"
+                                                                                  : juce::String (hz / 1000.0f, 1) + " kHz")
+               + " (the rim frequency straight above / below it), " + where + ". Left / right = its pitch, up / down = which "
+                 "channel (on the dashed line: both). Wheel = mass. Double-click = on / off.";
     }
     return kIntro;
 }
@@ -92,11 +94,21 @@ void FieldView::mouseDown (const juce::MouseEvent& e)
     gesture (dragging, true);
 }
 
+juce::Point<float> FieldView::snapField (juce::Point<float> f, bool allowSnap) const
+{
+    // Snap to the horizontal center line within 8 px: there a hole / the center acts on left and
+    // right equally (user 2026-12-15: "so I affect both right and left equally when I don't need panning").
+    const float pxPerUnit = toScreen (1, 0).x - toScreen (0, 0).x;
+    if (allowSnap && std::abs (f.y) * pxPerUnit < 8.0f)
+        f.y = 0.0f;
+    return f;
+}
+
 void FieldView::mouseDrag (const juce::MouseEvent& e)
 {
     if (dragging < 0)
         return;
-    auto f = toField (e.position);
+    auto f = snapField (toField (e.position), ! e.mods.isAltDown());
     const float r = std::hypot (f.x, f.y), maxR = dragging == 3 ? 0.97f : 1.0f;
     if (r > maxR) f *= maxR / r;
     if (dragging == 3) { setParam (ids::cx, f.x); setParam (ids::cy, f.y); }
@@ -143,7 +155,10 @@ void FieldView::tick()
     auto& eng = proc.getEngine();
     for (size_t c = 0; c < 2; ++c)
         for (size_t b = 0; b < (size_t) Engine::kBands; ++b)
+        {
             rays[c][b] = std::max (eng.display[c][b].load(), rays[c][b] * 0.88f);
+            turns[c][b] = eng.displayTurn[c][b].load();
+        }
     animPhase += 1.0 / 30.0;
     repaint();
 }
@@ -177,7 +192,19 @@ void FieldView::paint (juce::Graphics& g)
         }
     }
 
-    // Rays: from each band's rim point towards the center; length = output level of that band.
+    // Rays: from each band's rim point towards the center, length = INPUT level of that band.
+    // Turned by the whirlpool, and bent into the black holes by exactly the pull the sound gets
+    // (Engine::holePull): a ray whose frequency is captured ends inside the hole.
+    struct HoleDraw { Engine::HoleShape shape; juce::Point<float> pos; juce::Colour col; };
+    std::vector<HoleDraw> live;
+    for (int h = 0; h < kHoles; ++h)
+    {
+        const float m = proc.value (ids::hole (h, "mass")) / 100.0f;
+        if (m <= 0.001f)
+            continue;
+        const float x = proc.value (ids::hole (h, "x")), y = proc.value (ids::hole (h, "y"));
+        live.push_back ({ Engine::holeShape (x, y, m, proc.value (ids::hole (h, "spin"))), toScreen (x, y), kHoleCol[h] });
+    }
     const bool stereo = proc.numActiveChannels() > 1;
     for (int c = 0; c < (stereo ? 2 : 1); ++c)
     {
@@ -187,12 +214,49 @@ void FieldView::paint (juce::Graphics& g)
             const float len = rays[(size_t) c][(size_t) b];
             if (len < 0.01f)
                 continue;
-            const float a = (float) Engine::angleOf (c, (b + 0.5) / Engine::kBands);
+            const float u = ((float) b + 0.5f) / (float) Engine::kBands;
+            const float a = (float) Engine::angleOf (c, u) + turns[(size_t) c][(size_t) b];
             const auto rim = toScreen (std::cos (a), std::sin (a));
             const auto tip = rim + (C - rim) * len;
-            g.setColour (col.withAlpha (0.25f + 0.6f * len));
-            g.drawLine ({ rim, tip }, 1.6f);
+            float pullSum = 0.0f, keep = 1.0f;
+            juce::Point<float> bend;
+            juce::Colour rc = col;
+            for (auto& H : live)
+            {
+                const auto [pull, core] = Engine::holePull (H.shape, c, u);
+                if (pull <= 0.001f)
+                    continue;
+                bend += (H.pos - tip) * pull;
+                pullSum += pull;
+                keep *= 1.0f - H.shape.swallow * core;
+                rc = rc.interpolatedWith (H.col, std::min (1.0f, pull) * 0.7f);
+            }
+            if (pullSum > 1.0f)
+                bend /= pullSum;
+            const auto end = tip + bend;
+            g.setColour (rc.withAlpha ((0.25f + 0.6f * len) * (0.15f + 0.85f * keep)));
+            if (pullSum > 0.001f)
+            {
+                juce::Path p;
+                p.startNewSubPath (rim);
+                p.quadraticTo (rim + (tip - rim) * 0.8f, end); // straight out of the rim, then curving in
+                g.strokePath (p, juce::PathStrokeType (1.6f));
+            }
+            else
+                g.drawLine ({ rim, tip }, 1.6f);
         }
+    }
+
+    // The center line: snap target for holes and the center (on it = left and right alike).
+    {
+        juce::Path line;
+        line.startNewSubPath (mid.x - R, mid.y);
+        line.lineTo (mid.x + R, mid.y);
+        juce::Path dashed;
+        const float dashes[] = { 5.0f, 5.0f };
+        juce::PathStrokeType (1.0f).createDashedStroke (dashed, line, dashes, 2);
+        g.setColour (th::mix (0.35f));
+        g.fillPath (dashed);
     }
 
     // Rim + frequency ticks (top = left channel, bottom = right channel).
@@ -234,11 +298,28 @@ void FieldView::paint (juce::Graphics& g)
         const auto col = kHoleCol[h];
         if (m > 0.001f)
         {
-            const float reach = (0.08f + 0.45f * m) * R;
-            g.setColour (col.withAlpha (0.12f));
+            const float reach = (10.0f + 60.0f * m); // just a glow sized by mass (the reach is in pitch, see the bent rays)
+            juce::ColourGradient glow (col.withAlpha (0.35f), P, col.withAlpha (0.0f), P.translated (reach, 0), true);
+            g.setGradientFill (glow);
             g.fillEllipse (P.x - reach, P.y - reach, 2 * reach, 2 * reach);
-            g.setColour (col.withAlpha (0.35f));
-            g.drawEllipse (P.x - reach, P.y - reach, 2 * reach, 2 * reach, 1.0f);
+        }
+        // Guide: the hole's pitch is the rim frequency straight above / below it.
+        {
+            const float hxv = proc.value (ids::hole (h, "x")), hyv = proc.value (ids::hole (h, "y"));
+            const float rimY = std::sqrt (std::max (0.0f, 1.0f - hxv * hxv));
+            g.setColour (col.withAlpha (m > 0.001f ? 0.45f : 0.18f));
+            const float y0 = hyv >= -1.0e-4f ? rimY : -rimY;
+            juce::Path guide, dashed;
+            guide.startNewSubPath (P);
+            guide.lineTo (toScreen (hxv, std::abs (hyv) < 1.0e-4f ? rimY : y0));
+            if (std::abs (hyv) < 1.0e-4f)
+            {
+                guide.startNewSubPath (P);
+                guide.lineTo (toScreen (hxv, -rimY));
+            }
+            const float dashes[] = { 2.0f, 4.0f };
+            juce::PathStrokeType (1.0f).createDashedStroke (dashed, guide, dashes, 2);
+            g.fillPath (dashed);
         }
         const float core = 7.0f + 9.0f * m;
         g.setColour (juce::Colours::black);
@@ -313,7 +394,7 @@ VortexEditor::VortexEditor (VortexProcessor& p) : AudioProcessorEditor (p), proc
              "Drag the center towards the bass to dissolve the bass, towards the top to dissolve the air.");
     addKnob (ids::mix, "MIX", "MIX - 0 = dry, 100 = only Vortex.");
     addKnob (ids::whirl, "WHIRL",
-             "WHIRL - the whirlpool. Every frequency starts turning around the circle; the LOUD ones (rays reaching the center) "
+             "WHIRL - the whirlpool. Every frequency starts turning around the circle; the LOUD ones (long rays) "
              "turn fastest. Turning past 9 or 3 o'clock carries a sound into the other channel. Below 100 % the swirl springs "
              "back (a wobble); at 100 % it never comes back = full tornado / jumble.");
     addKnob (ids::speed, "SPEED",
@@ -321,9 +402,9 @@ VortexEditor::VortexEditor (VortexProcessor& p) : AudioProcessorEditor (p), proc
     addKnob (ids::out, "OUTPUT", "OUTPUT - final level in dB.");
     for (int h = 0; h < kHoles; ++h)
         addKnob (ids::hole (h, "mass"), "MASS " + juce::String (h + 1),
-                 "MASS of black hole " + juce::String (h + 1) + " - pull strength AND size of its reach. Low = gentle bend of nearby "
-                 "frequencies towards it. High = a wide range collapses into its frequency. 100 % = everything it reaches is "
-                 "swallowed into silence (the void).");
+                 "MASS of black hole " + juce::String (h + 1) + " - how hard and how wide it pulls. Low = nearby frequencies bend "
+                 "towards its pitch. ~60 % = an octave either side collapses onto its pitch. Up to 70 % nothing gets quieter; "
+                 "70-100 % it starts eating what it caught, 100 % = the void (silence).");
     for (int h = 0; h < kHoles; ++h)
         addKnob (ids::hole (h, "spin"), "SPIN " + juce::String (h + 1),
                  "SPIN of black hole " + juce::String (h + 1) + " - the frequencies it holds orbit around it (wobble up and down "
@@ -332,6 +413,27 @@ VortexEditor::VortexEditor (VortexProcessor& p) : AudioProcessorEditor (p), proc
         for (auto& k : knobs)
             if (k->id == ids::hole (h, "mass") || k->id == ids::hole (h, "spin"))
                 k->slider->getProperties().set ("col", (juce::int64) kHoleCol[h].getARGB());
+
+    // Preset bar (header).
+    addAndMakeVisible (presetBox);
+    presetBox.setTextWhenNothingSelected ("Presets");
+    presetBox.onChange = [this] { presetChosen(); };
+    presetBox.setTooltip ("Presets: the first ones are built in, then your own (saved with SAVE).");
+    addAndMakeVisible (saveButton);
+    saveButton.onClick = [this] { askPresetName(); };
+    addAndMakeVisible (folderButton);
+    folderButton.onClick = [] { auto f = VortexProcessor::userPresetFolder(); f.createDirectory(); f.startAsProcess(); };
+    for (auto* b : { &saveButton, &folderButton })
+    {
+        b->setColour (juce::TextButton::buttonColourId, th::boxFill());
+        b->setColour (juce::TextButton::textColourOffId, th::text());
+        b->addMouseListener (this, false);
+    }
+    presetBox.setColour (juce::ComboBox::backgroundColourId, th::boxFill());
+    presetBox.setColour (juce::ComboBox::outlineColourId, th::frame());
+    presetBox.setColour (juce::ComboBox::textColourId, th::text());
+    presetBox.addMouseListener (this, true);
+    refreshPresetList();
 
     helpText = kIntro;
     setSize (kW, kH);
@@ -375,6 +477,55 @@ void VortexEditor::addKnob (const juce::String& id, const juce::String& title, c
     knobs.push_back (std::move (k));
 }
 
+void VortexEditor::refreshPresetList()
+{
+    presetBox.clear (juce::dontSendNotification);
+    const auto factory = proc.factoryPresetNames();
+    presetBox.addSectionHeading ("Built in");
+    for (int i = 0; i < factory.size(); ++i)
+        presetBox.addItem (factory[i], 1 + i);
+    userPresets = VortexProcessor::userPresetFolder().findChildFiles (juce::File::findFiles, false, "*.xml");
+    userPresets.sort();
+    if (! userPresets.isEmpty())
+    {
+        presetBox.addSectionHeading ("Yours");
+        for (int i = 0; i < userPresets.size(); ++i)
+            presetBox.addItem (userPresets[i].getFileNameWithoutExtension(), 1001 + i);
+    }
+    presetBox.setText (proc.currentPresetName(), juce::dontSendNotification);
+}
+
+void VortexEditor::presetChosen()
+{
+    const int id = presetBox.getSelectedId();
+    if (id >= 1001 && id - 1001 < userPresets.size())
+        proc.loadUserPreset (userPresets[id - 1001]);
+    else if (id >= 1)
+        proc.loadFactoryPreset (id - 1);
+}
+
+void VortexEditor::askPresetName()
+{
+    nameDialog = std::make_unique<juce::AlertWindow> ("Save preset", "Name for this preset (saved in Documents / Partial / Vortex Presets):",
+                                                      juce::MessageBoxIconType::NoIcon, this);
+    nameDialog->addTextEditor ("name", proc.currentPresetName() == "Init" ? juce::String ("My vortex") : proc.currentPresetName());
+    nameDialog->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    nameDialog->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    nameDialog->enterModalState (true, juce::ModalCallbackFunction::create ([this] (int result)
+    {
+        if (result == 1 && nameDialog != nullptr)
+        {
+            const auto name = nameDialog->getTextEditorContents ("name");
+            if (proc.saveUserPreset (name))
+                setHelp ("Saved preset \"" + name + "\" to " + VortexProcessor::userPresetFolder().getFullPathName());
+            else
+                setHelp ("Could not save the preset (check the name / that Documents is writable).");
+            refreshPresetList();
+        }
+        nameDialog.reset();
+    }), false);
+}
+
 void VortexEditor::setHelp (const juce::String& t)
 {
     if (t != helpText)
@@ -395,7 +546,7 @@ void VortexEditor::paint (juce::Graphics& g)
     g.drawText ("circular frequency field", 210, 22, 240, 24, juce::Justification::centredLeft);
     g.setFont (th::mono (12.0f));
     g.drawText (juce::String ("v") + vortex::kVersion + th::dot() + "build " + PVST_BUILD_NUMBER + th::dot() + PVST_GIT_HASH,
-                kW - 420, 20, 400, 24, juce::Justification::centredRight);
+                kW - 300, kH - 14, 290, 12, juce::Justification::centredRight);
     g.setColour (th::frame());
     g.drawHorizontalLine (62, 16.0f, (float) kW - 16.0f);
 
@@ -413,7 +564,7 @@ void VortexEditor::paint (juce::Graphics& g)
         g.drawText (k->title, b.getX(), b.getY() - 18, b.getWidth(), 16, juce::Justification::centred);
     }
 
-    auto help = juce::Rectangle<int> (16, kH - 60, kW - 32, 48);
+    auto help = juce::Rectangle<int> (16, kH - 64, kW - 32, 48);
     g.setColour (th::frame());
     g.drawRect (help, 1);
     g.setColour (th::text());
@@ -423,6 +574,9 @@ void VortexEditor::paint (juce::Graphics& g)
 
 void VortexEditor::resized()
 {
+    presetBox.setBounds (430, 18, 250, 28);
+    saveButton.setBounds (686, 18, 60, 28);
+    folderButton.setBounds (750, 18, 70, 28);
     field.setBounds (10, 66, 570, kH - 66 - 66);
     // 3 columns x 4 rows: CRUSH DISSOLVE MIX / WHIRL SPEED OUTPUT / MASS 1-3 / SPIN 1-3.
     const int colW = 118, rowH = 126, knobH = 96;
@@ -442,6 +596,12 @@ void VortexEditor::timerCallback() { field.tick(); }
 void VortexEditor::mouseMove (const juce::MouseEvent& e)
 {
     juce::String wanted = kIntro;
+    if (e.eventComponent == &presetBox || presetBox.isParentOf (e.eventComponent))
+        wanted = "PRESETS - built-in starting points, then your own. Loading glides every control to the preset's value.";
+    else if (e.eventComponent == &saveButton)
+        wanted = "SAVE - stores the current field as your own preset (Documents / Partial / Vortex Presets).";
+    else if (e.eventComponent == &folderButton)
+        wanted = "FOLDER - opens your preset folder (share presets by copying the .xml files).";
     for (auto& k : knobs)
         if (e.eventComponent == k->slider.get() || k->slider->isParentOf (e.eventComponent))
             wanted = k->help;

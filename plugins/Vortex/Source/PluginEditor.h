@@ -32,8 +32,9 @@ private:
     juce::String helpFor (int target) const;
 
     VortexProcessor& proc;
-    std::array<std::array<float, Engine::kBands>, 2> rays {};
+    std::array<std::array<float, Engine::kBands>, 2> rays {}, turns {};
     int dragging = -1;
+    juce::Point<float> snapField (juce::Point<float> f, bool allowSnap) const; // snap y to the center line
     double animPhase = 0.0;
 };
 
@@ -66,11 +67,18 @@ private:
     void mouseMove (const juce::MouseEvent&) override;
     void addKnob (const juce::String& id, const juce::String& title, const juce::String& help);
     void setHelp (const juce::String&);
+    void refreshPresetList();
+    void presetChosen();
+    void askPresetName();
 
     VortexProcessor& proc;
     vortex::KnobLook look;
     vortex::FieldView field;
     std::vector<std::unique_ptr<Knob>> knobs;
+    juce::ComboBox presetBox;
+    juce::TextButton saveButton { "SAVE" }, folderButton { "FOLDER" };
+    juce::Array<juce::File> userPresets; // combo ids: factory 1..F, user 1001..
+    std::unique_ptr<juce::AlertWindow> nameDialog;
     juce::String helpText;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VortexEditor)
