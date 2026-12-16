@@ -51,6 +51,16 @@ vortex::Params VortexProcessor::readParams() const
     }
     p.mix = value (ids::mix) / 100.0f;
     p.fall = value (ids::fall);
+    for (int h = 0; h < kHoles; ++h)
+    {
+        p.wx[(size_t) h] = value (ids::white (h, "x"));
+        p.wy[(size_t) h] = value (ids::white (h, "y"));
+        p.force[(size_t) h] = value (ids::white (h, "force")) / 100.0f;
+    }
+    p.worm = value (ids::worm) / 100.0f;
+    p.transit = value (ids::transit);
+    p.orbit = value (ids::orbit) / 100.0f;
+    p.nova = value (ids::nova) / 100.0f;
     return p;
 }
 
@@ -166,6 +176,23 @@ const std::vector<Factory>& factory()
                                                  { ids::fall, 0.35f } } },
         { "Event horizon (notes fall in and vanish)", { { ids::hole (1, "x"), hx (300) }, { ids::hole (1, "y"), 0.0f }, { ids::hole (1, "mass"), 100.0f },
                                                         { ids::fall, 1.2f } } },
+        // v0.4: white holes (push away), wormholes, orbit, nova.
+        { "White hole: tear the chords apart", { { ids::white (0, "x"), hx (300) }, { ids::white (0, "y"), 0.0f }, { ids::white (0, "force"), 60.0f } } },
+        { "Repel the bass (white hole at 60 Hz)", { { ids::white (0, "x"), hx (60) }, { ids::white (0, "y"), 0.0f }, { ids::white (0, "force"), 75.0f } } },
+        { "Wormhole: bass reborn as air", { { ids::hole (0, "x"), hx (90) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 80.0f },
+                                            { ids::white (0, "x"), hx (1800) }, { ids::white (0, "y"), 0.0f }, { ids::worm, 100.0f } } },
+        { "Wormhole echo (dotted 8th, up an octave + fifth)", { { ids::hole (1, "x"), hx (330) }, { ids::hole (1, "y"), 0.0f }, { ids::hole (1, "mass"), 60.0f },
+                                                               { ids::white (1, "x"), hx (990) }, { ids::white (1, "y"), 0.0f }, { ids::worm, 60.0f },
+                                                               { ids::transit, 0.375f } } },
+        { "Ping-pong wormholes (L -> R)", { { ids::hole (0, "x"), hx (200) }, { ids::hole (0, "y"), 0.6f }, { ids::hole (0, "mass"), 60.0f },
+                                           { ids::white (0, "x"), hx (300) }, { ids::white (0, "y"), -0.6f }, { ids::worm, 80.0f }, { ids::transit, 0.25f } } },
+        { "Orbiting holes", { { ids::hole (0, "x"), hx (110) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 50.0f },
+                              { ids::hole (1, "x"), hx (700) }, { ids::hole (1, "y"), 0.0f }, { ids::hole (1, "mass"), 40.0f },
+                              { ids::hole (2, "x"), hx (4000) }, { ids::hole (2, "y"), 0.0f }, { ids::hole (2, "mass"), 40.0f }, { ids::orbit, 45.0f } } },
+        { "Binary star (black + white hole circling)", { { ids::hole (1, "x"), hx (800) }, { ids::hole (1, "y"), 0.0f }, { ids::hole (1, "mass"), 55.0f },
+                                                         { ids::white (1, "x"), hx (1300) }, { ids::white (1, "y"), 0.0f }, { ids::white (1, "force"), 55.0f },
+                                                         { ids::orbit, 35.0f } } },
+        { "Supernova drums", { { ids::nova, 55.0f } } },
     };
     return list;
 }

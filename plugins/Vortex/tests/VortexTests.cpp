@@ -182,6 +182,7 @@ static void testEngineNeutral()
 }
 
 static float holeX (double hz) { return (float) Engine::holeXForU (Engine::uOfFreq (hz)); }
+static float whiteX (double hz) { return holeX (hz); } // white holes are placed the same way
 
 static void testHolePull()
 {
@@ -375,7 +376,9 @@ static void testExtremesAndSafety()
     Rig rig2 ({ { ids::crush, 100.0f }, { ids::dissolve, 100.0f }, { ids::whirl, 100.0f }, { ids::speed, -2.0f },
                 { ids::cx, 0.5f }, { ids::cy, 0.6f },
                 { ids::hole (0, "mass"), 100.0f }, { ids::hole (1, "mass"), 100.0f }, { ids::hole (2, "mass"), 100.0f },
-                { ids::hole (0, "spin"), 10.0f }, { ids::hole (1, "x"), 0.0f }, { ids::hole (1, "y"), 0.0f } });
+                { ids::hole (0, "spin"), 10.0f }, { ids::hole (1, "x"), 0.0f }, { ids::hole (1, "y"), 0.0f },
+                { ids::white (0, "force"), 100.0f }, { ids::white (1, "force"), 100.0f }, { ids::white (2, "force"), 100.0f },
+                { ids::white (0, "x"), 0.0f }, { ids::worm, 100.0f }, { ids::transit, 0.3f }, { ids::orbit, 100.0f }, { ids::nova, 100.0f } });
     auto [xl, xr] = rig2.run (l, r);
     check (finiteAll (xl) && finiteAll (xr), "everything at max: no NaN");
     check (rig2.p.safetyFaults() == 0 && rig.p.safetyFaults() == 0, "safety stage never had to catch a NaN");
@@ -501,6 +504,27 @@ static void renderDemos (const juce::File& dir)
                                     { ids::fall, 1.2f } }, {} },
         { "10_fall_slow_bass_melt", { { ids::hole (0, "x"), h100.x }, { ids::hole (0, "y"), h100.y }, { ids::hole (0, "mass"), 65.0f },
                                       { ids::fall, 1.5f } }, {} },
+        // v0.4: white holes, wormholes, orbit, nova.
+        { "11_white_hole_tear_chords", { { ids::white (0, "x"), whiteX (300.0) }, { ids::white (0, "y"), 0.0f }, { ids::white (0, "force"), 60.0f } }, {} },
+        { "12_white_hole_repel_bass", { { ids::white (0, "x"), whiteX (60.0) }, { ids::white (0, "y"), 0.0f }, { ids::white (0, "force"), 75.0f } }, {} },
+        { "13_white_hole_sweep_100Hz_to_5kHz", { { ids::white (1, "y"), 0.0f }, { ids::white (1, "force"), 70.0f } },
+          [] (Rig& rig, int blk) { rig.apply ({ { ids::white (1, "x"), whiteX (100.0 * std::pow (50.0, std::min (1.0, blk / 1100.0))) } }); } },
+        { "14_wormhole_bass_reborn_as_air", { { ids::hole (0, "x"), holeX (90.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 80.0f },
+                                              { ids::white (0, "x"), whiteX (1800.0) }, { ids::white (0, "y"), 0.0f }, { ids::worm, 100.0f } }, {} },
+        { "15_wormhole_echo", { { ids::hole (1, "x"), holeX (330.0) }, { ids::hole (1, "y"), 0.0f }, { ids::hole (1, "mass"), 60.0f },
+                                { ids::white (1, "x"), whiteX (990.0) }, { ids::white (1, "y"), 0.0f }, { ids::worm, 60.0f }, { ids::transit, 0.375f } }, {} },
+        { "16_wormhole_pingpong_L_to_R", { { ids::hole (0, "x"), holeX (200.0) }, { ids::hole (0, "y"), 0.6f }, { ids::hole (0, "mass"), 60.0f },
+                                           { ids::white (0, "x"), whiteX (300.0) }, { ids::white (0, "y"), -0.6f }, { ids::worm, 80.0f }, { ids::transit, 0.25f } }, {} },
+        { "17_orbiting_holes", { { ids::hole (0, "x"), holeX (110.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 50.0f },
+                                 { ids::hole (1, "x"), holeX (700.0) }, { ids::hole (1, "y"), 0.0f }, { ids::hole (1, "mass"), 40.0f },
+                                 { ids::hole (2, "x"), holeX (4000.0) }, { ids::hole (2, "y"), 0.0f }, { ids::hole (2, "mass"), 40.0f }, { ids::orbit, 45.0f } }, {} },
+        { "18_binary_star", { { ids::hole (1, "x"), holeX (800.0) }, { ids::hole (1, "y"), 0.0f }, { ids::hole (1, "mass"), 55.0f },
+                              { ids::white (1, "x"), whiteX (1300.0) }, { ids::white (1, "y"), 0.0f }, { ids::white (1, "force"), 55.0f }, { ids::orbit, 35.0f } }, {} },
+        { "19_supernova_drums", { { ids::nova, 70.0f } }, {} },
+        { "20_cosmic_everything", { { ids::hole (0, "x"), holeX (100.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 70.0f },
+                                    { ids::white (0, "x"), whiteX (1200.0) }, { ids::white (0, "y"), 0.3f }, { ids::white (0, "force"), 40.0f },
+                                    { ids::white (1, "x"), whiteX (400.0) }, { ids::white (1, "y"), -0.2f }, { ids::white (1, "force"), 50.0f },
+                                    { ids::worm, 70.0f }, { ids::transit, 0.5f }, { ids::orbit, 30.0f }, { ids::nova, 40.0f } }, {} },
     };
     for (auto& d : demos)
     {
@@ -517,7 +541,10 @@ static void snapshot (const juce::File& png)
     const juce::Point<float> h100 { holeX (100.0), 0.0f }, h2k { holeX (2000.0), -0.3f };
     Rig rig ({ { ids::hole (0, "x"), h100.x }, { ids::hole (0, "y"), h100.y }, { ids::hole (0, "mass"), 65.0f },
                { ids::hole (1, "x"), h2k.x }, { ids::hole (1, "y"), h2k.y }, { ids::hole (1, "mass"), 40.0f }, { ids::hole (1, "spin"), 2.0f },
-               { ids::cx, 0.15f }, { ids::cy, -0.1f }, { ids::whirl, 30.0f } });
+               { ids::cx, 0.15f }, { ids::cy, -0.1f }, { ids::whirl, 30.0f },
+               { ids::white (0, "x"), whiteX (300.0) }, { ids::white (0, "y"), 0.0f }, { ids::white (0, "force"), 60.0f },
+               { ids::white (1, "x"), whiteX (4000.0) }, { ids::white (1, "y"), 0.35f }, { ids::white (1, "force"), 30.0f },
+               { ids::worm, 60.0f }, { ids::transit, 0.3f }, { ids::nova, 50.0f } });
     auto [l, r] = demoSong (2.0);
     rig.run (l, r);
     std::unique_ptr<juce::AudioProcessorEditor> ed (rig.p.createEditor());
@@ -536,7 +563,10 @@ static void bench()
     {
         Rig rig (mode == 0 ? Settings {} : Settings { { ids::crush, 70.0f }, { ids::dissolve, 50.0f }, { ids::whirl, 70.0f },
                                                       { ids::hole (0, "mass"), 60.0f }, { ids::hole (1, "mass"), 60.0f },
-                                                      { ids::hole (2, "mass"), 60.0f }, { ids::hole (2, "spin"), 3.0f } });
+                                                      { ids::hole (2, "mass"), 60.0f }, { ids::hole (2, "spin"), 3.0f },
+                                                      { ids::white (0, "force"), 60.0f }, { ids::white (1, "force"), 60.0f },
+                                                      { ids::white (2, "force"), 60.0f }, { ids::worm, 60.0f }, { ids::transit, 0.4f },
+                                                      { ids::orbit, 50.0f }, { ids::nova, 60.0f } });
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         rig.run (l, r);
         const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
@@ -641,6 +671,212 @@ static void testFall()
                                                                        + juce::String (peakHz (ls, ls.size() - 32768), 0) + " Hz)");
 }
 
+
+// ---- v0.4: white holes, wormhole, orbit, nova -------------------------------------------------
+
+static void testWhiteHoles()
+{
+    // A 500 Hz tone just above a white hole at 400 Hz (force 60) is pushed UP, stays one steady tone, keeps its level.
+    auto s = sine (500.0, 3.0);
+    Rig r ({ { ids::white (0, "x"), whiteX (400.0) }, { ids::white (0, "y"), 0.0f }, { ids::white (0, "force"), 60.0f } });
+    auto [l, rr] = r.run (s, s);
+    const double f = peakHz (l, l.size() - 32768), fr = peakHz (rr, rr.size() - 32768);
+    const float lvl = db (rms (l, l.size() / 2, l.size())) - db (rms (s, s.size() / 2, s.size()));
+    const float rip = rippleDb (l, l.size() / 2);
+    check (f > 560.0 && fr > 560.0, "white hole at 400 Hz pushes a 500 Hz tone up (L " + juce::String (f, 0) + ", R " + juce::String (fr, 0) + " Hz)");
+    check (std::abs (lvl) < 1.5f && rip < 2.0f, "pushed tone keeps its level and stays steady (" + juce::String (lvl, 2) + " dB, wobble "
+                                                    + juce::String (rip, 2) + " dB)");
+
+    // A tone below it is pushed DOWN.
+    auto s3 = sine (320.0, 3.0);
+    Rig rd ({ { ids::white (0, "x"), whiteX (400.0) }, { ids::white (0, "y"), 0.0f }, { ids::white (0, "force"), 60.0f } });
+    auto [dl, dr] = rd.run (s3, s3);
+    const double fd = peakHz (dl, dl.size() - 32768);
+    check (fd < 290.0, "a 320 Hz tone below the 400 Hz white hole is pushed down (" + juce::String (fd, 0) + " Hz)");
+
+    // A tone right ON the white hole is torn in two: one part above, one below, almost nothing left at 500 Hz.
+    Rig r2 ({ { ids::white (0, "x"), whiteX (500.0) }, { ids::white (0, "y"), 0.0f }, { ids::white (0, "force"), 60.0f } });
+    auto [l2, rr2] = r2.run (s, s);
+    const size_t from = l2.size() - 32768;
+    const float below = bandShare (l2, from, 200, 470), above = bandShare (l2, from, 530, 1200), mid = bandShare (l2, from, 490, 510);
+    const float lvl2 = db (rms (l2, l2.size() / 2, l2.size())) - db (rms (s, s.size() / 2, s.size()));
+    check (below > -6.0f && above > -6.0f && mid < -20.0f, "tone on a white hole splits in two (below " + juce::String (below, 1) + " dB, above "
+                                                               + juce::String (above, 1) + " dB, left at 500 Hz " + juce::String (mid, 1) + " dB)");
+    check (std::abs (lvl2) < 2.0f, "split keeps the level (" + juce::String (lvl2, 2) + " dB)");
+
+    // Far away: nothing happens. Left-only white hole: the right channel is untouched.
+    Rig r3 ({ { ids::white (0, "x"), whiteX (8000.0) }, { ids::white (0, "y"), 0.0f }, { ids::white (0, "force"), 60.0f } });
+    auto [l3, rr3] = r3.run (s, s);
+    check (std::abs (peakHz (l3, l3.size() - 32768) - 500.0) < 3.0, "a far white hole leaves the tone alone");
+    Rig r4 ({ { ids::white (0, "x"), whiteX (400.0) }, { ids::white (0, "y"), 0.6f }, { ids::white (0, "force"), 60.0f } });
+    auto [l4, rr4] = r4.run (s, s);
+    check (peakHz (l4, l4.size() - 32768) > 560.0 && std::abs (peakHz (rr4, rr4.size() - 32768) - 500.0) < 3.0,
+           "white hole in the left half: left pushed, right untouched");
+
+    // Force 100 on a saw: no NaN, level sane, the region around the hole is emptied.
+    auto sw = saw (110.0, 3.0, 0.2f);
+    Rig r5 ({ { ids::white (1, "x"), whiteX (660.0) }, { ids::white (1, "y"), 0.0f }, { ids::white (1, "force"), 100.0f } });
+    auto [l5, rr5] = r5.run (sw, sw);
+    const float g5 = bandShare (l5, l5.size() - 32768, 600, 720), g5dry = bandShare (sw, sw.size() - 32768, 600, 720);
+    const float lv5 = db (rms (l5, l5.size() / 2, l5.size())) - db (rms (sw, sw.size() / 2, sw.size()));
+    check (finiteAll (l5) && g5 < g5dry - 15.0f && std::abs (lv5) < 3.0f, "force 100 on a saw: a gap opens at 660 Hz (" + juce::String (g5dry, 1)
+                                                                             + " -> " + juce::String (g5, 1) + " dB), level " + juce::String (lv5, 2) + " dB");
+}
+
+static void testWormhole()
+{
+    // Black hole 1 at 200 Hz (mass 50), white hole 1 at 800 Hz, WORMHOLE 100: the 200 Hz tone comes out at ~800 Hz.
+    auto s = sine (200.0, 3.0);
+    Settings base { { ids::hole (0, "x"), holeX (200.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 50.0f },
+                    { ids::white (0, "x"), whiteX (800.0) }, { ids::white (0, "y"), 0.0f }, { ids::worm, 100.0f } };
+    Rig r (base);
+    auto [l, rr] = r.run (s, s);
+    const size_t from = l.size() - 32768;
+    const float exit = bandShare (l, from, 740, 860), left = bandShare (l, from, 180, 220);
+    const float lvl = db (rms (l, l.size() / 2, l.size())) - db (rms (s, s.size() / 2, s.size()));
+    check (exit > -3.0f && left < -10.0f, "wormhole: a 200 Hz tone caught by black hole 1 comes out of white hole 1 at 800 Hz (exit "
+                                              + juce::String (exit, 1) + " dB, left at 200 Hz " + juce::String (left, 1) + " dB)");
+    check (std::abs (lvl) < 2.0f && rippleDb (l, l.size() / 2) < 3.0f, "wormhole keeps the level and the tone steady (" + juce::String (lvl, 2) + " dB)");
+
+    // Mass 100 = void, but with WORMHOLE 100 everything comes out the other side instead.
+    Settings vs = base; vs[ids::hole (0, "mass")] = 100.0f;
+    Rig rv (vs);
+    auto [lv, rv2] = rv.run (s, s);
+    const float lvlV = db (rms (lv, lv.size() / 2, lv.size())) - db (rms (s, s.size() / 2, s.size()));
+    check (lvlV > -3.0f && bandShare (lv, lv.size() - 32768, 740, 860) > -3.0f, "mass 100 + wormhole: the void re-emits at 800 Hz ("
+                                                                                     + juce::String (lvlV, 1) + " dB)");
+
+    // White hole in the right half: a left-channel catch comes out on the right.
+    Settings sr = base; sr[ids::white (0, "y")] = -0.7f;
+    Rig rs (sr);
+    Sig z (s.size(), 0.0f);
+    auto [ls, rs2] = rs.run (s, z);
+    const float rOut = db (rms (rs2, rs2.size() / 2, rs2.size()));
+    check (rOut > -20.0f && std::abs (peakHz (rs2, rs2.size() - 32768) - 800.0) < 40.0, "exit on the right half: left catch comes out on the right ("
+                                                                                            + juce::String (rOut, 1) + " dBFS)");
+
+    // TRANSIT 0.5 s: a 0.3 s burst at 200 Hz -> the 800 Hz copy appears ~0.5 s later (an echo).
+    Settings ts = base; ts[ids::transit] = 0.5f;
+    Rig rt (ts);
+    const size_t lat = (size_t) rt.p.getLatencySamples();
+    Sig x ((size_t) (kSr * 3.0), 0.0f);
+    for (size_t i = (size_t) (1.0 * kSr); i < (size_t) (1.3 * kSr); ++i)
+        x[i] = 0.3f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 200.0 * (double) i / kSr);
+    auto [lt, rt2] = rt.run (x, x);
+    auto band800 = [&] (double t0) { return bandShare (Sig (lt.begin() + (long) (t0 * kSr) + (long) lat, lt.begin() + (long) (t0 * kSr) + (long) lat + 9600), 0, 740, 860); };
+    auto lvlAt = [&] (double t0) { return db (rms (lt, (size_t) (t0 * kSr) + lat, (size_t) (t0 * kSr) + lat + 9600)); };
+    // (During the burst its 200 Hz core is in the tunnel: the output is quiet there, and has no 800 Hz yet.)
+    check (band800 (1.1) < -10.0f && lvlAt (1.65) > -25.0f && lvlAt (1.65) > lvlAt (1.1) + 10.0f && band800 (1.65) > -3.0f,
+           "transit 0.5 s: no 800 Hz during the burst (" + juce::String (band800 (1.1), 1) + " dB), its 800 Hz echo arrives 0.5 s later ("
+               + juce::String (band800 (1.65), 1) + " dB, " + juce::String (lvlAt (1.65), 1) + " dBFS)");
+    check (finiteAll (lt) && lvlAt (2.6) < -80.0f, "transit: the echo is gone afterwards (" + juce::String (lvlAt (2.6), 1) + " dBFS)");
+}
+
+static void testOrbit()
+{
+    // ORBIT moves the holes on their own: a tone caught by a 100 Hz hole drifts in pitch over time.
+    auto s = sine (200.0, 8.0);
+    Rig r ({ { ids::hole (0, "x"), holeX (150.0) }, { ids::hole (0, "y"), 0.0f }, { ids::hole (0, "mass"), 60.0f }, { ids::orbit, 70.0f } });
+    float xmin = 9, xmax = -9;
+    auto [l, rr] = r.run (s, s, [&r, &xmin, &xmax] (int)
+    {
+        const float x = r.p.getEngine().displayHoleX[0].load();
+        xmin = std::min (xmin, x); xmax = std::max (xmax, x);
+    });
+    double lo = 1e9, hi = 0;
+    for (size_t from = 48000; from + 9000 < l.size(); from += 12000)
+    {
+        const double f = peakHzAt (l, from);
+        lo = std::min (lo, f); hi = std::max (hi, f);
+    }
+    check (xmax - xmin > 0.3f && hi - lo > 30.0, "orbit: hole 1 moves on its own (x " + juce::String (xmin, 2) + " .. " + juce::String (xmax, 2)
+                                                     + "), the caught tone drifts " + juce::String (lo, 0) + " .. " + juce::String (hi, 0) + " Hz");
+    check (finiteAll (l) && finiteAll (rr), "orbit: no NaN");
+    // ORBIT back to 0: the hole returns to where it was put.
+    r.apply ({ { ids::orbit, 0.0f } });
+    r.run (Sig (48000, 0.0f), Sig (48000, 0.0f));
+    check (std::abs (r.p.getEngine().displayHoleX[0].load() - holeX (150.0)) < 1.0e-3f, "orbit 0: the hole is back on its spot");
+}
+
+static void testNova()
+{
+    // 300 Hz bursts every 0.6 s: with NOVA each burst starts flung away from 300 Hz and settles back on it.
+    Sig x ((size_t) (kSr * 4.0), 0.0f);
+    for (size_t i = 0; i < x.size(); ++i)
+    {
+        const double t = std::fmod ((double) i / kSr, 0.6);
+        if (t < 0.5 && i > (size_t) (0.3 * kSr))
+            x[i] = 0.3f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 300.0 * (double) i / kSr) * (float) std::min (1.0, t / 0.002);
+    }
+    Rig r ({ { ids::nova, 30.0f } }); // blast length 0.52 s: over before the next hit
+    const size_t lat = (size_t) r.p.getLatencySamples();
+    auto [l, rr] = r.run (x, x);
+    int flung = 0, settled = 0;
+    juce::String detail;
+    for (int burst = 1; burst <= 5; ++burst)
+    {
+        const size_t on = (size_t) (burst * 0.6 * kSr) + lat;
+        const double early = peakHzAt (l, on + (size_t) (0.02 * kSr)), late = peakHzAt (l, on + (size_t) (0.4 * kSr));
+        flung += std::abs (early - 300.0) > 12.0 ? 1 : 0;
+        settled += std::abs (late - 300.0) < 4.0 ? 1 : 0;
+        detail << juce::String (early, 0) << "->" << juce::String (late, 0) << " ";
+    }
+    check (flung >= 4 && settled == 5, "nova: hits are flung away from 300 Hz and fall back (" + detail + "Hz)");
+    check (finiteAll (l) && peak (l) < 0.99f, "nova: no NaN, below the ceiling");
+    // A steady tone (no hits) is left alone.
+    auto s = sine (440.0, 3.5);
+    Rig r2 ({ { ids::nova, 100.0f } });
+    auto [l2, rr2] = r2.run (s, s);
+    float err = 0;
+    // (its start is a hit: at NOVA 100 that blast is over after 1.5 s)
+    for (size_t i = (size_t) (2.0 * kSr); i < s.size(); ++i) err = std::max (err, std::abs (l2[i] - s[i - lat]));
+    check (err < 1.0e-2f, "nova: a steady tone without new hits passes unchanged (max error " + juce::String (err, 4) + ")");
+}
+
+static void testNovaOnLoop()
+{
+    // The demo loop has a hit every 0.25 s (kick / hat) over a bass line + pad: NOVA must fire on every hit and
+    // nowhere else (a bass note's 10 ms energy swings with its phase and used to fire false hits in between).
+    auto [l, r] = demoSong (6.0);
+    Rig rig ({ { ids::nova, 70.0f } });
+    float last = 0.0f;
+    std::vector<double> at;
+    rig.run (l, r, [&] (int blk)
+    {
+        const float b = rig.p.getEngine().displayBlast.load();
+        if (b > last + 0.05f) at.push_back (blk * kBlock / kSr);
+        last = b;
+    });
+    bool regular = at.size() >= 22 && at.size() <= 25;
+    for (size_t i = 1; i < at.size(); ++i)
+        regular = regular && std::abs (at[i] - at[i - 1] - 0.25) < 0.03;
+    check (regular, "nova on a drum loop: fires on every hit (" + juce::String ((int) at.size()) + " blasts in 6 s, hits every 0.25 s), nothing in between");
+}
+
+static void testV04Transparency()
+{
+    // After using every v0.4 control and returning to 0: exact again (engine alone).
+    auto k = kick (4.0, 0.9f);
+    Engine e;
+    e.setParams ({});
+    e.prepare (kSr, 2);
+    Params used;
+    used.hx[0] = holeX (100.0); used.mass[0] = 0.8f;
+    used.wx[0] = whiteX (300.0); used.force[0] = 0.8f; used.wx[1] = whiteX (2000.0); used.force[1] = 0.5f;
+    used.worm = 1.0f; used.transit = 0.2f; used.orbit = 0.7f; used.nova = 1.0f;
+    Sig a = k, b = k;
+    for (size_t at = 0; at < a.size(); at += kBlock)
+    {
+        e.setParams (at < a.size() / 4 ? used : Params {});
+        float* p[2] = { a.data() + at, b.data() + at };
+        e.process (p, (int) std::min<size_t> (kBlock, a.size() - at));
+    }
+    float err = 0;
+    for (size_t i = a.size() * 2 / 3; i < a.size(); ++i)
+        err = std::max (err, std::abs (a[i] - k[i - (size_t) e.latency()]));
+    check (err < 1.0e-3f, "after white holes / wormhole / orbit / nova went back to 0: exact again (max error " + juce::String (err, 5) + ")");
+}
+
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -648,12 +884,17 @@ int main (int argc, char** argv)
     for (int i = 1; i < argc; ++i) args.add (argv[i]);
     if (args.contains ("--snapshot")) { snapshot (juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--snapshot") + 1])); return 0; }
     if (args.contains ("--bench")) { bench(); return 0; }
-
     testEngineNeutral();
     testNeutral();
     testHolePull();
     testPullQuality();
     testFall();
+    testWhiteHoles();
+    testWormhole();
+    testOrbit();
+    testNova();
+    testNovaOnLoop();
+    testV04Transparency();
     testTransparency();
     testCenter();
     testWhirl();

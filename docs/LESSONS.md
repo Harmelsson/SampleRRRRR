@@ -223,5 +223,14 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   by measuring 20 ms RMS ripple, every other test passed). Fix: map with the true (phase-derived) frequency, then give every
   bin of a peak's region the peak's shift, channel and phase rotation -> wobble < 0.5 dB, level kept. Keep scrambling
   effects (DISSOLVE) unlocked on purpose. Splitting the fractional shift over two bins made it worse (power-sum smear). (v0.3)
+- **Onset detection in a spectral effect: don't use the FFT frames' energy** (Vortex v0.4 NOVA). Bass below ~60 Hz leaks
+  into the DC bin depending on its phase, so per-frame energy wobbles on any bass line and spectral flux fires between the
+  hits; frame-to-frame flux also misses hits because a hit slides into a 2048 window over 4 hops. What worked: time domain,
+  energy of the newest hop after a first difference (+6 dB/oct) vs the mean of the 4 hops before, x3, 60 ms refractory.
+  Test it on a loop with a bass line (count the triggers), not only on clean bursts.
+- **Effects that "fade back to exact" need a finite envelope**: an exponential decay to a 1e-4 cutoff takes ~9 time
+  constants, so the sound stays slightly changed for seconds. Use e.g. (1 - t/len)^3, which lands on 0. (Vortex v0.4)
+- **Splitting energy into two destinations in a phase vocoder**: give each destination its own phase-offset accumulator and
+  phase-lock both to the peak; split power (sqrt of the share) so the level stays. Clean two-tone split, no beating. (v0.4)
 - **Add a level-steadiness check to every spectral effect test** (max-min of 20 ms RMS on a steady sine): peak-frequency and
   overall-level checks do not see tremolo / beating.

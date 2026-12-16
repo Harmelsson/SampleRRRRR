@@ -26,13 +26,16 @@ public:
 private:
     juce::Point<float> toScreen (float x, float y) const;
     juce::Point<float> toField (juce::Point<float> screen) const;
-    int hitTarget (juce::Point<float> screen) const; // -1 none, 0..2 hole, 3 center
+    int hitTarget (juce::Point<float> screen) const; // -1 none, 0..2 black hole, 3 center, 4..6 white hole
     void setParam (const juce::String& id, float v);
     void gesture (int target, bool begin);
     juce::String helpFor (int target) const;
 
     VortexProcessor& proc;
     std::array<std::array<float, Engine::kBands>, 2> rays {}, turns {}, falls {};
+    std::array<juce::Point<float>, 6> holeAt {}; // v0.4: where the holes are drawn (field units; ORBIT moves them)
+    float blast = 0.0f;                          // v0.4: NOVA flash
+    juce::Point<float> paramPos (int i) const;   // a hole's own (un-orbited) position: 0..2 black, 3..5 white
     int dragging = -1;
     juce::Point<float> snapField (juce::Point<float> f, bool allowSnap) const; // snap y to the center line
     double animPhase = 0.0;
