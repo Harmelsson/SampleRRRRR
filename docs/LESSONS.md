@@ -234,3 +234,21 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   phase-lock both to the peak; split power (sqrt of the share) so the level stays. Clean two-tone split, no beating. (v0.4)
 - **Add a level-steadiness check to every spectral effect test** (max-min of 20 ms RMS on a steady sine): peak-frequency and
   overall-level checks do not see tremolo / beating.
+
+## Elegy (concert grand, 2026-12-16)
+- **Don't Hann-window an impulse response to read its frequency response.** The window kills the IR's early part (where
+  the highs are) and the board looked 20 dB too dark; a plain FFT of the whole (faded) IR showed it was nearly flat.
+- **Modal body: scale each mode's amplitude by sqrt(decay rate x mode spacing)** or the energy response tilts (low,
+  long-ringing modes dominate). And a dense modal board still gives per-key level swings of 10-17 dB: real technicians
+  voice the hammers to the board, so the engine must too (per-key gain from the board's response at the note's partials).
+  Measure that response at a resolution finer than one body mode (1/96 octave): 1/24-octave smoothing hid a notch that a
+  fundamental sat in (7 dB hole).
+- **Level calibration of multi-string notes must include the string count** (the bass was 9.5 dB too weak otherwise).
+- **Live parameter changes on eigen-solved oscillators: keep each oscillator on "its" eigenvalue.** Recomputing
+  eigenvalues and writing them back in sorted order swaps fast and slow modes between slots, so a ringing note jumps in
+  level (SUSTAIN change made held notes louder). Assign new eigenvalues to existing slots by nearest match.
+- **Measure stereo level as L^2 + R^2, not (L+R)^2**: decorrelated board paths comb-cancel in a mono sum and fake level dips.
+- **Brightness of a felt-hammer model is set by the contact time, not the felt exponent p** (p 2.25..3.25 vs 2..3.8 gave
+  near-identical spectra once K matches the same contact time). Calibrate K from measured contact times (Askenfelt &
+  Jansson: ~4 ms A0, ~2 ms C4, <1 ms top) including the string's compliance, not the rigid-wall estimate.
+
