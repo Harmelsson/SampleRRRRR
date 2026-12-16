@@ -657,6 +657,12 @@ static void diag()
         a << k << ":" << juce::String (lv[0], 1) << " ";
         b << k << ":" << juce::String (lv[1], 1) << " ";
     }
+    {
+        Rig r; r.lab();
+        auto& c = r.p.engineForTests().boardConvolver(); c.setNow (c.build (flat));
+        auto [L, R] = r.render (0.4, { { 0.0, on (48, 1.0f) } });
+        juce::File ("/tmp/c3ff_flat.raw").replaceWithData (L.data(), L.size() * sizeof (float));
+    }
     info ("board: " + a);
     info ("flat:  " + b);
     const auto set = makeBoardSet (characterSpec (0), 1, 0, kSr);

@@ -638,8 +638,9 @@ private:
 
     static double targetLevel (double f0)
     {
-        // Balance over the keyboard at equal velocity: the top octaves a little softer, as on a real grand.
-        return 1.0 / std::sqrt (1.0 + std::pow (f0 / 5000.0, 2.0));
+        // Balance over the keyboard at equal velocity. The top octaves ring only briefly, so they get a small lift
+        // (up to ~+2 dB net at C8) that keeps melodies up there singing instead of thinning out.
+        return std::pow (std::max (1.0, f0 / 800.0), 0.3) / std::sqrt (1.0 + std::pow (f0 / 5000.0, 2.0));
     }
 
     void strike (Voice& v, float velocity)
@@ -657,7 +658,7 @@ private:
         // Level: calibrated per frequency so a reference blow gives the same loudness over the keyboard; the blow
         // itself makes soft notes soft and loud notes loud (and brighter).
         // VOICING to the body (what a technician does with the hammers): the body's power, weighted over this
-        // note's own overtones as this blow excites them, compared with the body's mean; 75 % compensated.
+        // note's own overtones as this blow excites them, compared with the body's mean; 90 % compensated.
         double eAll = 0.0, eBody = 0.0;
         for (int n = 1; n <= v.nPart; ++n)
         {
@@ -666,7 +667,7 @@ private:
             eAll += a * a;
             eBody += a * a * board.relPower (fn, v.wB, v.wT);
         }
-        const double voiceDb = std::clamp (-7.5 * std::log10 (std::max (1e-6, eBody / std::max (1e-30, eAll))), -9.0, 9.0);
+        const double voiceDb = std::clamp (-9.0 * std::log10 (std::max (1e-6, eBody / std::max (1e-30, eAll))), -11.0, 11.0);
         v.gain = (float) (kVoiceLevel * targetLevel (v.f0) * ch->level / calibAt (v.f0)
                           * std::pow (10.0, (voiceDb + 0.6 * keyRand (p.seed, v.key, 8)) / 20.0));
         v.ratio.fill (1.0);

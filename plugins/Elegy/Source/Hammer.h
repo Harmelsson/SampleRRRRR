@@ -87,10 +87,10 @@ inline double stiffnessForContact (double M, double p, double v, double Tc)
     return q * M * v * v / (2.0 * std::pow (dmax, q));
 }
 
-/// Hammer velocity (m/s) for MIDI velocity 0..1 and the DYNAMICS knob 0..1 (pp ~0.4 m/s .. ff ~5.5 m/s).
+/// Hammer velocity (m/s) for MIDI velocity 0..1 and the DYNAMICS knob 0..1 (pp ~0.26 m/s at the default .. ff ~5.5 m/s).
 inline double hammerVelocity (double vel, double dynamics)
 {
-    const double vmax = 5.5, vmin = vmax * std::pow (10.0, -(0.55 + 0.95 * dynamics));
+    const double vmax = 5.5, vmin = vmax * std::pow (10.0, -(0.6 + 1.2 * dynamics));
     return vmin * std::pow (vmax / vmin, std::pow (std::clamp (vel, 0.0, 1.0), 0.85));
 }
 
@@ -118,7 +118,7 @@ inline StringPhys makeString (double f0, const CharacterSpec& c, double stiffnes
     s.p = 2.25 + 1.0 * s.xk;
     s.lambda = 0.08;
     // Contact time at mezzo-forte (2 m/s) against a rigid wall; the string's compliance lengthens it further.
-    double tc = 0.0030 * std::pow (s.f0 / 27.5, -0.30) * c.contact;
+    double tc = 0.0020 * std::pow (s.f0 / 27.5, -0.30) * c.contact; // ~1.9 ms total at C4 mf (Askenfelt & Jansson)
     tc *= std::pow (2.0, (0.5 - hardness) * 1.7); // HAMMER VOICING: needled (soft) .. lacquered (hard)
     tc = std::clamp (tc, 0.00012, 0.012);
     s.K = stiffnessForContact (s.Mh, s.p, 2.0, tc);
@@ -148,7 +148,7 @@ int simulateBlow (const StringPhys& s, double vHammer, double sr, int nPart, Sig
         wMax = 2.0 * kPi * fn;
     }
     // Rough contact time estimate (rigid wall) to choose the step.
-    const double tcEst = std::max (1e-4, 0.0030 * std::pow (s.f0 / 27.5, -0.30) * 0.6);
+    const double tcEst = std::max (1e-4, 0.0020 * std::pow (s.f0 / 27.5, -0.30) * 0.5);
     const int sub = std::clamp ((int) std::ceil ((1.0 / sr) / std::min (tcEst / 120.0, 1.0 / wMax)), 1, 32);
     const double h = 1.0 / (sr * sub);
     for (int n = 1; n <= N; ++n)

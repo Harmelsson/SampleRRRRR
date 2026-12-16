@@ -282,7 +282,7 @@ ElegyEditor::ElegyEditor (ElegyProcessor& p) : AudioProcessorEditor (p), proc (p
              "(needled felt). High = brilliant: hard, bright, cutting (lacquered felt). The hammer is simulated hitting the "
              "strings, so loud notes always open up more than soft ones. Also changes ringing notes.");
     addKnob (ids::dynamics, "DYNAMICS", 0,
-             "DYNAMICS - how far apart your softest and loudest notes are (the hammer speed range, 0.2..5.5 m/s). High = "
+             "DYNAMICS - how far apart your softest and loudest notes are (the hammer speed range: at 60 % about 0.25 .. 5.5 m/s). High = "
              "whisper-quiet pianissimo to thundering fortissimo, like a real concert grand. Low = even, easy to mix.");
     addKnob (ids::lid, "LID", 0,
              "LID - the grand's lid: 0 = closed (veiled, intimate, a little boomy), 80 = open on the long stick (concert), "
@@ -737,10 +737,10 @@ void ElegyEditor::paint (juce::Graphics& g)
     g.fillAll();
     g.setColour (kGold);
     g.setFont (th::sans (34.0f, true).withExtraKerningFactor (0.22f));
-    g.drawText ("ELEGY", 22, 10, 200, 44, juce::Justification::centredLeft);
+    g.drawText ("ELEGY", 22, 4, 200, 38, juce::Justification::centredLeft);
     g.setColour (th::dim());
     g.setFont (th::sans (13.0f));
-    g.drawText ("concert grand " + th::u8 ("\xc2\xb7") + " lush hall " + th::u8 ("\xc2\xb7") + " microtonal", 156, 24, 260, 22, juce::Justification::centredLeft);
+    g.drawText ("concert grand " + th::u8 ("\xc2\xb7") + " lush hall " + th::u8 ("\xc2\xb7") + " microtonal", 25, 38, 300, 18, juce::Justification::centredLeft);
     g.setFont (th::mono (12.0f));
     juce::String status = juce::String ("v") + elegy::kVersion + th::dot() + "build " + PVST_BUILD_NUMBER + th::dot() + PVST_GIT_HASH;
     g.drawText (status, kW - 266, 10, 250, 18, juce::Justification::centredRight);
@@ -850,7 +850,7 @@ void ElegyEditor::resized()
         x += kKnobW;
     }
     // Header: character, microphones, preset bar.
-    modelBox.setBounds (440, 18, 120, 26);
+    modelBox.setBounds (330, 18, 120, 26);
     micBox.setBounds (modelBox.getRight() + 52, 18, 140, 26);
     prevPreset.setBounds (micBox.getRight() + 66, 18, 26, 26);
     presetBox.setBounds (prevPreset.getRight() + 4, 18, 200, 26);

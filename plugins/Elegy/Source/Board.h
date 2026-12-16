@@ -38,9 +38,9 @@ struct BoardSet
     /// VOICING: what a piano technician does when voicing the hammers to the board — notes whose fundamental hits a
     /// strong body resonance are made a little softer, notes in a weak spot a little stronger. dB per 1/24 octave
     /// from 16 Hz (kVoicingSteps steps). Filled by makeBoardSet; the engine applies it per key at every blow.
-    static constexpr int kVoicingSteps = 240;
+    static constexpr int kVoicingSteps = 960;
     std::array<std::array<float, kVoicingSteps>, 2> relPower {}; // [bridge end] body power / mean, smoothed
-    static double voicingIndex (double f) { return std::clamp (24.0 * std::log2 (std::max (16.0, f) / 16.0), 0.0, kVoicingSteps - 1.001); }
+    static double voicingIndex (double f) { return std::clamp (96.0 * std::log2 (std::max (16.0, f) / 16.0), 0.0, kVoicingSteps - 1.001); }
 };
 
 /// Deterministic random in [-1, 1).
@@ -170,8 +170,9 @@ inline BoardSet makeBoardSet (const CharacterSpec& c, int pianoNumber, int mic, 
     const double norm = 1.0 / std::sqrt (std::max (1e-30, 0.25 * e)) * 0.9;
     BoardSet set;
     {
-        // The body's power response (all four paths), smoothed over +-1/24 octave, relative to its mean over
-        // 60 Hz..6 kHz; voicing compensates 75 % of it (some character stays), at most +-9 dB.
+        // The body's power response (all four paths), smoothed over only +-1/96 octave (narrower than a body mode, so a
+        // fundamental that sits in a notch is seen as such; 1/24 octave smeared those away and left 7 dB holes),
+        // relative to its mean over 60 Hz..6 kHz; voicing compensates 90 % of it, at most +-11 dB.
         const int order = 17, N = 1 << order;
         juce::dsp::FFT fft (order);
         std::vector<float> buf ((size_t) N * 2);
@@ -201,8 +202,8 @@ inline BoardSet makeBoardSet (const CharacterSpec& c, int pianoNumber, int mic, 
         for (int e = 0; e < 2; ++e)
             for (int i = 0; i < BoardSet::kVoicingSteps; ++i)
             {
-                const double f = 16.0 * std::pow (2.0, i / 24.0);
-                set.relPower[(size_t) e][(size_t) i] = (float) (f < 0.45 * sr ? bandPower (e, f, 1.0 / 24.0) / std::max (1e-30, mean) : 1.0);
+                const double f = 16.0 * std::pow (2.0, i / 96.0);
+                set.relPower[(size_t) e][(size_t) i] = (float) (f < 0.45 * sr ? bandPower (e, f, 1.0 / 96.0) / std::max (1e-30, mean) : 1.0);
             }
     }
     for (int ee = 0; ee < 2; ++ee)
