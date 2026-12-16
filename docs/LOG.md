@@ -711,3 +711,30 @@ small); flux vs one window ago fired every ~70 ms on the demo loop: bass below ~
 frame energy wobbles. Fixed: time domain, first-difference (high-passed) energy of the newest 10 ms vs the 43 ms before, x3.
 (2) Blast envelope first exponential: took ~9 time constants to reach 0, held tones stayed shifted -> finite (1 - t/len)^3.
 (3) A test-edit comment swallowed a loop body (`for (...) // comment` + body on the same line) -> printed 5 MB; caught at once.
+
+## 2026-12-16 — Elegy v0.1.0: NEW concert grand + lush hall (thread "Build a beautiful concert grand piano")
+**User (verbatim-ish):** "I like the updates on Ivory's tuning and I honestly like the sound, but i find it lacking in
+diversity ... it sounds like those oldschool, like really oldschool pianos that they used in churches or the ones in retro
+tracks. It also sounds old, like crackly and all that, which i like with this one tbh ... i'm thinking about a second version
+that could create these... Soul twisting beautiful sounds, like a Steinway Classical and it's brothers, something that'd just
+instantly make anyone cry once they hear it, and that paired with a nice lush reverb engine would be beautiful. So yeah, keep
+this and try to create that one."
+**Decision:** Ivory untouched; new plugin `plugins/Elegy/` (`Prtl` / `Elgy`) with a new engine; tuning code copied from Ivory.
+**Built:** hammer-string collision simulated per blow (Hunt-Crossley felt, up to 256 modes, one-step delay, K from a target
+contact time), up to 128 partials x 1-3 strings, strings coupled through the bridge solved exactly (Weinreich; eigenmodes of
+D + c 11^T by Durand-Kerner, gains sum to 1), horizontal polarisation in the bass, phantom partials (square of the bridge
+signal + longitudinal band), dampers (none above ~1400 Hz), half pedal, sostenuto, una corda, sympathetic bloom (128 combs on
+the current tuning), noises; true-stereo generated soundboard (4 IRs, 3 mic setups, zero-latency convolution) with per-key
+voicing; 16-line FDN hall (3-band decay, ER, diffusers, LUSH modulation, octave SHIMMER, live size / pre-delay). 4 grands,
+14 presets, Ivory's tuning panel / key editor / export. Manual + README (sources).
+**Verified (Linux):** 95 checks (board convolver exact; contact A0 3.4 / C4 1.8 / C7 0.65 ms; C4 pitch -0.03 c; inharmonic
+partials match; two-stage decay 9.4 then 2.2 dB/s; phantoms grow with force; live VOICING / SUSTAIN on held notes; dampers;
+half pedal; hall T60 1.32 s for 1.5 s and 3.72 s for 4 s; extreme hall stable; shimmer; preset levels; state). CPU 40 notes +
+pedal + hall 20 % of one core. Demos `elegy/demos/` (14 presets, dynamics ppp-fff, keyboard, 22-EDO chords).
+**Not verified:** by ear, in FL.
+**Failed / fixed on the way:** board looked 20 dB dark (Hann window artifact, see LESSONS); bass 9.5 dB weak (calibration
+ignored string count); per-key level swings 10-17 dB from board peaks (-> direct part, sqrt(sigma x spacing) amplitudes,
+voicing per key at 1/96 octave); live SUSTAIN made held notes louder (eigenvalue slots shuffled -> nearest-match assignment);
+first hammer calibration too dark (pp partial 8 at -64 dB) -> target contact 3.0 -> 2.0 ms base; dynamics only 22 dB ->
+vmin exponent 0.6 + 1.2 x DYNAMICS.
+

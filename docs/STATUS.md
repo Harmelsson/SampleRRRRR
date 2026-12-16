@@ -1,10 +1,27 @@
 # Status
 
-_Last updated: 2026-12-16 (Vortex v0.4.0: white holes, wormholes, orbit, nova)_
+_Last updated: 2026-12-16 (NEW Elegy v0.1.0: concert grand + lush hall; Vortex v0.4.0: white holes, wormholes, orbit, nova)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
+
+## Elegy v0.1.0 (NEW: modern concert grand + lush hall, microtonal) — waiting for the user's ears
+`plugins/Elegy/` (instrument, `Prtl` / `Elgy`). **Manual: `plugins/Elegy/MANUAL.md`; research: `plugins/Elegy/README.md`.**
+User 2026-12-16: keep Ivory (old / church / crackly) as it is; a second piano for "soul twisting beautiful" Steinway-class
+sounds + a lush reverb. New, heavier engine (nothing shared with Ivory except the tuning code): real-time hammer-felt
+collision per blow (contact 3.4 ms A0 / 1.8 ms C4 / 0.65 ms C7), coupled unison strings solved exactly (two-stage decay +
+beating), phantom partials (forte bass bite), true-stereo generated soundboard with per-key voicing, sympathetic bloom,
+una corda / sostenuto / half pedal, 16-line FDN hall (3-band decay, LUSH modulation, SHIMMER). 4 grands (Concert, Romantic,
+Brilliant, Salon), 3 mic setups, 14 presets, Ivory's full tuning panel + key editor. 95 headless checks pass; CPU 40 notes +
+pedal + hall ≈ 20 % of one core. Demos (normalised to -3 dBFS peak): project files `elegy/demos/`.
+### What to listen for (Elegy v0.1.0)
+1. Presets Concert Grand, Nocturne, Film Score Hall, Velvet Pianissimo: does it move you? Too dark / too bright?
+2. Play pp to ff on one key: soft = round and warm, loud = opens up and rings (DYNAMICS widens / narrows the range).
+3. Hold a chord ~10 s: fast first fade, then a long singing tail with slow shimmer (UNISON 0 vs 60 to compare).
+4. Sustain pedal down, play, then wait: the halo (BLOOM). Soft pedal (CC67): softer, darker, longer tail.
+5. HALL knobs while notes ring: no clicks; DECAY 8 s + LUSH 70 + SHIMMER 50 = "Angel Shimmer".
+6. Any key much louder / quieter than its neighbours (the board voicing should keep them even)?
 
 ## Vortex v0.4.0 (user: "pushes away frequencies" + "your creativity") — waiting for the user's ears
 `plugins/Vortex/` (effect, `Vrtx`). **Manual: `plugins/Vortex/MANUAL.md`.** v0.3 (clean pull, FALL) kept as is; all new
