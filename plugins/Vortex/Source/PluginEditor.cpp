@@ -5,19 +5,23 @@ namespace th = pvst::theme;
 
 namespace
 {
-constexpr int kW = 1080, kH = 680; // v0.3: +120 px for the 4th knob column (FALL)
-constexpr int kPanelX = 590; // knob panel
+constexpr int kW = 1180, kH = 820; // v0.4: bigger circle + a row for the white holes / wormhole
+constexpr int kPanelX = 690; // knob panel
 const juce::Colour kLeftRay { 0xff9fb4ff }, kRightRay { 0xffffb38a };
 const juce::Colour kHoleCol[3] = { juce::Colour (0xffe8923a), juce::Colour (0xff5ec8e8), juce::Colour (0xffd86ef0) };
 const juce::Colour kAccent { 0xffb9a6ff };
-const char* kIntro = "Drag the white cross (the center) or a numbered black hole; both snap to the dashed center line (hold Alt = no snap). "
-                     "Turn a hole's MASS up to hear it. Wheel over a hole = mass. Double-click = reset. Hover anything for help.";
+const char* kIntro = "Drag the white cross (the center), a black hole (dark, numbered) or a white hole (bright, numbered); all snap to the dashed "
+                     "center line (hold Alt = no snap). Turn MASS / FORCE up to hear them. Wheel over a hole = mass / force. Hover anything for help.";
 } // namespace
 
 namespace vortex
 {
 // ============================================================================ FieldView
-FieldView::FieldView (VortexProcessor& p) : proc (p) {}
+FieldView::FieldView (VortexProcessor& p) : proc (p)
+{
+    for (int i = 0; i < 6; ++i)
+        holeAt[(size_t) i] = paramPos (i);
+}
 
 juce::Point<float> FieldView::toScreen (float x, float y) const
 {
@@ -33,14 +37,21 @@ juce::Point<float> FieldView::toField (juce::Point<float> s) const
     return { (s.x - b.getCentreX()) / r, (b.getCentreY() - s.y) / r };
 }
 
+juce::Point<float> FieldView::paramPos (int i) const
+{
+    return i < 3 ? juce::Point<float> (proc.value (ids::hole (i, "x")), proc.value (ids::hole (i, "y")))
+                 : juce::Point<float> (proc.value (ids::white (i - 3, "x")), proc.value (ids::white (i - 3, "y")));
+}
+
 int FieldView::hitTarget (juce::Point<float> s) const
 {
+    // Holes are grabbed where they are DRAWN (with ORBIT they move around their own spot).
     int best = -1;
     float bestD = 16.0f;
-    for (int h = 0; h < kHoles; ++h)
+    for (int i = 0; i < 6; ++i)
     {
-        const float d = s.getDistanceFrom (toScreen (proc.value (ids::hole (h, "x")), proc.value (ids::hole (h, "y"))));
-        if (d < bestD) { bestD = d; best = h; }
+        const float d = s.getDistanceFrom (toScreen (holeAt[(size_t) i].x, holeAt[(size_t) i].y));
+        if (d < bestD) { bestD = d; best = i < 3 ? i : i + 1; }
     }
     const float dc = s.getDistanceFrom (toScreen (proc.value (ids::cx), proc.value (ids::cy)));
     if (dc < bestD) best = 3;
@@ -57,6 +68,7 @@ void FieldView::gesture (int t, bool begin)
 {
     juce::StringArray idsToTouch;
     if (t == 3) idsToTouch = { ids::cx, ids::cy };
+    else if (t >= 4) idsToTouch = { ids::white (t - 4, "x"), ids::white (t - 4, "y") };
     else if (t >= 0) idsToTouch = { ids::hole (t, "x"), ids::hole (t, "y") };
     for (auto& id : idsToTouch)
         if (auto* p = proc.apvts.getParameter (id))
@@ -69,9 +81,21 @@ juce::String FieldView::helpFor (int t) const
         return "CENTER - the point where nothing exists. Frequencies whose rim point is close to it get quieter "
                "(and get CRUSHed / DISSOLVEd if those knobs are up); frequencies far from it get louder. Drag it. "
                "Double-click = back to the middle.";
+    if (t >= 4)
+    {
+        const int w = t - 4;
+        const float x = holeAt[(size_t) (w + 3)].x, y = holeAt[(size_t) (w + 3)].y;
+        const float hz = (float) Engine::freqOfU (Engine::holeU (x));
+        const juce::String where = std::abs (y) < 1.0e-4f ? "both channels" : (y > 0 ? (y > 0.44f ? "left only" : "mostly left")
+                                                                                       : (y < -0.44f ? "right only" : "mostly right"));
+        return "WHITE HOLE " + juce::String (w + 1) + " - pushes frequencies AWAY from " + (hz < 1000 ? juce::String (juce::roundToInt (hz)) + " Hz"
+                                                                                            : juce::String (hz / 1000.0f, 1) + " kHz")
+               + ", " + where + ": above it goes up, below goes down, a tone right on it splits in two. Also the EXIT of black hole "
+               + juce::String (w + 1) + "'s wormhole. Wheel = force. Double-click = on / off.";
+    }
     if (t >= 0)
     {
-        const float x = proc.value (ids::hole (t, "x")), y = proc.value (ids::hole (t, "y"));
+        const float x = holeAt[(size_t) t].x, y = holeAt[(size_t) t].y;
         const float hz = (float) Engine::freqOfU (Engine::holeU (x));
         const juce::String where = std::abs (y) < 1.0e-4f ? "both channels" : (y > 0 ? (y > 0.44f ? "left only" : "mostly left")
                                                                                        : (y < -0.44f ? "right only" : "mostly right"));
@@ -112,6 +136,7 @@ void FieldView::mouseDrag (const juce::MouseEvent& e)
     const float r = std::hypot (f.x, f.y), maxR = dragging == 3 ? 0.97f : 1.0f;
     if (r > maxR) f *= maxR / r;
     if (dragging == 3) { setParam (ids::cx, f.x); setParam (ids::cy, f.y); }
+    else if (dragging >= 4) { setParam (ids::white (dragging - 4, "x"), f.x); setParam (ids::white (dragging - 4, "y"), f.y); }
     else { setParam (ids::hole (dragging, "x"), f.x); setParam (ids::hole (dragging, "y"), f.y); }
     if (onHelp) onHelp (helpFor (dragging));
 }
@@ -136,7 +161,7 @@ void FieldView::mouseDoubleClick (const juce::MouseEvent& e)
     }
     else if (t >= 0)
     {
-        const auto id = ids::hole (t, "mass");
+        const auto id = t >= 4 ? ids::white (t - 4, "force") : ids::hole (t, "mass");
         setParam (id, proc.value (id) > 0.5f ? 0.0f : 50.0f);
     }
 }
@@ -144,9 +169,9 @@ void FieldView::mouseDoubleClick (const juce::MouseEvent& e)
 void FieldView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
 {
     const int t = hitTarget (e.position);
-    if (t < 0 || t > 2)
+    if (t < 0 || t == 3)
         return;
-    const auto id = ids::hole (t, "mass");
+    const auto id = t >= 4 ? ids::white (t - 4, "force") : ids::hole (t, "mass");
     setParam (id, juce::jlimit (0.0f, 100.0f, proc.value (id) + (w.deltaY > 0 ? 4.0f : -4.0f)));
 }
 
@@ -160,6 +185,12 @@ void FieldView::tick()
             turns[c][b] = eng.displayTurn[c][b].load();
             falls[c][b] = eng.displayFall[c][b].load();
         }
+    // Holes: their own spot, or where the engine has orbited them to (ORBIT > 0).
+    const bool orbiting = proc.value (ids::orbit) > 0.0f;
+    for (int i = 0; i < 6; ++i)
+        holeAt[(size_t) i] = orbiting ? juce::Point<float> (eng.displayHoleX[(size_t) i].load(), eng.displayHoleY[(size_t) i].load())
+                                      : paramPos (i);
+    blast = eng.displayBlast.load();
     animPhase += 1.0 / 30.0;
     repaint();
 }
@@ -203,8 +234,17 @@ void FieldView::paint (juce::Graphics& g)
         const float m = proc.value (ids::hole (h, "mass")) / 100.0f;
         if (m <= 0.001f)
             continue;
-        const float x = proc.value (ids::hole (h, "x")), y = proc.value (ids::hole (h, "y"));
+        const float x = holeAt[(size_t) h].x, y = holeAt[(size_t) h].y;
         live.push_back ({ Engine::holeShape (x, y, m, proc.value (ids::hole (h, "spin"))), toScreen (x, y), kHoleCol[h] });
+    }
+    // v0.4 white holes push the rays AWAY from their pitch (same Engine::whitePush as the sound; the ray is drawn on
+    // the side most of its energy goes to, so a gap opens around a white hole).
+    std::vector<Engine::WhiteShape> whitesLive;
+    for (int w = 0; w < kHoles; ++w)
+    {
+        const float f = proc.value (ids::white (w, "force")) / 100.0f;
+        if (f > 0.001f)
+            whitesLive.push_back (Engine::whiteShape (holeAt[(size_t) (w + 3)].x, holeAt[(size_t) (w + 3)].y, f));
     }
     const bool stereo = proc.numActiveChannels() > 1;
     for (int c = 0; c < (stereo ? 2 : 1); ++c)
@@ -215,7 +255,13 @@ void FieldView::paint (juce::Graphics& g)
             const float len = rays[(size_t) c][(size_t) b];
             if (len < 0.01f)
                 continue;
-            const float u = ((float) b + 0.5f) / (float) Engine::kBands;
+            float u = ((float) b + 0.5f) / (float) Engine::kBands;
+            for (auto& W : whitesLive)
+            {
+                const auto [P, up] = Engine::whitePush (W, c, u);
+                u += P * (up >= 0.5f ? 1.0f : -1.0f);
+            }
+            u = juce::jlimit (0.0f, 1.0f, u);
             const float a = (float) Engine::angleOf (c, u) + turns[(size_t) c][(size_t) b];
             const auto rim = toScreen (std::cos (a), std::sin (a));
             const auto tip = rim + (C - rim) * len;
@@ -296,7 +342,7 @@ void FieldView::paint (juce::Graphics& g)
     {
         const float m = proc.value (ids::hole (h, "mass")) / 100.0f;
         const float spin = proc.value (ids::hole (h, "spin"));
-        const auto P = toScreen (proc.value (ids::hole (h, "x")), proc.value (ids::hole (h, "y")));
+        const auto P = toScreen (holeAt[(size_t) h].x, holeAt[(size_t) h].y);
         const auto col = kHoleCol[h];
         if (m > 0.001f)
         {
@@ -307,7 +353,7 @@ void FieldView::paint (juce::Graphics& g)
         }
         // Guide: the hole's pitch is the rim frequency straight above / below it.
         {
-            const float hxv = proc.value (ids::hole (h, "x")), hyv = proc.value (ids::hole (h, "y"));
+            const float hxv = holeAt[(size_t) h].x, hyv = holeAt[(size_t) h].y;
             const float rimY = std::sqrt (std::max (0.0f, 1.0f - hxv * hxv));
             g.setColour (col.withAlpha (m > 0.001f ? 0.45f : 0.18f));
             const float y0 = hyv >= -1.0e-4f ? rimY : -rimY;
@@ -339,6 +385,75 @@ void FieldView::paint (juce::Graphics& g)
         g.setColour (col);
         g.setFont (th::sans (12.0f, true));
         g.drawText (juce::String (h + 1), juce::Rectangle<float> (P.x - 8, P.y - 7, 16, 14), juce::Justification::centred);
+    }
+
+    // v0.4 WORMHOLES: black hole n -> white hole n, drawn as a curved tunnel with dots flowing towards the exit.
+    const float worm = proc.value (ids::worm) / 100.0f;
+    if (worm > 0.001f)
+        for (int h = 0; h < kHoles; ++h)
+        {
+            if (proc.value (ids::hole (h, "mass")) <= 0.1f)
+                continue;
+            const auto A = toScreen (holeAt[(size_t) h].x, holeAt[(size_t) h].y);
+            const auto B = toScreen (holeAt[(size_t) (h + 3)].x, holeAt[(size_t) (h + 3)].y);
+            const auto mid2 = (A + B) * 0.5f;
+            const auto ctrl = mid2 + (mid2 - mid) * 0.35f + juce::Point<float> (0.0f, -40.0f); // bow away from the middle
+            juce::Path tunnel, dashed;
+            tunnel.startNewSubPath (A);
+            tunnel.quadraticTo (ctrl, B);
+            const float dashes[] = { 3.0f, 5.0f };
+            juce::PathStrokeType (1.4f).createDashedStroke (dashed, tunnel, dashes, 2);
+            g.setColour (kHoleCol[h].withAlpha (0.25f + 0.5f * worm));
+            g.fillPath (dashed);
+            const float transit = proc.value (ids::transit);
+            const float flow = 0.6f / (0.25f + transit); // slower dots = longer travel time
+            for (int i = 0; i < 6; ++i)
+            {
+                const float t = (float) std::fmod (animPhase * flow + i / 6.0, 1.0);
+                const auto pt = A * ((1 - t) * (1 - t)) + ctrl * (2 * t * (1 - t)) + B * (t * t);
+                g.fillEllipse (pt.x - 2.5f, pt.y - 2.5f, 5.0f, 5.0f);
+            }
+        }
+
+    // v0.4 WHITE HOLES: bright core, glow, spikes pointing outwards (it pushes).
+    for (int w = 0; w < kHoles; ++w)
+    {
+        const float f = proc.value (ids::white (w, "force")) / 100.0f;
+        const auto P = toScreen (holeAt[(size_t) (w + 3)].x, holeAt[(size_t) (w + 3)].y);
+        const auto col = kHoleCol[w];
+        const bool on = f > 0.001f;
+        if (on)
+        {
+            const float reach = 12.0f + 60.0f * f;
+            juce::ColourGradient glow (juce::Colours::white.withAlpha (0.30f), P, col.withAlpha (0.0f), P.translated (reach, 0), true);
+            g.setGradientFill (glow);
+            g.fillEllipse (P.x - reach, P.y - reach, 2 * reach, 2 * reach);
+        }
+        const float core = 7.0f + 7.0f * f;
+        g.setColour (col.withAlpha (on ? 0.9f : 0.35f));
+        const float rot = (float) (animPhase * 0.4);
+        for (int k = 0; k < 8; ++k)
+        {
+            const float a = rot + (float) k * pi / 4.0f;
+            const auto d = juce::Point<float> (std::cos (a), std::sin (a));
+            g.drawLine ({ P + d * (core + 2.0f), P + d * (core + 4.0f + (on ? 8.0f * f + 3.0f : 2.0f)) }, on ? 2.0f : 1.0f);
+        }
+        g.setColour (on ? juce::Colours::white : juce::Colours::white.withAlpha (0.35f));
+        g.fillEllipse (P.x - core, P.y - core, 2 * core, 2 * core);
+        g.setColour (col);
+        g.drawEllipse (P.x - core, P.y - core, 2 * core, 2 * core, on ? 2.0f : 1.0f);
+        g.setColour (juce::Colours::black);
+        g.setFont (th::sans (12.0f, true));
+        g.drawText (juce::String (w + 1), juce::Rectangle<float> (P.x - 8, P.y - 7, 16, 14), juce::Justification::centred);
+    }
+
+    // v0.4 NOVA: a shock ring expands from the center on every hit.
+    if (blast > 0.01f)
+    {
+        const float t = 1.0f - std::cbrt (blast); // 0 at the hit -> 1 when the debris is home
+        const float rr = R * (0.1f + 0.95f * t);
+        g.setColour (juce::Colour (0xfffff1c9).withAlpha (0.65f * (1.0f - t)));
+        g.drawEllipse (C.x - rr, C.y - rr, 2 * rr, 2 * rr, 2.0f + 6.0f * (1.0f - t));
     }
 
     // The center ("where nothing exists").
@@ -415,9 +530,29 @@ VortexEditor::VortexEditor (VortexProcessor& p) : AudioProcessorEditor (p), proc
         addKnob (ids::hole (h, "spin"), "SPIN " + juce::String (h + 1),
                  "SPIN of black hole " + juce::String (h + 1) + " - the frequencies it holds orbit around it (wobble up and down "
                  "in pitch) this many times per second. 0 = still.");
+    // v0.4 (added after the old knobs: resized() places knobs in this order).
+    addKnob (ids::orbit, "ORBIT",
+             "ORBIT - every hole (black and white) starts circling around the spot you put it on, each at its own speed and "
+             "direction: their pitch drifts and they wander between left and right on their own. Higher = wider and faster. "
+             "Back to 0 = they return to their spot.");
+    addKnob (ids::nova, "NOVA",
+             "NOVA - every hit explodes: on each new note / drum hit its partials are flung up and down to random pitches, then "
+             "glide back home (debris falling back). Higher = further and slower. A steady sound without new hits is left alone.");
+    for (int h = 0; h < kHoles; ++h)
+        addKnob (ids::white (h, "force"), "FORCE " + juce::String (h + 1),
+                 "FORCE of white hole " + juce::String (h + 1) + " - the opposite of a black hole: frequencies near its pitch are "
+                 "pushed AWAY (above it they go up, below it they go down), so a gap opens there. A tone right on it is torn in two. "
+                 "Higher = pushes harder and from further away (100 % ~ almost 2 octaves).");
+    addKnob (ids::worm, "WORMHOLE",
+             "WORMHOLE - connects black hole 1 to white hole 1, 2 to 2, 3 to 3. What a black hole catches (its core, and "
+             "everything it swallows above 70 % mass) comes out of its white hole instead, moved to the white hole's pitch "
+             "and channel. 100 % = all of it; the white hole's FORCE does not matter (the exit is always open).");
+    addKnob (ids::transit, "TRANSIT",
+             "TRANSIT - how long the trip through the wormhole takes. 0 = at once; up to 1.5 s = the caught sound comes out "
+             "later, like a transposed echo (watch the dots travel).");
     for (int h = 0; h < kHoles; ++h)
         for (auto& k : knobs)
-            if (k->id == ids::hole (h, "mass") || k->id == ids::hole (h, "spin"))
+            if (k->id == ids::hole (h, "mass") || k->id == ids::hole (h, "spin") || k->id == ids::white (h, "force"))
                 k->slider->getProperties().set ("col", (juce::int64) kHoleCol[h].getARGB());
 
     // Preset bar (header).
@@ -474,7 +609,7 @@ void VortexEditor::addKnob (const juce::String& id, const juce::String& title, c
             return (v > 0.05 ? "+" : "") + juce::String (v, 1) + " dB";
         if (kid == vortex::ids::speed)
             return juce::String (v, 2) + " turns/s";
-        if (kid == vortex::ids::fall)
+        if (kid == vortex::ids::fall || kid == vortex::ids::transit)
             return v < 0.005 ? juce::String ("at once") : juce::String (v, 2) + " s";
         if (kid.endsWith ("spin"))
             return juce::String (v, 2) + " Hz";
@@ -564,6 +699,7 @@ void VortexEditor::paint (juce::Graphics& g)
     g.drawText ("CENTER  +  MIX", kPanelX, 74, 300, 16, juce::Justification::centredLeft);
     g.drawText ("WHIRLPOOL  +  OUTPUT", kPanelX, 214, 300, 16, juce::Justification::centredLeft);
     g.drawText ("BLACK HOLES", kPanelX, 354, 300, 16, juce::Justification::centredLeft);
+    g.drawText ("WHITE HOLES  +  WORMHOLE", kPanelX, 616, 300, 16, juce::Justification::centredLeft);
     for (auto& k : knobs)
     {
         const auto b = k->slider->getBounds();
@@ -582,19 +718,22 @@ void VortexEditor::paint (juce::Graphics& g)
 
 void VortexEditor::resized()
 {
-    presetBox.setBounds (430, 18, 250, 28);
-    saveButton.setBounds (686, 18, 60, 28);
-    folderButton.setBounds (750, 18, 70, 28);
-    field.setBounds (10, 66, 570, kH - 66 - 66);
-    // CRUSH DISSOLVE MIX / WHIRL SPEED OUTPUT / MASS 1-3 + FALL / SPIN 1-3 (knobs are added in this order).
-    const int colW = 118, knobH = 96, smallH = 84;
-    const int rowY[4] = { 114, 254, 394, 518 };
+    presetBox.setBounds (460, 18, 360, 28);
+    saveButton.setBounds (826, 18, 60, 28);
+    folderButton.setBounds (890, 18, 70, 28);
+    field.setBounds (10, 66, kPanelX - 20, kH - 66 - 66);
+    // CRUSH DISSOLVE MIX ORBIT / WHIRL SPEED OUTPUT NOVA / MASS 1-3 + FALL / SPIN 1-3 /
+    // FORCE 1-3 WORMHOLE TRANSIT (5 narrower columns). Knobs are added in the order of `place`.
+    const int colW = 118, knobH = 96, smallH = 84, colW5 = 94;
+    const int rowY[5] = { 114, 254, 394, 518, 656 };
     const int place[][2] = { { 0, 0 }, { 0, 1 }, { 0, 2 }, { 1, 0 }, { 1, 1 }, { 1, 2 },
-                             { 2, 0 }, { 2, 1 }, { 2, 2 }, { 2, 3 }, { 3, 0 }, { 3, 1 }, { 3, 2 } };
+                             { 2, 0 }, { 2, 1 }, { 2, 2 }, { 2, 3 }, { 3, 0 }, { 3, 1 }, { 3, 2 },
+                             { 0, 3 }, { 1, 3 }, { 4, 0 }, { 4, 1 }, { 4, 2 }, { 4, 3 }, { 4, 4 } };
     for (size_t i = 0; i < knobs.size() && i < std::size (place); ++i)
     {
         const int row = place[i][0], col = place[i][1];
-        knobs[i]->slider->setBounds (kPanelX + col * colW, rowY[row], colW - 8, row == 3 ? smallH : knobH);
+        const int w = row == 4 ? colW5 : colW;
+        knobs[i]->slider->setBounds (kPanelX + col * w, rowY[row], w - 8, row >= 3 ? smallH : knobH);
     }
 }
 

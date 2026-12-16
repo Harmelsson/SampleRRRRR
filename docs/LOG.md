@@ -681,3 +681,33 @@ tunings") and improve what it finds.
 - **Failed on the way:** first tremolo test used L/R envelope correlation (-0.03, "failed"): the note's decay dominated; the
   pan-position measure shows the full swing. First tape drift draft would have jumped pitch (one-pole on a stepped target):
   replaced by a two-stage smoothed drift before testing.
+
+## 2026-12-16 — Vortex v0.4.0: white holes, wormholes, orbit, nova (thread "Add push-away hole and new ideas to Vortex")
+**User (verbatim-ish):** "Vortex is just... madness, i love it 😃 I think we can put in some more stuff, like something that
+pushes away frequencies from itself and i'm also open for your creativity to bring in some changes that could sound cool and
+fit to this style."
+**Built:** (all new params added LAST in the layout; all 0 = v0.3 sound, checked bit-exact)
+- **White holes** (3, `w1x/w1y/w1force`..): push frequencies away from their pitch. Each bin is mapped twice (up branch u + P,
+  down branch u - P, P = force-scaled Gaussian push, strength <= 1 keeps both maps monotone) and its energy split between them
+  by a soft side-of-hole share (tanh): above -> up, below -> down, on top -> 50/50 = a tone splits in two. Each branch has its
+  own phase-offset accumulator and is phase-locked to the peak (as in v0.3), so both halves stay clean tones.
+- **Wormhole** (`worm`, `transit`): black hole n's deep core (worm x core x fall) plus whatever it swallows (> 70 % mass)
+  leaves through white hole n, transposed by the black->white pitch ratio, on the exit's channel. Energy split, not copied.
+  Transit = ring of FFT frames (up to 1.5 s): a transposed spectral echo.
+- **Orbit** (`orbit`): every hole circles around its own spot (radius 0.3 x orbit, 0.05..0.65 turns/s, per-hole rate/direction);
+  engine publishes the real positions, the editor draws and hit-tests them there.
+- **Nova** (`nova`): hit detector -> blast: each bin gets a random direction, shift = (1 - t/len)^3 x depth (len 0.1..1.5 s,
+  depth up to 0.24 u ≈ 2.4 oct), phase-locked per peak = every partial slides back home; then exact again.
+- Editor 1180 x 820 (bigger circle, row FORCE 1-3 / WORMHOLE / TRANSIT, ORBIT + NOVA in column 4), white holes drawn bright with
+  spikes, rays part around them, tunnels with travelling dots, nova shock ring. 8 presets. Manual updated.
+**Verified (Linux):** 64 checks (22 new: push up / down, split two halves -3 dB each with -126 dB left in the middle, level kept,
+far / one-channel white hole, force 100 gap on a saw, wormhole 200 -> 800 Hz with level kept, mass 100 + wormhole re-emits,
+exit on the other channel, transit echo 0.5 s, orbit moves + returns, nova flings + settles, steady tone untouched, nova fires
+on all 24 hits of the loop and nowhere else, exact after everything returns to 0, all-max: no NaN / ceiling). CPU 3.2 % / 8.9 %.
+VST3 compiles. Demos `vortex/demos-v0.4/` (dry + 10). **Not verified:** by ear, in FL.
+**Failed on the way:** (1) NOVA's hit detector, 3 tries: peak-hold on hop energy missed repeated notes (the hold never decayed
+below 1/3 in a 0.1 s gap); spectral flux vs last frame missed kicks (a hit slides into the window over 4 frames, each step
+small); flux vs one window ago fired every ~70 ms on the demo loop: bass below ~60 Hz leaks into the DC bin by phase, so the
+frame energy wobbles. Fixed: time domain, first-difference (high-passed) energy of the newest 10 ms vs the 43 ms before, x3.
+(2) Blast envelope first exponential: took ~9 time constants to reach 0, held tones stayed shifted -> finite (1 - t/len)^3.
+(3) A test-edit comment swallowed a loop body (`for (...) // comment` + body on the same line) -> printed 5 MB; caught at once.

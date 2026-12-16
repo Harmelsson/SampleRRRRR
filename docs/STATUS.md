@@ -1,25 +1,26 @@
 # Status
 
-_Last updated: 2026-12-15 (Ivory v0.3.0: MOTION tape / chorus / tremolo, long hall, tuning export; Vortex v0.3.0: clean pull + FALL)_
+_Last updated: 2026-12-16 (Vortex v0.4.0: white holes, wormholes, orbit, nova)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
 
-## Vortex v0.3.0 (review of v0.2 with fresh eyes) — waiting for the user's ears
-`plugins/Vortex/` (effect, "Partial", `Vrtx`). **Manual: `plugins/Vortex/MANUAL.md`.** v0.2 (user's v0.1 wishes: holes really
-pull + bent rays, center-line snap, presets, transparent at zero) checked again: all of that works. Found + fixed: a pulled tone
-**wobbled in level by 15-30 dB and lost ~3 dB** (the bins of one tone were pulled by different amounts and beat against each
-other) -> now moved by true frequency + phase-locked: wobble < 0.5 dB, level kept (also cleaner SPIN / WHIRL). **New: FALL**
-(knob next to MASS 3, default 0 = v0.2 behaviour): each new note / hit starts at its own pitch and accelerates into the hole
-(the user's original "200 Hz would become *slowly* 100 Hz"); with mass 100 it is heard, then vanishes. 2 new presets
-("Gravity drop", "Event horizon"). 42 headless checks pass. Demos: project files `vortex/demos-v0.3/`.
-### What to listen for (Vortex v0.3.0)
-1. Kick through Vortex at defaults: identical to bypass (v0.2 fix; also after using DISSOLVE / WHIRL / holes and setting them back).
-2. Preset "Bass collapse": the bass becomes one steady 100 Hz drone, no tremolo / flutter, no volume drop (MASS 0 -> 70).
-3. Preset "Gravity drop" on drums / a bass line: every hit dives into 55 Hz. Turn FALL 0.1 -> 2 s.
-4. Preset "Event horizon" on chords / vocals: each note is heard, then falls into 300 Hz and vanishes.
-5. Drag a hole left / right (pitch) and up / down (channel); it snaps to the dashed line. SAVE / load a preset.
+## Vortex v0.4.0 (user: "pushes away frequencies" + "your creativity") — waiting for the user's ears
+`plugins/Vortex/` (effect, `Vrtx`). **Manual: `plugins/Vortex/MANUAL.md`.** v0.3 (clean pull, FALL) kept as is; all new
+controls at 0 = v0.3 sound. New: **3 WHITE HOLES** (bright, spiky; FORCE 1-3): push frequencies away from their pitch (above
+goes up, below goes down, a gap opens; a tone right on one is torn into two tones, level kept). **WORMHOLE**: what black hole
+n catches comes out of white hole n at the white hole's pitch / channel; **TRANSIT** 0-1.5 s turns it into a transposed echo
+(dotted tunnels with travelling dots). **ORBIT**: all holes circle around their spot on their own. **NOVA**: every hit flings
+each partial to a random pitch and it glides back (shock ring). 8 new presets. Window 1180 x 820 (bigger circle, new knob row).
+64 headless checks pass; CPU 3.2 % defaults / 8.9 % everything on. Demos: project files `vortex/demos-v0.4/`.
+### What to listen for (Vortex v0.4.0)
+1. An old project / preset with Vortex v0.3: sounds the same (new knobs all 0).
+2. Preset "White hole: tear the chords apart" on chords; drag the white hole slowly through a held chord.
+3. Preset "Wormhole: bass reborn as air" on a bass line / drums; then "Wormhole echo" and "Ping-pong wormholes".
+4. Preset "Orbiting holes" on a pad: the sound should move on its own. ORBIT back to 0: holes go home.
+5. Preset "Supernova drums" on a drum loop: every hit explodes and falls back; a held pad alone stays untouched.
+6. Is anything too extreme / useless in a big part of its range (FORCE, NOVA)?
 
 ## Ivory v0.3.0 — lush: MOTION section, long hall, tuning export (2026-12-15)
 `plugins/Ivory/` (instrument, code `Ivry`). Manual: `plugins/Ivory/MANUAL.md`; research: `plugins/Ivory/README.md`.

@@ -94,8 +94,12 @@ User idea from a Paint sketch: spectrum around a circle, change the sound by cha
 | V9 | Center line snap (L+R alike) and presets | **shipped v0.2.0** |
 | V10 | FALL: new notes start at their own pitch and accelerate into the holes (user's "200 Hz becomes *slowly* 100 Hz") | **shipped v0.3.0** |
 | V3 | Whirlpool: frequencies rotate around the circle (loud = fast), crossing into the other channel | **shipped v0.1.0** |
-| V4 | White holes (the opposite: push frequencies away = spectral spread / stretch) | idea |
+| V4 | White holes (the opposite: push frequencies away; a tone on top splits in two) | **shipped v0.4.0** (user asked) |
+| V11 | Wormholes: black hole n re-emits through white hole n at its pitch, TRANSIT = transposed echo | **shipped v0.4.0** |
+| V12 | NOVA: every hit flings partials to random pitches, they glide back | **shipped v0.4.0** |
 | V5 | Freeze ring: click the rim to hold that region's spectrum while the rest moves on | idea |
 | V6 | Rays bounce / reflect off the rim instead of pointing at the center (feedback-ish spectral echo) | idea |
-| V7 | More / fewer holes (add with a click), holes that drift on their own (orbits) | idea |
+| V7 | More / fewer holes (add with a click); holes that drift on their own | orbits **shipped v0.4.0** (ORBIT); add-with-click still idea |
+| V13 | Wormhole feedback (the exit feeds back into the field: spiralling echoes up / down in pitch) | idea |
+| V14 | Accretion: a black hole stores what it swallows and releases it as a burst when "full" | idea |
 | V8 | Full-circle mode (one channel, 20 Hz -> 20 kHz all the way round, the ends meeting at 9 o'clock) | idea |

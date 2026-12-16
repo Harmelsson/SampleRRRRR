@@ -32,6 +32,19 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // v0.3: added LAST so every older parameter keeps its index (FL projects / automation); 0 = v0.2 sound.
     l.add (std::make_unique<F> (pid (ids::fall), "Fall time", R (0.0f, 4.0f, 0.001f, 0.4f), defaults::fall,
                                 juce::AudioParameterFloatAttributes().withLabel ("s")));
+    // v0.4: white holes, wormhole, orbit, nova. Added LAST (older indices unchanged); all 0 = v0.3 sound.
+    for (int h = 0; h < kHoles; ++h)
+    {
+        const auto n = " " + juce::String (h + 1);
+        l.add (std::make_unique<F> (pid (ids::white (h, "x")), "White hole" + n + " X", R (-1.0f, 1.0f, 0.001f), defaults::whiteX[h]));
+        l.add (std::make_unique<F> (pid (ids::white (h, "y")), "White hole" + n + " Y", R (-1.0f, 1.0f, 0.001f), defaults::whiteY[h]));
+        l.add (std::make_unique<F> (pid (ids::white (h, "force")), "White hole" + n + " Force", R (0.0f, 100.0f, 0.1f), 0.0f, pct));
+    }
+    l.add (std::make_unique<F> (pid (ids::worm), "Wormhole", R (0.0f, 100.0f, 0.1f), defaults::worm, pct));
+    l.add (std::make_unique<F> (pid (ids::transit), "Wormhole transit", R (0.0f, 1.5f, 0.001f, 0.5f), defaults::transit,
+                                juce::AudioParameterFloatAttributes().withLabel ("s")));
+    l.add (std::make_unique<F> (pid (ids::orbit), "Orbit", R (0.0f, 100.0f, 0.1f), defaults::orbit, pct));
+    l.add (std::make_unique<F> (pid (ids::nova), "Nova", R (0.0f, 100.0f, 0.1f), defaults::nova, pct));
     return l;
 }
 } // namespace vortex

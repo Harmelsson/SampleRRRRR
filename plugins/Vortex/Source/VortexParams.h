@@ -8,7 +8,7 @@
 
 namespace vortex
 {
-inline constexpr const char* kVersion = "0.3.0";
+inline constexpr const char* kVersion = "0.4.0";
 inline constexpr int kHoles = 3;
 
 namespace ids
@@ -25,6 +25,15 @@ namespace ids
 
     // Black hole n (1..3): "h1x", "h1y", "h1mass", "h1spin".
     inline juce::String hole (int n, const char* what) { return "h" + juce::String (n + 1) + what; }
+
+    // v0.4 (all added LAST in the layout so older parameters keep their index):
+    // White hole n (1..3): "w1x", "w1y", "w1force". The opposite of a black hole: pushes frequencies AWAY
+    // from its pitch (a gap opens there; a tone sitting right on it is torn in two, one half up, one down).
+    inline juce::String white (int n, const char* what) { return "w" + juce::String (n + 1) + what; }
+    inline constexpr const char* worm = "worm";         // %      WORMHOLE: what black hole n catches comes out of white hole n
+    inline constexpr const char* transit = "transit";   // s      wormhole travel time (0 = at once; else a transposed echo)
+    inline constexpr const char* orbit = "orbit";       // %      ORBIT: every hole circles around its spot on its own
+    inline constexpr const char* nova = "nova";         // %      NOVA: every hit explodes (partials flung away, fall back)
 }
 
 namespace defaults
@@ -36,6 +45,10 @@ namespace defaults
     inline constexpr float holeX[kHoles] = { -0.743f, 0.207f, 0.809f };
     inline constexpr float holeY[kHoles] = { 0.0f, 0.0f, 0.0f };
     inline constexpr float holeSpin = 0.0f;
+    // White holes start on the center line at ~250 Hz, 2.5 kHz and 8 kHz, force 0 = no effect.
+    inline constexpr float whiteX[kHoles] = { -0.4097f, 0.5852f, 0.9145f };
+    inline constexpr float whiteY[kHoles] = { 0.0f, 0.0f, 0.0f };
+    inline constexpr float worm = 0.0f, transit = 0.0f, orbit = 0.0f, nova = 0.0f;
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

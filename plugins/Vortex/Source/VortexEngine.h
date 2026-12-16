@@ -34,6 +34,21 @@
 //               Rotating past 9 / 3 o'clock carries a frequency into the other half = other channel.
 //               WHIRL < 100 % springs the angles back (bounded swirl); 100 % = no spring, full chaos.
 //
+//   WHITE HOLES (v0.4, user: "something that pushes away frequencies from itself"). Same placement as a black
+//               hole (x = pitch, y = channel), FORCE instead of mass. Frequencies near its pitch are pushed
+//               AWAY: those above go up, those below go down, so a gap opens at its pitch. A tone sitting right
+//               on it is torn into two tones (one above, one below; power split, so the level is kept).
+//               Both branches are monotone maps (push <= reach), so frequencies never cross over.
+//   WORMHOLE    (v0.4) Black hole n and white hole n are the two ends of a tunnel: the deep core of black hole
+//               n (and anything it swallows above 70 % mass) leaves through white hole n, transposed by the
+//               pitch ratio between them, on the white hole's channel. TRANSIT delays it (a ring of FFT
+//               frames): a transposed spectral echo.
+//   ORBIT       (v0.4) every hole circles around the spot it was placed on (own rate + direction each):
+//               pitch and channel drift on their own. The editor draws the holes where the engine has them.
+//   NOVA        (v0.4) every hit (onset detector on the input) fires a blast: each partial is flung up or down
+//               by a random amount, then glides back home as the blast decays. Phase-locked per peak, so each
+//               partial stays a clean (sliding) tone.
+//
 // Resynthesis: each source bin keeps a phase offset that accumulates (new freq - true freq) per hop,
 // so a bin that stops moving keeps a constant offset (no phase jump) and with everything neutral the
 // output is the input, sample-exact, delayed by the FFT size (reported as latency).
@@ -52,6 +67,8 @@ struct Params
     float whirl = 0, speed = 0.25f;
     float fall = 0;                // s: how long sound takes to fall into the holes (0 = at once)
     std::array<float, 3> hx {}, hy {}, mass {}, spin {};
+    std::array<float, 3> wx {}, wy {}, force {}; // v0.4 white holes (force 0..1)
+    float worm = 0, transit = 0, orbit = 0, nova = 0; // v0.4 (0..1, s, 0..1, 0..1)
     float mix = 1;
 };
 
@@ -100,6 +117,29 @@ public:
         return { std::min (1.0f, H.strength * w), std::min (1.0f, 1.6f * w) };
     }
 
+    /// v0.4 white hole: reach (u) and strength grow with FORCE. Push at its pitch = strength x width.
+    /// Strength <= 1 keeps both branches monotone (d/du (u +- P) >= 1 - 0.86 x strength > 0).
+    struct WhiteShape { float u = 0, width = 0.03f, strength = 0, y = 0; };
+    static WhiteShape whiteShape (float x, float y, float force01)
+    {
+        WhiteShape W;
+        const float f = juce::jlimit (0.0f, 1.0f, force01);
+        W.u = (float) holeU (x);
+        W.y = y;
+        W.width = 0.03f + 0.15f * f;                   // at 100 %: ~1.8 octaves either side
+        W.strength = std::min (1.0f, 1.15f * std::pow (f, 0.7f));
+        return W;
+    }
+    /// Push of white hole W on a bin at u: { P = how far it is pushed (u units, >= 0), up = share pushed UP }.
+    static std::pair<float, float> whitePush (const WhiteShape& W, int ch, float u)
+    {
+        if (W.strength <= 0.0f)
+            return { 0.0f, 1.0f };
+        const float x = (u - W.u) / W.width;
+        const float P = W.strength * W.width * std::exp (-x * x) * holeChannel (ch, W.y);
+        return { P, 0.5f + 0.5f * std::tanh (4.0f * x) };
+    }
+
     /// The frequency position (u) a point inside the circle points at (its angle, mirrored halves).
     static double uOfPoint (double x, double y)
     {
@@ -143,6 +183,9 @@ public:
             s.fallen.assign ((size_t) nb, 1.0f);
             s.fallV.assign ((size_t) nb, 0.0f);
             s.fallRef.assign ((size_t) nb, 0.0f);
+            s.offset2.assign ((size_t) nb, 0.0f);
+            s.offsetT.assign ((size_t) nb, 0.0f);
+            s.novaDir.assign ((size_t) nb, 0.0f);
             s.rimX.resize ((size_t) nb);
             s.rimY.resize ((size_t) nb);
             for (int k = 0; k < nb; ++k)
@@ -159,6 +202,32 @@ public:
         binShift.assign ((size_t) nb, 0.0f);
         binDissolve.assign ((size_t) nb, 0.0f);
         lockedOffset.assign ((size_t) nb, 0.0f);
+        lockedOffset2.assign ((size_t) nb, 0.0f);
+        lockedOffsetT.assign ((size_t) nb, 0.0f);
+        binUp.assign ((size_t) nb, 1.0f);
+        binShift2.assign ((size_t) nb, 0.0f);
+        binTGain.assign ((size_t) nb, 0.0f);
+        binTShift.assign ((size_t) nb, 0.0f);
+        binDest2.assign ((size_t) nb, 0);
+        binTDest.assign ((size_t) nb, 0);
+        // Wormhole transit ring: up to 1.5 s of frames (+1 so a delay of exactly 1.5 s fits).
+        ringLen = (int) std::ceil (1.5 * sr / hop) + 2;
+        ringAmp.assign ((size_t) ringLen, {});
+        ringPh.assign ((size_t) ringLen, {});
+        for (int r = 0; r < ringLen; ++r)
+            for (int c = 0; c < kMaxCh; ++c)
+            {
+                ringAmp[(size_t) r][(size_t) c].assign ((size_t) nb, 0.0f);
+                ringPh[(size_t) r][(size_t) c].assign ((size_t) nb, 0.0f);
+            }
+        ringPos = 0;
+        ringLive = 0;
+        for (auto& v : tpPow) v.assign ((size_t) nb, 0.0f);
+        for (auto& v : tpBest) v.assign ((size_t) nb, 0.0f);
+        for (auto& v : tpPhase) v.assign ((size_t) nb, 0.0f);
+        orbitPhase.fill (0.0);
+        novaRefract = 0; novaPending = 0; novaHist = 0; hopHist.fill (0.0); blast = 0.0f; novaAge = 1.0e9f; novaLen = 1.0f;
+        displayBlast.store (0.0f);
         binDest.assign ((size_t) nb, 0);
         peakOf.assign ((size_t) nb, -1);
         phs.assign ((size_t) nb, 0.0f);
@@ -218,12 +287,18 @@ public:
     std::array<std::array<std::atomic<float>, kBands>, 2> displayTurn;
     /// FALL: how far the loudest bin in each band has fallen into the holes (0..1; 1 when FALL is 0).
     std::array<std::array<std::atomic<float>, kBands>, 2> displayFall;
+    /// v0.4: where the holes really are (ORBIT moves them): 0..2 black holes, 3..5 white holes.
+    std::array<std::atomic<float>, 6> displayHoleX {}, displayHoleY {};
+    /// v0.4: NOVA blast envelope (1 at a hit, decays to 0).
+    std::atomic<float> displayBlast { 0.0f };
 
 private:
     struct Channel
     {
         std::vector<float> in, out, lastPhase, offset, level, turn, rimX, rimY;
         std::vector<float> fallen, fallV, fallRef; // FALL: how far in (0..1), speed, held level
+        std::vector<float> offset2, offsetT;       // v0.4 phase offsets: white holes' DOWN branch, wormhole
+        std::vector<float> novaDir;                // v0.4 NOVA: this blast's random direction per bin (-1..1)
     };
 
     static float wrapPi (float a)
@@ -251,7 +326,10 @@ private:
         {
             ease (cur.hx[h], target.hx[h]); ease (cur.hy[h], target.hy[h]);
             ease (cur.mass[h], target.mass[h]); ease (cur.spin[h], target.spin[h]);
+            ease (cur.wx[h], target.wx[h]); ease (cur.wy[h], target.wy[h]); ease (cur.force[h], target.force[h]);
         }
+        ease (cur.worm, target.worm); ease (cur.transit, target.transit);
+        ease (cur.orbit, target.orbit); ease (cur.nova, target.nova);
         // Keep the center inside the circle (on the rim, d would hit 0 = total silence there).
         const float r = std::hypot (cur.cx, cur.cy);
         if (r > 0.97f) { cur.cx *= 0.97f / r; cur.cy *= 0.97f / r; }
@@ -266,8 +344,32 @@ private:
         const float levelRelease = std::exp (-hopSec / 0.3f);
         const float cx = cur.cx, cy = cur.cy;
 
-        // Black holes this frame.
-        struct Hole { HoleShape shape; float ph; };
+        // ORBIT (v0.4): every hole (black 0..2, white 3..5) circles around the spot it was put on, each at its
+        // own rate and direction. The offset shrinks to 0 with ORBIT, so turning it off brings them home.
+        {
+            const float o = juce::jlimit (0.0f, 1.0f, cur.orbit);
+            const float radius = 0.3f * o, rate = 0.05f + 0.6f * o * o; // field units, turns / s
+            constexpr float mul[6] = { 1.0f, -1.27f, 0.81f, -1.13f, 0.69f, -1.41f };
+            for (size_t i = 0; i < 6; ++i)
+            {
+                orbitPhase[i] = std::fmod (orbitPhase[i] + juce::MathConstants<double>::twoPi * rate * mul[i] * hopSec,
+                                           juce::MathConstants<double>::twoPi);
+                float x = i < 3 ? cur.hx[i] : cur.wx[i - 3], y = i < 3 ? cur.hy[i] : cur.wy[i - 3];
+                if (radius > 1.0e-5f)
+                {
+                    x += radius * (float) std::cos (orbitPhase[i]);
+                    y += radius * (float) std::sin (orbitPhase[i]);
+                    const float r = std::hypot (x, y);
+                    if (r > 1.0f) { x /= r; y /= r; }
+                }
+                holePos[i] = { x, y };
+                displayHoleX[i].store (x);
+                displayHoleY[i].store (y);
+            }
+        }
+
+        // Black holes this frame (index kept: black hole h pairs with white hole h for the WORMHOLE).
+        struct Hole { HoleShape shape; float ph; int index; };
         std::array<Hole, 3> holes {};
         int nHoles = 0;
         for (size_t h = 0; h < 3; ++h)
@@ -278,9 +380,67 @@ private:
             if (m < 1.0e-4f)
                 continue;
             auto& H = holes[(size_t) nHoles++];
-            H.shape = holeShape (cur.hx[h], cur.hy[h], m, cur.spin[h]);
+            H.shape = holeShape (holePos[h].first, holePos[h].second, m, cur.spin[h]);
             H.ph = (float) spinPhase[h];
+            H.index = (int) h;
         }
+        // White holes this frame.
+        std::array<WhiteShape, 3> whites {};
+        int nWhites = 0;
+        for (size_t h = 0; h < 3; ++h)
+            if (cur.force[h] >= 1.0e-4f)
+                whites[(size_t) nWhites++] = whiteShape (holePos[3 + h].first, holePos[3 + h].second, cur.force[h]);
+        // Wormhole exits: every white hole's position (its FORCE does not matter: the exit is always open).
+        std::array<WhiteShape, 3> exits {};
+        for (size_t h = 0; h < 3; ++h)
+            exits[h] = whiteShape (holePos[3 + h].first, holePos[3 + h].second, 0.0f);
+        const float worm = juce::jlimit (0.0f, 1.0f, cur.worm);
+        const bool wormOn = worm > 1.0e-4f && nHoles > 0;
+
+        // NOVA (v0.4): a hit = the newest hop of input (~10 ms, all channels, high-passed by a first difference)
+        // is at least 3x (+4.8 dB) as loud as the 4 hops before it (~43 ms), above ~-60 dBFS (for a 1 kHz tone),
+        // at least 60 ms after the last hit. Time domain on purpose: in the FFT, bass below ~60 Hz leaks into the DC
+        // bin depending on its phase, so the per-frame spectral energy wobbles on any bass line and spectral flux
+        // "found" hits every few frames.
+        // The blast fires 2 hops later, when the hit sits in the middle of the analysis window. Each blast draws
+        // a fresh random direction per bin and lasts NOVA-dependent seconds; its envelope (1 - t/len)^3 lands
+        // exactly on 0, so the flung partials glide back home and then the sound is exact again.
+        {
+            double e = 0.0;
+            for (int c = 0; c < numCh; ++c)
+                for (int i = N - hop; i < N; ++i)
+                {
+                    // First difference = +6 dB / octave: hits (clicks, snaps, noise) count, bass does not. A bass
+                    // note's energy per 10 ms swings with its phase and fired false hits between the real ones.
+                    const float v = st[(size_t) c].in[(size_t) ((pos + i) % N)] - st[(size_t) c].in[(size_t) ((pos + i - 1) % N)];
+                    e += (double) v * v;
+                }
+            const double hopE = e / (double) (hop * numCh);
+            const double before = 0.25 * (hopHist[0] + hopHist[1] + hopHist[2] + hopHist[3]);
+            hopHist[(size_t) novaHist] = hopE;
+            novaHist = (novaHist + 1) % 4;
+            if (novaRefract > 0) --novaRefract;
+            if (cur.nova > 1.0e-3f && novaRefract <= 0 && hopE > 8.5e-9 && hopE > 3.0 * before)
+            {
+                novaPending = 2;
+                novaRefract = (int) std::ceil (0.06f / hopSec);
+            }
+            if (novaPending > 0 && --novaPending == 0)
+            {
+                novaAge = 0.0f;
+                novaLen = 0.1f + 1.4f * juce::jlimit (0.0f, 1.0f, cur.nova);
+                for (int c = 0; c < kMaxCh; ++c)
+                    for (auto& d : st[(size_t) c].novaDir)
+                        d = noise();
+            }
+            else
+                novaAge += hopSec;
+            const float t = novaAge / novaLen;
+            blast = (t < 1.0f && cur.nova > 1.0e-3f) ? (1.0f - t) * (1.0f - t) * (1.0f - t) : 0.0f;
+            displayBlast.store (blast);
+        }
+        const float novaDepth = blast * (0.04f + 0.2f * juce::jlimit (0.0f, 1.0f, cur.nova)); // u units (0.24 u = 2.4 oct)
+
         const float whirlRate = twoPi * cur.speed * hopSec * cur.whirl;
         // FALL: constant acceleration g so a bin starting at rest is all the way in after FALL seconds
         // (f = g t^2 / 2 = 1). Below 5 ms: no fall (everything in at once), reached by a quick glide.
@@ -296,6 +456,8 @@ private:
         {
             std::fill (outPow[(size_t) c].begin(), outPow[(size_t) c].end(), 0.0f);
             std::fill (outBest[(size_t) c].begin(), outBest[(size_t) c].end(), 0.0f);
+            std::fill (tpPow[(size_t) c].begin(), tpPow[(size_t) c].end(), 0.0f);
+            std::fill (tpBest[(size_t) c].begin(), tpBest[(size_t) c].end(), 0.0f);
         }
 
         for (int c = 0; c < numCh; ++c)
@@ -388,7 +550,8 @@ private:
                 }
 
                 // --- BLACK HOLES: pull towards their frequency, swallow -----------------------
-                float du = 0.0f, pullSum = 0.0f, keep = 1.0f;
+                float du = 0.0f, pullSum = 0.0f, keep = 1.0f, coreDom = 0.0f;
+                int domHole = -1;
                 for (int h = 0; h < nHoles; ++h)
                 {
                     const auto& H = holes[(size_t) h];
@@ -398,11 +561,63 @@ private:
                     du += pull * (H.shape.u - uTrue) + pull * H.shape.wobble * std::sin (H.ph + 7.0f * uTrue);
                     pullSum += pull;
                     keep *= 1.0f - H.shape.swallow * core * f;
+                    if (core > coreDom) { coreDom = core; domHole = h; }
                 }
                 if (pullSum > 1.0f)
                     du /= pullSum;
                 du *= f;
+
+                // --- WORMHOLE (v0.4): the deep core of black hole h (and whatever it swallows) leaves
+                // through white hole h, transposed by the pitch ratio between the two (it lands on the
+                // white hole's pitch). Energy is split, not copied: stay^2 + gone^2 = what came in.
+                float mT = 0.0f, uT = 0.0f;
+                int destT = c;
+                if (wormOn && domHole >= 0)
+                {
+                    const float tau = worm * coreDom * f;
+                    const float stay = m * std::sqrt (1.0f - tau);
+                    mT = m * std::sqrt (tau + worm * (1.0f - tau) * (1.0f - keep * keep));
+                    m = stay;
+                    const auto& H = holes[(size_t) domHole];
+                    const auto& X = exits[(size_t) H.index];
+                    uT = juce::jlimit (0.0f, 1.0f, uTrue + du + (X.u - H.shape.u));
+                    if (numCh > 1 && holeChannel (c, X.y) < 0.5f)
+                        destT = 1 - c; // the exit sits on the other channel's half
+                }
                 m *= keep;
+
+                // --- NOVA: on a hit every partial is flung by a random amount, then glides home ---
+                if (novaDepth > 0.0f)
+                    du += novaDepth * s.novaDir[kk];
+
+                // --- WHITE HOLES (v0.4): push away from their pitch. Each bin goes UP by the push P
+                // (share `up`) and DOWN by P (share 1 - up). Far above a hole up = 1, far below up = 0,
+                // right on it 50 / 50: a tone sitting on a white hole is torn into two tones.
+                float pushU = 0.0f, pushD = 0.0f, up = 1.0f;
+                if (nWhites > 0)
+                {
+                    const float uIn = uTrue + du;
+                    float bestP = 0.0f, bestUp = 1.0f, softSum = 0.0f;
+                    for (int w = 0; w < nWhites; ++w)
+                    {
+                        const auto [P, wu] = whitePush (whites[(size_t) w], c, uIn);
+                        if (P > bestP)
+                        {
+                            softSum += bestP * (2.0f * bestUp - 1.0f); // the previous best becomes "another" hole
+                            bestP = P; bestUp = wu;
+                        }
+                        else
+                            softSum += P * (2.0f * wu - 1.0f);
+                    }
+                    if (bestP > 1.0e-7f)
+                    {
+                        pushU = softSum + bestP;
+                        pushD = softSum - bestP;
+                        up = bestUp;
+                    }
+                    else
+                        pushU = pushD = softSum;
+                }
 
                 // --- WHIRLPOOL: angle offset turning faster near the center -------------------
                 float& turn = s.turn[kk];
@@ -414,22 +629,28 @@ private:
                     if (std::abs (turn) < 1.0e-4f) turn = 0.0f;
                 }
 
-                // Where does this bin land? (half, u) after pull + rotation.
-                int dest = c;
-                double u1 = juce::jlimit (0.0, 1.0, (double) uTrue + (double) du);
-                if (std::abs (turn) > 0.0f)
+                // Where does a branch land? (half, u) after pull + push + rotation -> shift in bins.
+                auto land = [&] (float duTotal, int& dest) -> float
                 {
-                    constexpr double dpi = juce::MathConstants<double>::pi;
-                    double a = std::fmod (angleOf (c, u1) + (double) turn, 2.0 * dpi);
-                    if (a < 0.0) a += 2.0 * dpi;
-                    if (a <= dpi) { dest = 0; u1 = 1.0 - a / dpi; }
-                    else          { dest = 1; u1 = a / dpi - 1.0; }
-                    if (numCh == 1) dest = 0;
-                }
-                const double shiftU = u1 - (double) uTrue;
-                const bool moved = std::abs (shiftU) >= 1.0e-6 || dest != c;
-                const float ratio = moved ? (float) std::pow (1000.0, shiftU) : 1.0f;
-                const float shift = tf * ratio - tf; // in bins
+                    dest = c;
+                    double u1 = juce::jlimit (0.0, 1.0, (double) uTrue + (double) duTotal);
+                    if (std::abs (turn) > 0.0f)
+                    {
+                        constexpr double dpi = juce::MathConstants<double>::pi;
+                        double a = std::fmod (angleOf (c, u1) + (double) turn, 2.0 * dpi);
+                        if (a < 0.0) a += 2.0 * dpi;
+                        if (a <= dpi) { dest = 0; u1 = 1.0 - a / dpi; }
+                        else          { dest = 1; u1 = a / dpi - 1.0; }
+                        if (numCh == 1) dest = 0;
+                    }
+                    const double shiftU = u1 - (double) uTrue;
+                    const bool movedHere = std::abs (shiftU) >= 1.0e-6 || dest != c;
+                    const float ratio = movedHere ? (float) std::pow (1000.0, shiftU) : 1.0f;
+                    return tf * ratio - tf; // in bins
+                };
+                int dest = c, dest2 = c;
+                const float shift = land (du + pushU, dest);
+                const bool moved = std::abs (shift) > 0.0f || dest != c;
                 s.offset[kk] = wrapPi (s.offset[kk] + expect * shift);
                 // Back home (no shift, no dissolve): ease the leftover phase offset to 0 over ~0.1 s.
                 // Without this every bin kept a random constant phase after DISSOLVE / WHIRL / a hole was
@@ -440,10 +661,35 @@ private:
                     s.offset[kk] *= 0.8f;
                     if (std::abs (s.offset[kk]) < 1.0e-5f) s.offset[kk] = 0.0f;
                 }
+                // The DOWN branch of the white holes (own phase offset so it stays a clean tone too).
+                float shift2 = 0.0f;
+                if (nWhites > 0)
+                {
+                    shift2 = land (du + pushD, dest2);
+                    s.offset2[kk] = wrapPi (s.offset2[kk] + expect * shift2);
+                }
+                else
+                    s.offset2[kk] *= 0.8f;
+                // The wormhole branch.
+                float shiftT = 0.0f;
+                if (mT > 0.0f)
+                {
+                    shiftT = tf * (float) std::pow (1000.0, (double) uT - (double) uTrue) - tf;
+                    s.offsetT[kk] = wrapPi (s.offsetT[kk] + expect * shiftT);
+                }
+                else
+                    s.offsetT[kk] *= 0.8f;
+
                 binGain[kk] = m;
                 binHarm[kk] = harm;
                 binShift[kk] = shift;
                 binDest[kk] = dest;
+                binUp[kk] = up;
+                binShift2[kk] = shift2;
+                binDest2[kk] = dest2;
+                binTGain[kk] = mT;
+                binTShift[kk] = shiftT;
+                binTDest[kk] = destT;
                 binDissolve[kk] = dissolving ? cur.dissolve * close : 0.0f;
             }
 
@@ -484,6 +730,8 @@ private:
                     s.offset[kk] += noise() * 2.0f * pi * binDissolve[kk]; // at full: a fresh random phase each hop
                 else
                     lockedOffset[kk] = s.offset[pp];
+                lockedOffset2[kk] = s.offset2[pp];
+                lockedOffsetT[kk] = s.offsetT[pp];
             }
             for (int k = 1; k < nb - 1; ++k)
             {
@@ -493,21 +741,76 @@ private:
                 const bool locked = binDissolve[kk] <= 0.0f;
                 if (locked)
                     s.offset[kk] = lockedOffset[kk]; // the region carries its peak's rotation into the next frame
+                s.offset2[kk] = lockedOffset2[kk];
+                s.offsetT[kk] = lockedOffsetT[kk];
+                const auto q = locked ? pp : kk; // whose move this bin follows
+
+                // Wormhole: what left through the white hole (to the transit delay, see below).
+                if (binTGain[kk] > 0.0f)
+                {
+                    const int jt = k + (int) std::lround (binTShift[pp]);
+                    depositTo (tpPow, tpBest, tpPhase, binTDest[pp], jt, binTGain[kk], phs[kk] + s.offsetT[kk]);
+                }
                 const float m = binGain[kk];
                 if (m <= 0.0f)
                     continue;
-                const int j = k + (int) std::lround (locked ? binShift[pp] : binShift[kk]);
-                if (j < 1 || j >= nb - 1)
-                    continue;
-                const float ph = phs[kk] + s.offset[kk];
-                const int dest = locked ? binDest[pp] : binDest[kk];
-                deposit (dest, j, m, ph);
-                if (binHarm[kk] > 0.0f)
+                const float upShare = binUp[q];
+                // UP branch (the only one without white holes).
+                if (upShare > 1.0e-6f)
                 {
-                    deposit (dest, j * 2, m * binHarm[kk], 2.0f * ph);
-                    deposit (dest, j * 3, m * binHarm[kk] * 0.5f, 3.0f * ph);
+                    const float mu = upShare >= 1.0f ? m : m * std::sqrt (upShare);
+                    const int j = k + (int) std::lround (binShift[q]);
+                    const float ph = phs[kk] + s.offset[kk];
+                    const int dest = binDest[q];
+                    deposit (dest, j, mu, ph);
+                    if (binHarm[kk] > 0.0f)
+                    {
+                        deposit (dest, j * 2, mu * binHarm[kk], 2.0f * ph);
+                        deposit (dest, j * 3, mu * binHarm[kk] * 0.5f, 3.0f * ph);
+                    }
+                }
+                // DOWN branch (white holes only).
+                if (upShare < 1.0f - 1.0e-6f)
+                {
+                    const float md = m * std::sqrt (1.0f - upShare);
+                    const int j = k + (int) std::lround (binShift2[q]);
+                    const float ph = phs[kk] + s.offset2[kk];
+                    const int dest = binDest2[q];
+                    deposit (dest, j, md, ph);
+                    if (binHarm[kk] > 0.0f)
+                    {
+                        deposit (dest, j * 2, md * binHarm[kk], 2.0f * ph);
+                        deposit (dest, j * 3, md * binHarm[kk] * 0.5f, 3.0f * ph);
+                    }
                 }
             }
+        }
+
+        // Wormhole transit: what left through the white holes this frame goes into a ring of frames and
+        // comes out TRANSIT seconds later (0 = now). Frames keep their order, so a steady tone stays steady.
+        if (wormOn)
+            ringLive = ringLen;
+        if (ringLive > 0)
+        {
+            --ringLive;
+            const int delay = juce::jlimit (0, ringLen - 1, (int) std::lround (cur.transit * sr / hop));
+            for (int c = 0; c < numCh; ++c)
+            {
+                auto& slotA = ringAmp[(size_t) ringPos][(size_t) c];
+                auto& slotP = ringPh[(size_t) ringPos][(size_t) c];
+                for (int j = 1; j < nb - 1; ++j)
+                {
+                    slotA[(size_t) j] = std::sqrt (tpPow[(size_t) c][(size_t) j]);
+                    slotP[(size_t) j] = tpPhase[(size_t) c][(size_t) j];
+                }
+                const int readPos = (ringPos - delay + ringLen) % ringLen;
+                const auto& rA = ringAmp[(size_t) readPos][(size_t) c];
+                const auto& rP = ringPh[(size_t) readPos][(size_t) c];
+                for (int j = 1; j < nb - 1; ++j)
+                    if (rA[(size_t) j] > 0.0f)
+                        deposit (c, j, rA[(size_t) j], rP[(size_t) j]);
+            }
+            ringPos = (ringPos + 1) % ringLen;
         }
 
         // Synthesis per output channel + display.
@@ -550,16 +853,19 @@ private:
         }
     }
 
-    void deposit (int c, int j, float m, float ph)
+    void deposit (int c, int j, float m, float ph) { depositTo (outPow, outBest, outPhase, c, j, m, ph); }
+
+    using Spec = std::array<std::vector<float>, kMaxCh>;
+    void depositTo (Spec& pow, Spec& bestOf, Spec& phase, int c, int j, float m, float ph)
     {
         if (j < 1 || j >= nb - 1)
             return;
-        auto& best = outBest[(size_t) c][(size_t) j];
-        outPow[(size_t) c][(size_t) j] += m * m; // power sum: bins collapsing into one stay level-sane
+        auto& best = bestOf[(size_t) c][(size_t) j];
+        pow[(size_t) c][(size_t) j] += m * m; // power sum: bins collapsing into one stay level-sane
         if (m > best)
         {
             best = m;
-            outPhase[(size_t) c][(size_t) j] = ph;
+            phase[(size_t) c][(size_t) j] = ph;
         }
     }
 
@@ -571,6 +877,19 @@ private:
     // Per-frame scratch (one channel at a time): pass 1 results, then the phase-locked deposit.
     std::vector<float> binGain, binHarm, binShift, binDissolve, lockedOffset;
     std::vector<int> binDest, peakOf;
+    // v0.4: white holes' DOWN branch, wormhole branch (per bin), their locked offsets.
+    std::vector<float> binUp, binShift2, binTGain, binTShift, lockedOffset2, lockedOffsetT;
+    std::vector<int> binDest2, binTDest;
+    std::array<std::pair<float, float>, 6> holePos {}; // effective (orbiting) positions this frame
+    std::array<double, 6> orbitPhase {};
+    // Wormhole: this frame's teleported spectrum (deposit scratch) + the transit ring of frames.
+    std::array<std::vector<float>, kMaxCh> tpPow, tpBest, tpPhase;
+    std::vector<std::array<std::vector<float>, kMaxCh>> ringAmp, ringPh;
+    int ringLen = 1, ringPos = 0, ringLive = 0;
+    // NOVA onset detector + blast.
+    float blast = 0.0f, novaAge = 1.0e9f, novaLen = 1.0f;
+    int novaRefract = 0, novaPending = 0, novaHist = 0;
+    std::array<double, 4> hopHist {}; // input energy of the last 4 hops
     std::vector<double> uBin;
     std::vector<int> bandOf;
     float olaScale = 1.0f, ref = 512.0f;
