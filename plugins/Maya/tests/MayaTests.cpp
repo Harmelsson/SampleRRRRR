@@ -10,6 +10,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_opengl/juce_opengl.h>
 #include "PluginEditor.h"
+#include "ui/HostMenu.h"
 #include "EarProcessor.h"
 #include "PluginProcessor.h"
 #include "Renderer.h"
@@ -468,6 +469,105 @@ static void testEditorLifecycle()
         p.reset();
     }
     check (true, "editor + processor created and destroyed 3x (with an Ear and a video loading) without a crash");
+}
+
+// ---- Right-click = the host's automation menu (v0.4.1, shared/ui/HostMenu.h) ----------------------------
+namespace hostmenu_test
+{
+struct FakeMenu : juce::HostProvidedContextMenu
+{
+    explicit FakeMenu (juce::String n) : name (std::move (n)) {}
+    juce::PopupMenu getEquivalentPopupMenu() const override
+    {
+        juce::PopupMenu m;
+        m.addItem ("Create automation clip for " + name, [] {});
+        return m;
+    }
+    void showNativeMenu (juce::Point<int>) const override {}
+    juce::String name;
+};
+struct FakeHost : juce::AudioProcessorEditorHostContext
+{
+    std::unique_ptr<juce::HostProvidedContextMenu> getContextMenuForParameter (const juce::AudioProcessorParameter* p) const override
+    {
+        return std::make_unique<FakeMenu> (p != nullptr ? p->getName (100) : juce::String ("?"));
+    }
+};
+static juce::MouseEvent mouse (juce::Component& c, juce::ModifierKeys mods)
+{
+    const auto now = juce::Time::getCurrentTime();
+    const auto pos = c.getLocalBounds().getCentre().toFloat();
+    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, mods, juce::MouseInputSource::defaultPressure,
+                             0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, pos, now, 1, false);
+}
+static void collect (juce::Component& c, std::vector<juce::Component*>& out)
+{
+    for (auto* ch : c.getChildren()) { out.push_back (ch); collect (*ch, out); }
+}
+}
+
+static void testHostMenu()
+{
+    using namespace hostmenu_test;
+    MayaProcessor p;
+    std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+    ed->setSize (1440, 860);
+    FakeHost host;
+    ed->setHostContext (&host);
+    juce::StringArray shown;          // every host item a right-click showed
+    juce::StringArray own;            // Maya's own items seen next to them (knob routing menu)
+    pvst::menuHookForTests() = [&] (const juce::PopupMenu& m) {
+        std::function<void (const juce::PopupMenu&)> walk = [&] (const juce::PopupMenu& menu) {
+            for (juce::PopupMenu::MenuItemIterator it (menu); it.next();)
+            {
+                const auto& item = it.getItem();
+                if (item.text.startsWith ("Create automation clip for ")) shown.addIfNotAlreadyThere (item.text.fromFirstOccurrenceOf ("for ", false, false));
+                else if (item.text.isNotEmpty()) own.addIfNotAlreadyThere (item.text);
+                if (item.subMenu != nullptr) walk (*item.subMenu);
+            }
+        };
+        walk (m);
+    };
+    std::vector<juce::Component*> all;
+    collect (*ed, all);
+    const juce::ModifierKeys right (juce::ModifierKeys::rightButtonModifier);
+    int clicked = 0;
+    for (auto* c : all)
+    {
+        auto* tip = dynamic_cast<juce::SettableTooltipClient*> (c);
+        const bool scope = tip != nullptr && tip->getTooltip().startsWith ("What this listener hears");
+        if (dynamic_cast<juce::Slider*> (c) != nullptr || dynamic_cast<pvst::HostComboBox*> (c) != nullptr
+            || dynamic_cast<pvst::HostTextButton*> (c) != nullptr || scope)
+        {
+            c->mouseDown (mouse (*c, right));
+            c->mouseUp (mouse (*c, {}));
+            ++clicked;
+        }
+    }
+    // ModRow combos are WithHostMenu<GatedCombo> (a type local to the editor): reach them as ComboBoxes
+    // that are not the ADJUST panel's plain ones (those have no parameter and would open a real popup).
+    for (auto* c : all)
+        if (auto* cb = dynamic_cast<juce::ComboBox*> (c))
+            if (dynamic_cast<pvst::HostComboBox*> (c) == nullptr && cb->getTooltip().startsWith ("What "))
+            {
+                cb->mouseDown (mouse (*cb, right));
+                cb->mouseUp (mouse (*cb, {}));
+            }
+    juce::StringArray missing;
+    for (auto* prm : p.getParameters())
+        if (! shown.contains (prm->getName (100))) missing.add (prm->getName (100));
+    check (missing.isEmpty(), "right-click shows FL's automation menu for every parameter (" + juce::String (shown.size()) + " of "
+                              + juce::String (p.getParameters().size()) + (missing.isEmpty() ? juce::String() : "; missing: " + missing.joinIntoString (", ").substring (0, 300)) + ")");
+    check (own.contains ("Add a source"), "a knob's own routing items stay above the host's");
+    // Without a host (VST2 / tests): the knob menu is Maya's alone, as before.
+    ed->setHostContext (nullptr);
+    shown.clear(); own.clear();
+    for (auto* c : all)
+        if (auto* tip = dynamic_cast<juce::Slider*> (c))
+            if (tip->getTooltip().isNotEmpty()) { c->mouseDown (mouse (*c, right)); c->mouseUp (mouse (*c, {})); break; }
+    check (shown.isEmpty(), "no host = no host items");
+    pvst::menuHookForTests() = nullptr;
+    ed.reset();
 }
 
 static float meanAlpha (const ImageData& d, int x0, int y0, int x1, int y1)
@@ -1193,6 +1293,7 @@ int main (int argc, char** argv)
     std::cout << "-- testEars\n"; testEars();
     std::cout << "-- testFreshStart\n"; testFreshStart();
     std::cout << "-- testEditorLifecycle\n"; testEditorLifecycle();
+    std::cout << "-- testHostMenu\n"; testHostMenu();
     if (args.contains ("--gl"))
         testRenderer();
     std::cout << "\n" << (checks - failures) << " / " << checks << " checks passed\n";
