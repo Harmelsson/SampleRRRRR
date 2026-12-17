@@ -25,7 +25,7 @@ static const ContDef kGlobal[G_Count] = {
 
 static const ContDef kLayer[L_Count] = {
     { "image",    "IMAGE",    0.0f, 3.0f,  0.0f,  -1.f, "Which of the 4 images is shown. In between = the dots fly from one image to the next (morph). An empty slot = the dots scatter into nothing." },
-    { "fly",      "FLY",      0.0f, 1.0f,  0.4f,  -1.f, "How far the dots swing out into 3D while they morph between images." },
+    { "fly",      "FLY",      0.0f, 1.0f,  0.4f,  -1.f, "How far the dots swing out on their way while they morph between images (in every MORPH style)." },
     { "dots",     "DOTS",     0.0f, 1.0f,  1.0f,  -1.f, "Brightness of the dot cloud (the image re-built from points, more points on edges)." },
     { "lines",    "LINES",    0.0f, 1.0f,  0.0f,  -1.f, "Brightness of the scan lines: horizontal lines lifted by the image's brightness (3D relief)." },
     { "mesh",     "MESH",     0.0f, 1.0f,  0.0f,  -1.f, "Adds vertical lines to the scan lines: a wire mesh." },
@@ -53,6 +53,9 @@ static const ContDef kLayer[L_Count] = {
     { "light",    "LIGHT",    0.0f, 2.0f,  1.0f,  1.0f, "Brightness of the whole layer. 0 = layer off (costs nothing)." },
     // ---- added in v0.2.0 (append only) ----
     { "vspeed",   "VID SPEED",-2.0f, 2.0f,  1.0f,  -2.f, "Playback speed of the layer's videos: 1 = normal, 0 = frozen frame, negative = backwards." },
+    // ---- added in v0.4.0 (append only) ----
+    { "morphTime","MORPH TIME",0.0f, 10.0f, 1.5f,  2.0f, "How long a change of IMAGE takes: the dots travel from one picture to the next over this time "
+                                                         "(in the MORPH style). 0 = at once. Turning IMAGE slowly by hand or automation still works as before." },
 };
 
 const ContDef& globalDef (int i) { return kGlobal[i]; }
@@ -85,13 +88,28 @@ juce::StringArray moodChoices()
 juce::StringArray qualityChoices() { return { "Full", "3/4", "1/2" }; }
 juce::StringArray sendChoices() { return { "Off", "A", "B", "C", "D" }; }
 juce::StringArray clockChoices() { return { "Free", "Song" }; }
+juce::StringArray morphChoices() { return { "Fade", "Fly", "Crawl", "Swarm", "Melt", "Burst" }; }
+
+namespace
+{
+// Layer-param blocks in release order (see MayaParams.h). Append a block for each release that adds
+// layer params; never change an existing one.
+struct Block { int start, end; };
+constexpr Block kBlocks[] = { { 0, (int) L_CountV1 }, { (int) L_CountV1, (int) L_CountV2 }, { (int) L_CountV2, (int) L_Count } };
+}
 
 int targetIndex (int layer, int i)
 {
-    if (i < L_CountV1)
-        return (int) G_Count + layer * (int) L_CountV1 + i;
-    constexpr int extra = (int) L_Count - (int) L_CountV1;
-    return (int) G_Count + kLayers * (int) L_CountV1 + layer * extra + (i - (int) L_CountV1);
+    int base = (int) G_Count;
+    for (const auto& b : kBlocks)
+    {
+        const int size = b.end - b.start;
+        if (i >= b.start && i < b.end)
+            return base + layer * size + (i - b.start);
+        base += kLayers * size;
+    }
+    jassertfalse;
+    return -1;
 }
 
 bool decodeTarget (int t, int& layer, int& param)
@@ -99,11 +117,19 @@ bool decodeTarget (int t, int& layer, int& param)
     layer = -1;
     if (t < G_Count) { param = t; return false; }
     t -= G_Count;
-    if (t < kLayers * L_CountV1) { layer = t / L_CountV1; param = t % L_CountV1; return true; }
-    t -= kLayers * L_CountV1;
-    constexpr int extra = (int) L_Count - (int) L_CountV1;
-    layer = t / extra;
-    param = L_CountV1 + t % extra;
+    for (const auto& b : kBlocks)
+    {
+        const int size = b.end - b.start;
+        if (t < kLayers * size)
+        {
+            layer = t / size;
+            param = b.start + t % size;
+            return true;
+        }
+        t -= kLayers * size;
+    }
+    jassertfalse;
+    layer = 0; param = 0;
     return true;
 }
 juce::StringArray legacyInputChoices() { return { "This track", "Sidechain", "Send A", "Send B", "Send C", "Send D" }; }
@@ -222,6 +248,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         addChoice (layerChoiceId (l, "segments"), pre + "Segments", segmentChoices(), 2);
         addChoice (layerChoiceId (l, "blend"), pre + "Blend", blendChoices(), 0);
         addChoice (layerChoiceId (l, "vclock"), pre + "Video clock", clockChoices(), 0);
+        addChoice (layerChoiceId (l, "morph"), pre + "Morph", morphChoices(), 2);   // Crawl
     }
 
     // Listeners start neutral: the whole spectrum of their input, LEVEL (user 2026-12-17: base form).

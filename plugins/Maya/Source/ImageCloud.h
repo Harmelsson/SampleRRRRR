@@ -66,7 +66,9 @@ struct Adjust
     int key = 0;               // background removal: 0 off, 1 dark, 2 light, 3 background colour (from the border)
     float keyAmount = 0.25f;   // how much counts as background (0..1)
     float keySoft = 0.15f;     // soft edge of the key (0..1)
-    float fade = 0.0f;         // fades the picture's border to nothing (0..1), keeps a centred subject
+    float fade = 0.0f;         // BORDER: dissolves the picture's edge (0..1), in the shape below
+    int shape = 0;             // border shape: 0 oval (v0.2's EDGE FADE), 1 soft square, 2 circle, 3 torn, 4 smoke, 5 dust
+    float rough = 0.5f;        // how irregular torn / smoke / dust borders are (0..1)
     float edges = 1.0f;        // dots on contours vs on bright areas: 0 = only brightness, 2 = mostly contours
     bool invert = false;
 
@@ -75,6 +77,10 @@ struct Adjust
     static Adjust fromXml (const juce::XmlElement&);
 };
 juce::StringArray keyChoices(); // Off, Dark, Light, Background colour
+juce::StringArray borderChoices(); // Oval, Soft square, Circle, Torn, Smoke, Dust
+
+/// BORDER mask at (u, v) (-1..1 across the picture; px, py = pixel, for the dust grains): 1 = kept, 0 = gone.
+float borderMask (float u, float v, float aspect, const Adjust&, int px, int py);
 
 /// Applies the conversion settings to RGBA pixels in place.
 void applyAdjust (std::vector<uint8_t>& rgba, int width, int height, const Adjust&);
@@ -93,7 +99,7 @@ using StillPtr = std::shared_ptr<const StillSource>;
 constexpr int kVideoPointBits = 16;    // video frames: 65 536 dots (rebuilt every frame)
 
 /// Pixels + settings -> finished picture (dots, texture, thumbnail).
-/// `sortByRank`: stills yes (morphs pair dots by brightness rank); video frames no (faster, and a fixed
+/// `sortByRank`: stills yes (morphs pair dots by their place along a Hilbert curve); video frames no (faster, and a fixed
 /// sampling pattern keeps the dots steady from frame to frame).
 ImagePtr processPixels (const juce::String& name, int builtin, int width, int height, std::vector<uint8_t> rgba,
                         const Adjust& adjust, int pointBits, bool sortByRank, uint32_t seed);

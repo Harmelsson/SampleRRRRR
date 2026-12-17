@@ -1,30 +1,30 @@
 # Status
 
-_Last updated: 2026-12-17 (Maya v0.3.0: MAYA EAR per track, drag-to-knob modulation, plain start)_
+_Last updated: 2026-12-17 (Maya v0.4.0: border shapes, morph styles + MORPH TIME, wheel no longer grabs knobs)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
 
-## Maya v0.3.0 (audio-reactive image + video visualizer, OpenGL) — waiting for the user's eyes
+## Maya v0.4.0 (audio-reactive image + video visualizer, OpenGL) — waiting for the user's eyes
 `plugins/Maya/` (effect, `Prtl` / `Maya`) + **MAYA EAR** (`Prtl` / `MyEr`, `plugins/Maya/Ear/`, same zip).
 **Manual: `plugins/Maya/MANUAL.md`.** Images/videos -> GPU dot clouds / lines / mesh in 3D (3 layers x 4 slots, per-slot
-ADJUST conversion, morph, flow, glitch, kaleidoscope, trails, moods); 4 listeners -> 16 mod slots.
-User on v0.1: "magnificent". v0.2 (merged): videos + ADJUST. **v0.3** (user feedback 2026-12-17):
-- **Maya Ear** on single tracks publishes its bands by name on a shared-memory bus (temp file, `EarBus.h`); Maya on the
-  master lists them per listener (input menu) + **AUTO-ROUTE EARS** (kick pumps, bass light/dark, hats front layer + glitch).
-- **MODULATORS side panel** (MOD button): listener cards with drag handles -> drop on any knob; coloured rings on knobs,
-  drag ring = amount, right-click = routes; AUDIO tab = 16-row list, mouse wheel over TARGET flips through knobs live.
-- **Plain start**: no routes, effects at 0, one picture. Old projects keep their settings (listener INPUT migrated).
-- "FL crashed when I deleted Maya" (v0.1): editor now stops the GL thread first, LnF destroyed last; open/close cycles
-  tested (incl. under AddressSanitizer). Cause not proven: tell me if it still happens.
-89 headless checks (GL ones via EGL). Windows video decoding (Media Foundation) still only compiled by CI, never run.
-### What to look for (Maya v0.3.0)
-1. Maya Ear on kick / bass / hats tracks (click KICK / BASS / HATS), Maya on master: do the names show up (AUTO-ROUTE)?
-   Does the Ear's bottom line turn green ("Maya is listening")? Does the Ear take FL's track name by itself?
-2. Drag a listener's dot onto knobs; drag the coloured ring; right-click a knob. Fast enough now? Anything still clumsy?
-3. AUDIO tab: scroll over a TARGET: useful? Delete Maya from the master again: still a crash?
-4. Videos (v0.2): mp4 loads and plays? VID CLOCK Song follows FL? ADJUST/KEY removes backgrounds?
+ADJUST conversion, morph, flow, glitch, kaleidoscope, trails, moods); Maya Ear per track + MODULATORS side panel (v0.3).
+User on v0.1: "magnificent". v0.2: videos + ADJUST. v0.3: Ears, drag-to-knob, plain start. **v0.4** (user 2026-12-17):
+- **BORDER / SHAPE / ROUGH** in ADJUST (replaces EDGE FADE): Oval (= old fade), Soft square, Circle, Torn, Smoke, Dust.
+- **MORPH** style per layer (Fade, Fly = old, Crawl default, Swarm, Melt, Burst) + **MORPH TIME** (0-10 s, 1.5 s): an IMAGE
+  jump now travels at one picture per MORPH TIME. Dots pair with dots in the same region (Hilbert-curve order), so the
+  old form visibly crawls into the new one. Lines morph behind the same front.
+- **Mouse wheel**: knobs / menus / scopes only take the wheel after the pointer rested ~1/3 s and the page wasn't just scrolled.
+- Right-click = FL's automation menu is a separate thread (all plugins, `shared/ui/HostMenu.h`); Maya gets it after that lands.
+107 headless checks (GL ones via EGL). Windows video decoding (Media Foundation) still only compiled by CI, never run.
+Demo: project files `maya/maya-v0.4.0-morph-styles.mp4` (6 styles, 6 s each).
+### What to look for (Maya v0.4.0)
+1. A photo / video slot: SHAPE Torn or Smoke, BORDER 30-60 %, ROUGH: does the square card disappear nicely?
+2. Two pictures on a layer, IMAGE 1 -> 2 with each MORPH style; MORPH TIME 4 s+: do the dots visibly crawl into the new form?
+3. Scroll the panel up and down over the knobs: no knob changes any more? (Hold still on a knob, then scroll = still works.)
+4. Old project from v0.3: same look (EDGE FADE -> Oval, MORPH Fly, MORPH TIME 0 = as before). New Mayas: Crawl, 1.5 s.
+5. From v0.3: Maya Ear names show up? Delete Maya from the master: still a crash?
 
 ## Elegy v0.1.0 (NEW: modern concert grand + lush hall, microtonal) — waiting for the user's ears
 `plugins/Elegy/` (instrument, `Prtl` / `Elgy`). **Manual: `plugins/Elegy/MANUAL.md`; research: `plugins/Elegy/README.md`.**

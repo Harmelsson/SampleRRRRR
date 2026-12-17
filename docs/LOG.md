@@ -819,3 +819,29 @@ Done:
   the Linux code pre-sized the file, Windows didn't) and a test then used a null slot. Fixed: the file is written to full
   size on every platform before mapping; tests stop instead of crashing if the bus is missing. Tests now print unbuffered
   and dump a stack on a crash (found it in one CI round).
+
+## 2026-12-17 — Maya v0.4.0: border shapes, morph styles, wheel gate
+User feedback (verbatim-ish):
+- "Many images are square because of the borders and it gives a bad view, maybe there could also be border settings, that
+  would dissolve the border of an image or video in certain ways to make it look less squarey."
+- "Transition between images could also have different options, like now they just get exchanged, one gets transparent,
+  another appears, but there could be modes where they really transform into each other in ways and we could see the
+  little dots and lines crawling to their new form"
+- "now scrolling up n down can stop because the scroll starts to mess with knobs as the mouse hovers over them"
+- (Right-click = FL automation on every knob of every plugin: separate thread, shared `HostMenu.h`; Maya joins after.)
+Done:
+- ADJUST **BORDER / SHAPE / ROUGH** (EDGE FADE renamed BORDER; `Adjust::shape`, `rough` in the state XML; shape 0 Oval =
+  the old fade exactly). Torn / Smoke / Dust use the existing value-noise fbm; Dust is per-pixel hash grains.
+- **MORPH** choice per layer (`L<n>_morph`, default Crawl) + **MORPH TIME** (`L_morphTime`, new target block): IMAGE moves at
+  one picture per MORPH TIME (slew limiter in VisualState). Dot shader styles: Fade, Fly (old), Crawl (sweep front +
+  wriggling path), Swarm (bezier via a swirling point), Melt (drip / grow), Burst (out / implode). Lines morph per vertex
+  behind the same front and wriggle as it passes.
+- Still pictures' dots sorted by **Hilbert key** instead of brightness (stored bit-reversed as before): morph partners now
+  sit in the same region (test: 0.28 vs 0.98 random).
+- **Wheel gate** (`WheelGate`, `PageViewport`, `GatedCombo`): knob rings, combos, scope and route chips only take the wheel
+  after a 350 ms rest and 450 ms after the last page scroll; plain sliders never.
+- Smoke border at BORDER 1 + ROUGH 1 ate the centre (found by the new check); inner edge now stops at r = 0.15.
+- Old projects (no MORPH params in the state) load as MORPH Fly + MORPH TIME 0 = exactly as before.
+- 107/107 checks (new: pre-v0.4 project migration, target blocks unchanged + round trip, spatial path + pairing, every border shape, Torn ragged,
+  shape/rough saved, MORPH TIME pace, every morph style renders + all 15 pairs differ). Demo `--morphdemo`
+  (project files `maya/maya-v0.4.0-morph-styles.mp4`), snapshot scene `borders`.

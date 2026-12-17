@@ -9,7 +9,7 @@
 #include "Renderer.h"
 #include "VisualState.h"
 
-namespace maya { constexpr const char* kVersion = "0.3.0"; }
+namespace maya { constexpr const char* kVersion = "0.4.0"; }
 
 /// The live picture. Renders on JUCE's GL thread, every screen refresh.
 class VisualView : public juce::Component, private juce::OpenGLRenderer

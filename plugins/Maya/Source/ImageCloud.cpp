@@ -265,6 +265,28 @@ uint32_t bitReverse (uint32_t v, int bits)
 }
 } // namespace
 
+/// Position along a Hilbert curve through the picture (x, y in 0..1). Points sorted by it are spatial
+/// neighbours in order, in ANY picture: so dot i of picture A and dot i of picture B sit at the same
+/// place along the curve, and a morph moves every dot a short way (a shape turns into a shape).
+static uint64_t hilbertKey (float fx, float fy)
+{
+    constexpr uint32_t n = 1u << 16;
+    uint32_t x = (uint32_t) std::clamp ((int) (fx * (float) n), 0, (int) n - 1);
+    uint32_t y = (uint32_t) std::clamp ((int) (fy * (float) n), 0, (int) n - 1);
+    uint64_t d = 0;
+    for (uint32_t s = n / 2; s > 0; s /= 2)
+    {
+        const uint32_t rx = (x & s) > 0 ? 1u : 0u, ry = (y & s) > 0 ? 1u : 0u;
+        d += (uint64_t) s * (uint64_t) s * ((3u * rx) ^ ry);
+        if (ry == 0)
+        {
+            if (rx == 1) { x = n - 1 - x; y = n - 1 - y; }
+            std::swap (x, y);
+        }
+    }
+    return d;
+}
+
 void buildCloud (ImageData& d, uint32_t seed, int pointBits, bool sortByRank, float edgeWeight)
 {
     const int numPoints = 1 << pointBits;
@@ -308,7 +330,7 @@ void buildCloud (ImageData& d, uint32_t seed, int pointBits, bool sortByRank, fl
     std::mt19937 rng (seed);
     std::uniform_real_distribution<float> uni (0.0f, 1.0f);
 
-    struct Tmp { CloudPoint p; float key; };
+    struct Tmp { CloudPoint p; uint64_t key; };
     std::vector<Tmp> tmp ((size_t) numPoints);
     const float ax = d.aspect;
     for (int i = 0; i < numPoints; ++i)
@@ -335,8 +357,11 @@ void buildCloud (ImageData& d, uint32_t seed, int pointBits, bool sortByRank, fl
         p.r = visible ? c[0] : 0; p.g = visible ? c[1] : 0; p.b = visible ? c[2] : 0;
         p.edge = (uint8_t) std::lround (edge[pix] * 255.0f);
         p.rnd = uni (rng);
-        tmp[(size_t) i] = { p, lum[pix] + p.rnd * 1e-4f };
+        tmp[(size_t) i] = { p, hilbertKey (fx, fy) };
     }
+    // Stills: sorted along the Hilbert curve, then stored at bit-reversed indices: any prefix (DENSITY)
+    // is an even spread over the picture, and index i pairs spatially matching dots between pictures.
+    // (Until v0.3 the order was by brightness: morphs then flew dots across the whole picture.)
     if (sortByRank)
         std::sort (tmp.begin(), tmp.end(), [] (const Tmp& a, const Tmp& b) { return a.key < b.key; });
     d.points.resize ((size_t) numPoints);
@@ -347,13 +372,73 @@ void buildCloud (ImageData& d, uint32_t seed, int pointBits, bool sortByRank, fl
 juce::StringArray builtinNames() { return { "Mandala", "Eye", "Light being", "Nebula", "Tunnel" }; }
 
 juce::StringArray keyChoices() { return { "Off", "Dark", "Light", "Background colour" }; }
+juce::StringArray borderChoices() { return { "Oval", "Soft square", "Circle", "Torn", "Smoke", "Dust" }; }
+
+// The irregular borders use the value noise above (deterministic: the same picture -> the same border,
+// so video frames keep their torn edge instead of flickering).
+static float borderFbm (float x, float y) { return std::clamp (fbm (x, y, 4) / 0.9375f, 0.0f, 1.0f); }
+
+/// How much of the picture survives at (u, v) (each -1..1 across the picture) for the BORDER settings.
+float borderMask (float u, float v, float aspect, const Adjust& a, int px, int py)
+{
+    const float f = a.fade;
+    if (f <= 0.001f)
+        return 1.0f;
+    auto sm = [] (float e0, float e1, float x) { const float t = clamp01 ((x - e0) / (e1 - e0)); return t * t * (3.0f - 2.0f * t); };
+    const float rough = a.rough;
+    switch (a.shape)
+    {
+        case 1: // soft square: distance to the nearest edge
+        {
+            const float d = 1.0f - std::max (std::abs (u), std::abs (v));      // 0 at the edge, 1 in the middle
+            return sm (0.0f, 0.02f + 0.9f * f, d);
+        }
+        case 2: // circle (round in pixels, not stretched with the picture)
+        {
+            const float cu = u * std::max (1.0f, aspect), cv = v * std::max (1.0f, 1.0f / aspect);
+            const float r = std::sqrt (cu * cu + cv * cv);   // 1 = touches the short sides
+            const float outer = 1.0f - f * 0.35f;
+            return sm (outer, outer - 0.05f - f * 0.5f, r);
+        }
+        case 3: // torn paper: a ragged square edge
+        {
+            const float d = 1.0f - std::max (std::abs (u), std::abs (v));
+            const float n = borderFbm (u * 3.0f + 5.0f, v * 3.0f + 11.0f) * 0.7f + borderFbm (u * 14.0f, v * 14.0f) * 0.3f;
+            const float edge = (0.02f + 0.55f * f) * (1.0f - rough + rough * 2.0f * n);
+            return sm (edge, edge + 0.015f + 0.05f * (1.0f - rough), d);
+        }
+        case 4: // smoke: an oval whose edge is warped into wisps, with a long soft falloff
+        {
+            const float wu = u + (borderFbm (u * 2.0f + 3.0f, v * 2.0f) - 0.5f) * rough * 0.9f;
+            const float wv = v + (borderFbm (u * 2.0f, v * 2.0f + 7.0f) - 0.5f) * rough * 0.9f;
+            const float r = std::sqrt (wu * wu + wv * wv) / 1.41421356f;
+            // (the inner edge stops at 0.15 so even BORDER 1 + ROUGH 1 keeps the middle of the picture)
+            const float outer = 1.0f - f * 0.45f;
+            return sm (outer, std::max (0.15f, outer - 0.25f - f * 0.3f), r) * (1.0f - rough * 0.35f * (1.0f - borderFbm (u * 9.0f, v * 9.0f)) * sm (0.3f, 1.0f, r));
+        }
+        case 5: // dust: towards the edge the picture breaks into scattered grains
+        {
+            const float r = std::max (std::abs (u), std::abs (v)) * 0.6f + std::sqrt (u * u + v * v) / 1.41421356f * 0.4f;
+            const float g = sm (1.0f - f * 0.75f - 0.1f, 1.0f, r);               // 0 inside .. 1 at the edge
+            const float grain = hash2 (px, py) * (1.0f - rough * 0.5f) + borderFbm (u * 20.0f, v * 20.0f) * rough * 0.5f;
+            return grain > g ? 1.0f : 0.0f;
+        }
+        default: // oval (v0.2's EDGE FADE)
+        {
+            const float r = std::sqrt (u * u + v * v) / 1.41421356f;
+            const float outer = 1.0f - f * 0.55f;
+            return sm (outer, outer - 0.15f - f * 0.3f, r);
+        }
+    }
+}
 
 bool Adjust::isDefault() const
 {
     const Adjust d;
     return std::abs (exposure - d.exposure) < 1e-4f && std::abs (contrast - d.contrast) < 1e-4f && std::abs (black - d.black) < 1e-4f
         && std::abs (white - d.white) < 1e-4f && std::abs (mid - d.mid) < 1e-4f && std::abs (saturation - d.saturation) < 1e-4f
-        && key == d.key && std::abs (fade - d.fade) < 1e-4f && std::abs (edges - d.edges) < 1e-4f && invert == d.invert;
+        && key == d.key && std::abs (fade - d.fade) < 1e-4f && std::abs (edges - d.edges) < 1e-4f && invert == d.invert
+        && shape == d.shape && std::abs (rough - d.rough) < 1e-4f;
 }
 
 void Adjust::toXml (juce::XmlElement& e) const
@@ -363,6 +448,7 @@ void Adjust::toXml (juce::XmlElement& e) const
     e.setAttribute ("saturation", saturation); e.setAttribute ("key", key);
     e.setAttribute ("keyAmount", keyAmount); e.setAttribute ("keySoft", keySoft);
     e.setAttribute ("fade", fade); e.setAttribute ("edges", edges); e.setAttribute ("invert", invert ? 1 : 0);
+    e.setAttribute ("shape", shape); e.setAttribute ("rough", rough);
 }
 
 Adjust Adjust::fromXml (const juce::XmlElement& e)
@@ -380,6 +466,8 @@ Adjust Adjust::fromXml (const juce::XmlElement& e)
     a.fade = (float) e.getDoubleAttribute ("fade", a.fade);
     a.edges = (float) e.getDoubleAttribute ("edges", a.edges);
     a.invert = e.getIntAttribute ("invert", 0) != 0;
+    a.shape = juce::jlimit (0, 5, e.getIntAttribute ("shape", a.shape));
+    a.rough = (float) e.getDoubleAttribute ("rough", a.rough);
     return a;
 }
 
@@ -432,14 +520,12 @@ void applyAdjust (std::vector<uint8_t>& rgba, int w, int h, const Adjust& a)
                                         + (orig[2] - bg[2]) * (orig[2] - bg[2])) / 3.0f);
             alpha *= smooth (t * 0.6f, t * 0.6f + soft * 0.6f, d);
         }
-        // Border fade: an ellipse that shrinks as FADE grows.
+        // BORDER: dissolve the rectangle's edge in the chosen shape.
         if (a.fade > 0.001f)
         {
-            const size_t x = i % (size_t) w, y = i / (size_t) w;
+            const int x = (int) (i % (size_t) w), y = (int) (i / (size_t) w);
             const float u = ((float) x + 0.5f) / (float) w * 2.0f - 1.0f, v = ((float) y + 0.5f) / (float) h * 2.0f - 1.0f;
-            const float r = std::sqrt (u * u + v * v) / 1.41421356f;
-            const float outer = 1.0f - a.fade * 0.55f;
-            alpha *= smooth (outer, outer - 0.15f - a.fade * 0.3f, r);
+            alpha *= borderMask (u, v, (float) w / (float) h, a, x, y);
         }
         p[0] = (uint8_t) std::lround (c[0] * 255.0f);
         p[1] = (uint8_t) std::lround (c[1] * 255.0f);

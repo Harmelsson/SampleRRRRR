@@ -159,13 +159,16 @@ const char* kDotsVS = R"(
 in vec2 aPosA; in vec4 aColA; in float aRndA;
 in vec2 aPosB; in vec4 aColB; in float aRndB;
 uniform float uMorph, uFly, uHasA, uHasB, uPointPx, uSize;
+uniform int uMorphStyle;
 out vec4 vColor;
+
+// How the dots travel from picture A to picture B while IMAGE is between two slots (MORPH choice).
+// Dot i of A and dot i of B are neighbours along a space-filling curve in their pictures (ImageCloud:
+// Hilbert order), so every style deforms one shape into the other instead of swapping them.
 void main()
 {
     float rnd = aRndA;
-    // Staggered morph: each dot leaves at its own moment.
-    float st = clamp ((uMorph - rnd * 0.35) / 0.65, 0.0, 1.0);
-    st = st * st * (3.0 - 2.0 * st);
+    float m = uMorph;
     vec2 pA = aPosA, pB = aPosB;
     vec4 cA = aColA, cB = aColB;
     float visA = 1.0, visB = 1.0;
@@ -173,15 +176,89 @@ void main()
     vec2 scatter = (vec2 (hash11 (rnd * 91.0), hash11 (rnd * 37.0 + 5.0)) - 0.5) * 5.0;
     if (uHasA < 0.5) { pA = pB * 1.5 + scatter; cA = cB; visA = 0.0; }
     if (uHasB < 0.5) { pB = pA * 1.5 + scatter; cB = cA; visB = 0.0; }
-    vec2 p = mix (pA, pB, st);
-    float arc = sin (st * PI);
-    vec3 q = vec3 (p, 0.0);
-    q.z += arc * uFly * (0.6 + 1.4 * rnd) * (rnd > 0.45 ? 1.2 : -0.5);
     vec2 delta = pB - pA;
-    q.xy += arc * uFly * 0.5 * vec2 (-delta.y, delta.x) * (rnd - 0.5);
+    float amp = 0.35 + uFly;          // FLY = how far they swing out on the way
+    vec3 q;
+    float st, alpha;
+    vec4 col;
 
-    vec4 col = mix (cA, cB, st);
-    float alpha = mix (visA, visB, st);
+    if (uMorphStyle == 0)
+    {
+        // FADE: each dot fades out where it is and in where it goes (no travel).
+        st = clamp ((m - rnd * 0.5) / 0.5, 0.0, 1.0);
+        bool second = st >= 0.5;
+        q = vec3 (second ? pB : pA, 0.0);
+        col = second ? cB : cA;
+        alpha = (second ? visB : visA) * abs (2.0 * st - 1.0);
+    }
+    else if (uMorphStyle == 2)
+    {
+        // CRAWL: a front sweeps across the picture; behind it the dots crawl over on wiggly paths.
+        float k = clamp (0.5 + 0.22 * pA.x + 0.12 * pA.y + 0.25 * (rnd - 0.5), 0.0, 1.0);
+        st = clamp ((m - k * 0.6) / 0.4, 0.0, 1.0);
+        st = st * st * (3.0 - 2.0 * st);
+        vec2 p = mix (pA, pB, st);
+        float bump = sin (st * PI);
+        vec2 perp = vec2 (-delta.y, delta.x) / max (length (delta), 1e-4);
+        p += perp * bump * sin (st * PI * 3.0 + rnd * 6.2831) * (0.05 + 0.2 * length (delta)) * amp;
+        p += bump * 0.018 * amp * vec2 (sin (uFlowPhase * 47.0 + rnd * 53.0), cos (uFlowPhase * 41.0 + rnd * 31.0));
+        q = vec3 (p, bump * 0.12 * amp * (rnd - 0.3));
+        col = mix (cA, cB, st);
+        alpha = mix (visA, visB, st);
+    }
+    else if (uMorphStyle == 3)
+    {
+        // SWARM: the dots leave into a swirling cloud around the middle and land in the new shape.
+        st = clamp ((m - rnd * 0.25) / 0.75, 0.0, 1.0);
+        float a = rnd * 6.2831 * 3.0 + uFlowPhase * 5.0 + st * 4.0;
+        vec2 via = vec2 (cos (a), sin (a)) * (0.25 + 0.75 * hash11 (rnd * 13.0)) * amp;
+        float u = 1.0 - st;
+        vec2 p = u * u * pA + 2.0 * u * st * via + st * st * pB;
+        q = vec3 (p, sin (st * PI) * (hash11 (rnd * 7.0) - 0.5) * 1.6 * amp);
+        col = mix (cA, cB, st);
+        alpha = mix (visA, visB, st);
+    }
+    else if (uMorphStyle == 4)
+    {
+        // MELT: picture A drips down and away (top first), picture B grows up out of the drops.
+        float k = clamp (0.5 - 0.35 * pA.y + 0.3 * (rnd - 0.5), 0.0, 1.0);
+        st = clamp ((m - k * 0.5) / 0.5, 0.0, 1.0);
+        bool second = st >= 0.5;
+        float t = second ? (1.0 - st) * 2.0 : st * 2.0;          // 0 at the picture .. 1 at the floor
+        vec2 base = second ? pB : pA;
+        float fall = t * t * (1.2 + base.y + rnd * 0.8) * amp;
+        vec2 p = base + vec2 (sin (rnd * 40.0 + t * 3.0) * 0.04 * t, -fall);
+        q = vec3 (p, 0.0);
+        col = second ? cB : cA;
+        alpha = (second ? visB : visA) * (1.0 - smoothstep (0.6, 1.0, t));
+    }
+    else if (uMorphStyle == 5)
+    {
+        // BURST: A bursts outwards into the dark, B implodes in from all around.
+        st = clamp ((m - rnd * 0.3) / 0.7, 0.0, 1.0);
+        bool second = st >= 0.5;
+        float t = second ? (1.0 - st) * 2.0 : st * 2.0;
+        vec2 base = second ? pB : pA;
+        vec2 dir = normalize (base + (vec2 (hash11 (rnd * 3.0), hash11 (rnd * 5.0)) - 0.5) * 0.6 + 1e-4);
+        vec3 d3 = vec3 (dir, (hash11 (rnd * 17.0) - 0.5) * 2.0);
+        q = vec3 (base, 0.0) + d3 * t * t * 2.5 * amp;
+        col = second ? cB : cA;
+        alpha = (second ? visB : visA) * (1.0 - 0.7 * t);
+    }
+    else
+    {
+        // FLY (v0.1-v0.3): each dot leaves at its own moment on an arc through 3D.
+        st = clamp ((m - rnd * 0.35) / 0.65, 0.0, 1.0);
+        st = st * st * (3.0 - 2.0 * st);
+        vec2 p = mix (pA, pB, st);
+        float arc = sin (st * PI);
+        q = vec3 (p, 0.0);
+        q.z += arc * uFly * (0.6 + 1.4 * rnd) * (rnd > 0.45 ? 1.2 : -0.5);
+        q.xy += arc * uFly * 0.5 * vec2 (-delta.y, delta.x) * (rnd - 0.5);
+        col = mix (cA, cB, st);
+        alpha = mix (visA, visB, st);
+    }
+
     float lum = dot (col.rgb, vec3 (0.2126, 0.7152, 0.0722));
     float edge = col.a;
     q = shape (q, lum, edge, rnd, alpha);
@@ -213,7 +290,8 @@ void main()
 const char* kLinesVS = R"(
 in vec2 aUV;
 uniform sampler2D uTexA, uTexB;
-uniform float uMorph, uHasA, uHasB, uAspectA, uAspectB;
+uniform float uMorph, uHasA, uHasB, uAspectA, uAspectB, uFly;
+uniform int uMorphStyle;
 out vec4 vColor;
 void main()
 {
@@ -221,12 +299,25 @@ void main()
     vec4 cA = textureLod (uTexA, uv, 0.0), cB = textureLod (uTexB, uv, 0.0);
     if (uHasA < 0.5) { cA = vec4 (cB.rgb, 0.0); }
     if (uHasB < 0.5) { cB = vec4 (cA.rgb, 0.0); }
-    vec4 c = mix (cA, cB, uMorph);
+    // Lines change picture behind a moving front (except FADE): the front's shape follows the MORPH
+    // style, and the lines wriggle and lift where it passes.
+    float cpos = uv.x;                                                  // FLY / CRAWL: left -> right
+    vec2 cc = uv * 2.0 - 1.0;
+    if (uMorphStyle == 2) cpos = uv.x + 0.12 * sin (uv.y * 19.0 + 2.0) + 0.06 * sin (uv.y * 53.0);
+    if (uMorphStyle == 3) cpos = fract (atan (cc.y, cc.x) / 6.2831 + 0.25) * 0.6 + length (cc) * 0.3;   // swirl
+    if (uMorphStyle == 4) cpos = uv.y;                                   // MELT: top -> bottom
+    if (uMorphStyle == 5) cpos = clamp (length (cc) * 0.75, 0.0, 1.0);  // BURST: centre outwards
+    float ml = uMorphStyle == 0 ? uMorph : clamp ((uMorph - cpos * 0.6) / 0.4, 0.0, 1.0);
+    ml = ml * ml * (3.0 - 2.0 * ml);
+    float bump = uMorphStyle == 0 ? 0.0 : sin (ml * PI);
+    vec4 c = mix (cA, cB, ml);
     float aspect = mix (uHasA > 0.5 ? uAspectA : uAspectB, uHasB > 0.5 ? uAspectB : uAspectA, uMorph);
     vec3 q = vec3 ((uv.x * 2.0 - 1.0) * aspect, 1.0 - 2.0 * uv.y, 0.0);
+    q.y += bump * 0.05 * (0.35 + uFly) * sin (uv.x * 60.0 + uFlowPhase * 25.0);
+    q.z += bump * 0.25 * (0.35 + uFly);
     float lum = dot (c.rgb, vec3 (0.2126, 0.7152, 0.0722));
     // Edge from the brightness slope along the line (cheap: one extra sample).
-    vec4 cn = mix (textureLod (uTexA, uv + vec2 (0.004, 0.0), 0.0), textureLod (uTexB, uv + vec2 (0.004, 0.0), 0.0), uMorph);
+    vec4 cn = mix (textureLod (uTexA, uv + vec2 (0.004, 0.0), 0.0), textureLod (uTexB, uv + vec2 (0.004, 0.0), 0.0), ml);
     float edge = clamp (abs (dot (cn.rgb, vec3 (0.2126, 0.7152, 0.0722)) - lum) * 8.0, 0.0, 1.0);
     float rnd = hash11 (uv.x * 517.0 + uv.y * 7919.0);
     float alpha = c.a;
@@ -574,6 +665,8 @@ void Renderer::drawLayer (int l, const Frame& f, const float* mvp, const float* 
         glUniform1f (U (prog, "uMorph"), morph);
         glUniform1f (U (prog, "uHasA"), hasA ? 1.0f : 0.0f);
         glUniform1f (U (prog, "uHasB"), hasB ? 1.0f : 0.0f);
+        glUniform1i (U (prog, "uMorphStyle"), f.morphStyle[l]);
+        glUniform1f (U (prog, "uFly"), p[L_fly]);
     };
 
     // ---- Dot cloud ----

@@ -375,6 +375,21 @@ void MayaProcessor::setStateInformation (const void* data, int sizeInBytes)
         }
         setListenerSource (a, src);
     }
+    // Projects from before v0.4 have no MORPH / MORPH TIME: give them the old behaviour (Fly, IMAGE follows at
+    // once) instead of the new defaults (Crawl, 1.5 s), so their IMAGE automation looks as it did.
+    bool hasMorph = false;
+    for (auto* e : xml->getChildIterator())
+        hasMorph = hasMorph || e->getStringAttribute ("id") == maya::layerId (0, maya::L_morphTime);
+    if (! hasMorph && xml->hasTagName (apvts.state.getType()))
+        for (int l = 0; l < maya::kLayers; ++l)
+        {
+            auto* t = xml->createNewChildElement ("PARAM");
+            t->setAttribute ("id", maya::layerId (l, maya::L_morphTime));
+            t->setAttribute ("value", 0.0);
+            auto* m = xml->createNewChildElement ("PARAM");
+            m->setAttribute ("id", maya::layerChoiceId (l, "morph"));
+            m->setAttribute ("value", 1.0);   // Fly
+        }
     if (xml->hasTagName (apvts.state.getType()))
         apvts.replaceState (juce::ValueTree::fromXml (*xml));
     if (imgs != nullptr)
