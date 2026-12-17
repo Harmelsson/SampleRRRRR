@@ -15,7 +15,7 @@
 
 namespace sane
 {
-inline constexpr const char* kVersion = "0.3.0";
+inline constexpr const char* kVersion = "0.3.1";
 
 inline constexpr int kNumSlots = 7;   // insert slots on the loop ring
 inline constexpr int kEqBands = 5;    // v0.3: Dyn EQ slot + output EQ (band 1 low shelf, 2-4 bells, 5 high shelf)

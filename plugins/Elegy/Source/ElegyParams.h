@@ -5,7 +5,7 @@
 
 namespace elegy
 {
-inline constexpr const char* kVersion = "0.1.0";
+inline constexpr const char* kVersion = "0.1.1";
 
 namespace ids
 {

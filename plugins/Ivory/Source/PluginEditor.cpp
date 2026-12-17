@@ -358,6 +358,7 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
     modelBox.setLookAndFeel (&look);
     addAndMakeVisible (modelBox);
     modelAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, ids::model, modelBox);
+    modelBox.setHostParam (proc.apvts.getParameter (ids::model));
     presetBox.setLookAndFeel (&look);
     presetBox.setTextWhenNothingSelected ("presets...");
     addAndMakeVisible (presetBox);
@@ -378,6 +379,7 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
     modeBox.setLookAndFeel (&look);
     buildTuneMenu();
     addAndMakeVisible (modeBox);
+    modeBox.setHostParam (proc.apvts.getParameter (ids::tuneMode));
     modeAttachment = std::make_unique<juce::ParameterAttachment> (*proc.apvts.getParameter (ids::tuneMode),
                                                                   [this] (float v) { modeBox.setSelectedId (juce::roundToInt (v) + 1, juce::dontSendNotification); updateTuningVisibility(); });
     modeAttachment->sendInitialUpdate();
@@ -386,6 +388,7 @@ IvoryEditor::IvoryEditor (IvoryProcessor& p) : AudioProcessorEditor (p), proc (p
     layoutBox.setLookAndFeel (&look);
     addAndMakeVisible (layoutBox);
     layoutAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, ids::layout, layoutBox);
+    layoutBox.setHostParam (proc.apvts.getParameter (ids::layout));
     addField (ids::edoSteps, "STEPS",
               "STEPS - Equal: how many equal steps per octave (12 = normal; try 19, 22, 24, 31, 53). Generator: how many notes. "
               "Fits the timbre: at most this many notes.");
@@ -441,7 +444,7 @@ IvoryEditor::~IvoryEditor()
     removeMouseListener (this);
     for (auto& k : knobs) k->slider->setLookAndFeel (nullptr);
     for (auto& f : fields) f->slider->setLookAndFeel (nullptr);
-    for (auto* c : { &modeBox, &modelBox, &presetBox, &layoutBox }) c->setLookAndFeel (nullptr);
+    for (auto* c : std::initializer_list<juce::ComboBox*> { &modeBox, &modelBox, &presetBox, &layoutBox }) c->setLookAndFeel (nullptr);
     hzEdit.setLookAndFeel (nullptr);
 }
 
@@ -449,7 +452,10 @@ void IvoryEditor::addKnob (const char* id, const char* title, int group, const c
 {
     auto k = std::make_unique<Knob>();
     k->id = id; k->title = title; k->group = group; k->help = help;
-    k->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+    // HostSlider: right-click opens FL's menu for this parameter (automation clip, link to controller...).
+    auto hs = std::make_unique<pvst::HostSlider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+    hs->setHostParam (proc.apvts.getParameter (id));
+    k->slider = std::move (hs);
     k->slider->setLookAndFeel (&look);
     k->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, kKnobW, 18);
     k->slider->setMouseDragSensitivity (220);
@@ -480,7 +486,10 @@ void IvoryEditor::addField (const char* id, const char* title, const char* help)
 {
     auto f = std::make_unique<Field>();
     f->id = id; f->title = title; f->help = help;
-    f->slider = std::make_unique<juce::Slider> (juce::Slider::LinearBar, juce::Slider::TextBoxRight);
+    // HostSlider: right-click opens FL's menu for this parameter (automation clip, link to controller...).
+    auto hs = std::make_unique<pvst::HostSlider> (juce::Slider::LinearBar, juce::Slider::TextBoxRight);
+    hs->setHostParam (proc.apvts.getParameter (id));
+    f->slider = std::move (hs);
     f->slider->setLookAndFeel (&look);
     addAndMakeVisible (*f->slider);
     f->attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, id, *f->slider);

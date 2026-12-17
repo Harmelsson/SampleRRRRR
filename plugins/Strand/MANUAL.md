@@ -1,9 +1,11 @@
-# Strand manual (v0.2.0)
+# Strand manual (v0.2.1)
 
 Every control in Strand: what it does, how it works inside, and something to try. Written so it can
 be read out as a tutorial. Hover any control in the plugin for a short version of the same text.
 
 ---
+
+**Right-click = FL Studio automation** (new 2026-12-17): right-click any number box, switch or choice in the snap / feel / sampler rows (the partial picture keeps its own menu) and FL's own menu for that parameter opens: *Create automation clip*, *Link to controller...*, *Edit events* and so on, without going through "Multilink to controllers". Where the control already had its own right-click items (remove a modulator...), those come first and FL's items follow under the "FL Studio" header. Works in the VST3 version (other DAWs that offer a parameter menu show theirs); without one, right-click does what it did before.
 
 ## 1. The idea in one minute
 

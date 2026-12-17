@@ -88,6 +88,13 @@ public:
             for (auto* p : paramsOf (h)) p->setValueNotifyingHost (p->getDefaultValue());
             return;
         }
+        if (e.mods.isPopupMenu()) // host menu (FL: automation clip, link to controller) for each parameter of this corner
+        {
+            std::vector<std::pair<juce::String, const juce::AudioProcessorParameter*>> ps;
+            for (auto* p : paramsOf (h)) ps.push_back ({ p->getName (40), p });
+            showMultiParamMenu (*this, ps);
+            return;
+        }
         dragging = h;
         last = e.position;
         for (auto* p : paramsOf (h)) p->beginChangeGesture();

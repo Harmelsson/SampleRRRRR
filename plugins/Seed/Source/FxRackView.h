@@ -44,6 +44,7 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (e.mods.isMiddleButtonDown() || e.mods.isAltDown()) { attachment.setValueAsCompleteGesture (param.convertFrom0to1 (param.getDefaultValue())); return; }
+        if (e.mods.isPopupMenu() && pvst::showParamMenu (*this, &param)) return; // host menu (automation clip, link to controller)
         attachment.beginGesture(); dragging = true; start = value(); startY = e.position.y;
     }
     void mouseDrag (const juce::MouseEvent& e) override

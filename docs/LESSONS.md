@@ -287,3 +287,12 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - **Settings that are not host parameters** (per-slot ADJUST) live in the state XML next to the images; new modulatable
   params get *appended* target indices so old projects' mod slots keep pointing at the same knob.
 
+
+## Host parameter menu (right-click automation, 2026-12-17)
+- JUCE: `editor.getHostContext()->getContextMenuForParameter (p)` (VST3 only; null in standalone / VST2 / tests).
+  `getEquivalentPopupMenu()` items carry actions with item ID -1: in a merged menu only treat IDs > 0 as your own.
+- A plain `juce::Slider` treats right-click as a DRAG (beginGesture) unless its popup menu is enabled: intercept
+  right-clicks before the Slider sees them (pvst::WithHostMenu), or FL gets a gesture that may never end.
+- A headless X server (xvfb) can't open PopupMenu windows (X error BadAtom, process dies): capture menus in tests.
+- `for (auto* c : { &a, &b })` stops compiling when a and b become different types (HostComboBox vs ComboBox): spell
+  out `std::initializer_list<juce::ComboBox*>`.

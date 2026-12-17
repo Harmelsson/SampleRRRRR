@@ -4,6 +4,7 @@
 // Deliberately simple (user: "really simple to tweak, just a few knobs, not much else").
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
+#include "ui/HostMenu.h"
 
 namespace beef
 {

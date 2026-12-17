@@ -5,7 +5,7 @@ juce_add_plugin(Elegy
     PLUGIN_MANUFACTURER_CODE Prtl      # shared with every Partial plugin; never change after release
     PLUGIN_CODE Elgy                   # unique per plugin, never change after release
     PRODUCT_NAME "Elegy"
-    VERSION 0.1.0
+    VERSION 0.1.1
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE

@@ -9,6 +9,8 @@ Quick start: load it, it already sounds beefy (BEEF 50, SUB 35). Then turn **SUB
 **BEEF** for density, **GROWL** to make it talk, **TONE** for dark ↔ aggressive, **MELT** for weird.
 Hover any knob in the plugin: the line at the bottom explains it. Double-click a knob = back to default.
 
+**Right-click = FL Studio automation** (new 2026-12-17): right-click any knob and FL's own menu for that parameter opens: *Create automation clip*, *Link to controller...*, *Edit events* and so on, without going through "Multilink to controllers". Where the control already had its own right-click items (remove a modulator...), those come first and FL's items follow under the "FL Studio" header. Works in the VST3 version (other DAWs that offer a parameter menu show theirs); without one, right-click does what it did before.
+
 ## The knobs
 
 ### BEEF (default 50 %) — density

@@ -8,7 +8,7 @@
 
 namespace vortex
 {
-inline constexpr const char* kVersion = "0.4.0";
+inline constexpr const char* kVersion = "0.4.1";
 inline constexpr int kHoles = 3;
 
 namespace ids

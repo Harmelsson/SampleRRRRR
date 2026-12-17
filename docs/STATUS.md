@@ -1,10 +1,23 @@
 # Status
 
-_Last updated: 2026-12-17 (Maya v0.3.0: MAYA EAR per track, drag-to-knob modulation, plain start)_
+_Last updated: 2026-12-17 (right-click = FL automation menu in all plugins; Maya v0.3.0: MAYA EAR, drag-to-knob modulation)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
+
+## Right-click = FL's automation menu, all plugins (2026-12-17) — waiting for the user's test
+User: "each knob and setting that is automatable to be just activated with right click? Without needing to click on
+'Multilink to controllers'". Shared helper `shared/ui/HostMenu.h` asks the host for its VST3 per-parameter menu
+(`getHostContext()->getContextMenuForParameter`); in FL it holds Create automation clip / Link to controller / Edit events.
+Controls with their own right-click items (remove modulator, Sane links, Seed EQ band on/off) keep them on top, FL's
+below. Multi-parameter handles (Vortex holes, EQ nodes, envelope corners) get one submenu per parameter. Versions:
+Beef 0.1.1, Elegy 0.1.1, Ivory 0.3.1, SampleRRRRR 0.2.1, Sane 0.3.1, Seed 0.8.1, Strand 0.2.1, Vortex 0.4.1.
+**Maya** gets the same in its v0.4 (Maya thread, same helper). Headless check in BeefTests (fake host); FL itself untested.
+### What to check (any plugin, VST3 in FL)
+1. Right-click a knob: FL's menu appears? "Create automation clip" makes a clip for THAT knob? "Link to controller" works?
+2. Right-click must not move the knob. Left-drag / double-click as before.
+3. Vortex: right-click a hole -> Pitch / Channel / Mass / Spin submenus. Sane / Seed: modulation items still there on top.
 
 ## Maya v0.3.0 (audio-reactive image + video visualizer, OpenGL) — waiting for the user's eyes
 `plugins/Maya/` (effect, `Prtl` / `Maya`) + **MAYA EAR** (`Prtl` / `MyEr`, `plugins/Maya/Ear/`, same zip).
