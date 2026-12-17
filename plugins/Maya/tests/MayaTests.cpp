@@ -628,7 +628,7 @@ static void testAdjust()
                 if (! (m >= 0.0f && m <= 1.0f)) ++bad;
             }
         Adjust off = b; off.fade = 0.0f;
-        check (centre > 0.99f && corner < 0.01f && bad == 0 && borderMask (0.98f, 0.98f, 1.5f, off, 99, 99) == 1.0f,
+        check (centre > 0.99f && corner < 0.01f && bad == 0 && juce::exactlyEqual (borderMask (0.98f, 0.98f, 1.5f, off, 99, 99), 1.0f),
                "BORDER " + borderChoices()[shape] + ": centre kept, corner gone, mask in 0..1, BORDER 0 = no change");
     }
     {
@@ -649,6 +649,99 @@ static void testAdjust()
     auto edgeShare = [] (const ImageData& d) { int n = 0; for (const auto& p : d.points) if (p.edge > 128) ++n; return (float) n / (float) d.points.size(); };
     check (edgeShare (*c2) > edgeShare (*c0) * 2.0f, "CONTOURS: dots move onto edges (" + juce::String (edgeShare (*c0), 3) + " -> " + juce::String (edgeShare (*c2), 3) + ")");
     check (Adjust().isDefault() && ! k.isDefault(), "default settings detected (no processing cost)");
+}
+
+// v0.4.2: exact ROTATE / FLIP, phone photos' EXIF orientation.
+static juce::MemoryBlock jpegWithOrientation (const juce::Image& img, int orientation, bool bigEndian)
+{
+    juce::MemoryBlock jpg;
+    {
+        juce::MemoryOutputStream out (jpg, false);
+        juce::JPEGImageFormat().writeImageToStream (img, out);
+    }
+    // APP1: "Exif\0\0" + TIFF header + IFD0 with one entry (0x0112 orientation, SHORT, 1 value).
+    std::vector<uint8_t> t;
+    auto u16 = [&] (uint32_t v) { if (bigEndian) { t.push_back ((uint8_t) (v >> 8)); t.push_back ((uint8_t) v); } else { t.push_back ((uint8_t) v); t.push_back ((uint8_t) (v >> 8)); } };
+    auto u32 = [&] (uint32_t v) { if (bigEndian) { u16 (v >> 16); u16 (v & 0xffff); } else { u16 (v & 0xffff); u16 (v >> 16); } };
+    t.push_back (bigEndian ? 'M' : 'I'); t.push_back (bigEndian ? 'M' : 'I'); u16 (42); u32 (8);
+    u16 (1); u16 (0x0112); u16 (3); u32 (1); u16 ((uint32_t) orientation); u16 (0); u32 (0);
+    std::vector<uint8_t> app { 0xff, 0xe1, 0, 0, 'E', 'x', 'i', 'f', 0, 0 };
+    app.insert (app.end(), t.begin(), t.end());
+    const size_t len = app.size() - 2;
+    app[2] = (uint8_t) (len >> 8); app[3] = (uint8_t) len;
+    juce::MemoryBlock out;
+    out.append (jpg.getData(), 2);                       // SOI
+    out.append (app.data(), app.size());
+    out.append ((const char*) jpg.getData() + 2, jpg.getSize() - 2);
+    return out;
+}
+
+static void testOrientation()
+{
+    // orientPixels on a 3 x 2 picture with numbered pixels.
+    std::vector<uint8_t> px { 1, 2, 3, 4, 5, 6 };   // row 0: 1 2 3, row 1: 4 5 6 (1 byte per pixel)
+    int w = 3, h = 2;
+    orientPixels (px, w, h, 1, 1, false, false);    // 90 deg clockwise: rows 4 1 / 5 2 / 6 3
+    check (w == 2 && h == 3 && px == std::vector<uint8_t> { 4, 1, 5, 2, 6, 3 }, "ROTATE 90: a quarter turn clockwise, exact");
+    for (int i = 0; i < 3; ++i) orientPixels (px, w, h, 1, 1, false, false);
+    check (w == 3 && h == 2 && px == std::vector<uint8_t> { 1, 2, 3, 4, 5, 6 }, "four quarter turns = the original");
+    orientPixels (px, w, h, 1, 0, true, false);
+    check (px == std::vector<uint8_t> { 3, 2, 1, 6, 5, 4 }, "FLIP left-right");
+    orientPixels (px, w, h, 1, 0, true, true);
+    check (px == std::vector<uint8_t> { 4, 5, 6, 1, 2, 3 }, "FLIP up-down");
+
+    // A picture red on top, blue below: ROTATE 90 puts red on the right (dots' x > 0 are red).
+    juce::Image pic (juce::Image::RGB, 80, 40, true);
+    { juce::Graphics g (pic); g.setColour (juce::Colours::red); g.fillRect (0, 0, 80, 20); g.setColour (juce::Colours::blue); g.fillRect (0, 20, 80, 20); }
+    auto src = stillFromImage (pic, "rb.png");
+    Adjust r; r.rotate = 1;
+    auto rot = processStill (*src, r);
+    int redRight = 0, redLeft = 0;
+    for (const auto& p : rot->points) if (p.r > 200 && p.b < 60) { if (p.x > 0.05f) ++redRight; else if (p.x < -0.05f) ++redLeft; }
+    check (rot->width == 40 && rot->height == 80 && redRight > 1000 && redLeft == 0, "ROTATE 90 on a picture: red top -> right side, size 40x80");
+    Adjust fv; fv.flipV = true;
+    auto fl = processStill (*src, fv);
+    int redBelow = 0;
+    for (const auto& p : fl->points) if (p.r > 200 && p.b < 60 && p.y > 0.05f) ++redBelow;
+    check (redBelow == 0, "FLIP UP/DN: red goes to the bottom");
+    juce::XmlElement x ("A"); Adjust all; all.rotate = 3; all.flipH = true; all.flipV = true; all.toXml (x);
+    const auto back = Adjust::fromXml (x);
+    check (back.rotate == 3 && back.flipH && back.flipV && ! back.isDefault() && back.toneIsDefault(), "ROTATE / FLIP saved with the project");
+
+    // EXIF: phone photo stored sideways with orientation 6 (= turn 90 clockwise to view).
+    for (bool be : { false, true })
+    {
+        const auto bytes = jpegWithOrientation (pic, 6, be);
+        check (jpegExifOrientation (bytes.getData(), bytes.getSize()) == 6, juce::String ("EXIF orientation read (") + (be ? "Motorola" : "Intel") + " byte order)");
+        auto f = juce::File::createTempFile (".jpg");
+        f.replaceWithData (bytes.getData(), bytes.getSize());
+        const auto st = stillFromFile (f);
+        f.deleteFile();
+        check (st != nullptr && st->width == 40 && st->height == 80, "phone photo (EXIF 6) loads upright: 80x40 stored -> 40x80");
+    }
+    juce::MemoryBlock plain;
+    { juce::MemoryOutputStream out (plain, false); juce::JPEGImageFormat().writeImageToStream (pic, out); }
+    const char junk[] = "not a jpeg at all";
+    check (jpegExifOrientation (plain.getData(), plain.getSize()) == 1 && jpegExifOrientation (junk, sizeof (junk)) == 1, "no EXIF / not a JPEG -> as stored");
+}
+
+static void testStatePersists()
+{
+    // SPIN angle, time etc. live in the processor: closing / reopening the window (or FL re-creating it on
+    // another screen) must not reset a picture that was turned with SPIN.
+    MayaProcessor p;
+    setParam (p, "L1_spin", 0.5f);
+    const float silence[kBands] {};
+    ListenerInputs in; in.bands[0] = silence;
+    for (int i = 0; i < 40; ++i) p.visual.update (1.0f / 30.0f, in, p.visualFrame);
+    const float angle = p.visualFrame.spinAngle[0];
+    const double t = p.visualFrame.time;
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
+        ed.reset();
+    }
+    check (angle > 0.1f && juce::exactlyEqual (p.visualFrame.spinAngle[0], angle) && juce::exactlyEqual (p.visualFrame.time, t),
+           "SPIN angle + time survive closing the window (" + juce::String (angle, 2) + " rad)");
 }
 
 static void testVideo()
@@ -1277,6 +1370,21 @@ int main (int argc, char** argv)
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         for (int i = 0; i < 10; ++i) buildCloud (d, 5);
         std::cout << "cloud " << (juce::Time::getMillisecondCounterHiRes() - t0) / 10 << " ms at " << d.width << "x" << d.height << "\n";
+        // A video frame (384 x 216) through each ADJUST option: the per-frame cost on the media worker.
+        auto src = makeBuiltin (3);
+        std::vector<uint8_t> frame ((size_t) 384 * 216 * 4);
+        for (size_t k = 0; k < frame.size(); ++k) frame[k] = (uint8_t) ((k * 2654435761u) >> 24);
+        auto timeIt = [&] (const char* what, const Adjust& a)
+        {
+            const auto s0 = juce::Time::getMillisecondCounterHiRes();
+            for (int i = 0; i < 10; ++i) processPixels ("v", -1, 384, 216, frame, a, kVideoPointBits, false, 777u);
+            std::cout << "video frame, " << what << ": " << (juce::Time::getMillisecondCounterHiRes() - s0) / 10 << " ms\n";
+        };
+        timeIt ("default", {});
+        { Adjust a; a.exposure = 0.5f; a.contrast = 1.3f; a.mid = 0.2f; a.saturation = 1.4f; timeIt ("tone (exposure, contrast, midtones, saturation)", a); }
+        { Adjust a; a.key = 3; a.keyAmount = 0.3f; timeIt ("KEY background colour", a); }
+        for (int sh = 0; sh < borderChoices().size(); ++sh) { Adjust a; a.shape = sh; a.fade = 0.5f; timeIt (("BORDER " + borderChoices()[sh]).toRawUTF8(), a); }
+        { Adjust a; a.edges = 2.0f; timeIt ("CONTOURS 200", a); }
         return 0;
     }
     if (args[0] == "--snapshot" && args.size() >= 2)
@@ -1288,6 +1396,8 @@ int main (int argc, char** argv)
     std::cout << "-- testImages\n"; testImages();
     std::cout << "-- testStateAndAudio\n"; testStateAndAudio();
     std::cout << "-- testAdjust\n"; testAdjust();
+    std::cout << "-- testOrientation\n"; testOrientation();
+    std::cout << "-- testStatePersists\n"; testStatePersists();
     std::cout << "-- testVideo\n"; testVideo();
     std::cout << "-- testVisualState\n"; testVisualState();
     std::cout << "-- testEars\n"; testEars();

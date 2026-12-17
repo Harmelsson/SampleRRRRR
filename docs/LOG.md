@@ -872,3 +872,28 @@ the right-click thread, PR #19). Maya: knobs call `pvst::showParamMenu` with the
 boxes, LEVEL/HITS, RNG/ATK/REL, AUDIO-tab src/dst/amt use `WithHostMenu`; the listener scope shows a Frequency / Width
 submenu (`showMultiParamMenu`) and no longer starts a drag gesture on right-click. Maya Ear has no parameters.
 Check (fake host): a right-click on every control reaches all 192 of 192 parameters; routing items stay; no host = none.
+
+## 2026-12-17 — Maya v0.4.2: upside-down media, exact rotate, second screen, video lag, code check
+User (testing v0.4, verbatim-ish): "when i add a video or image, many times it loads in upside down??? And i have to use
+the spin to turn it around and stop the spin exactly at a point"; "some settings in the Adjust Image tab introduced some
+lag spikes with the video"; "i put Maya on my second screen ... it just introduces some ugly bugs" (screenshot: picture
+covering half the panel, smeared stale window copies to the right); "it flipped the video back to the original position
+before spin"; "i'd appreciate if you'd check on stuff and oversee some things on the inside". Wish for later: video
+trim / start-end / speed / tempo sync ("land the punches clean on the kick").
+Done:
+- ADJUST ROTATE 90 (quarter turns) + FLIP <> / UP/DN, applied to the pixels first (`orientPixels`), saved per slot.
+- Photos: EXIF orientation (tag 0x0112, both byte orders) read from the file bytes and applied at load (JUCE ignores it).
+- Windows video: source reader opened with ADVANCED video processing first (old converter only as fallback), and the plain-
+  buffer path uses the output type's MF_MT_DEFAULT_STRIDE sign (bottom-up rows) instead of assuming top-down. Not testable
+  here (no Windows); ROTATE / FLIP is the exact fallback.
+- VisualState + Frame moved into MayaProcessor: SPIN angle, time, orbit, smoothing survive the window being closed or
+  re-created (FL re-creates editors; the user's "flipped back" was the spin angle restarting at 0).
+- Second screen: NativeScaleFactorNotifier + setScaleFactor -> 300 ms later re-create the GL window (detach/attach) and
+  nudge the host to re-fit its window (1-px resize). Windows: the GL thread compares the GL window's real client size
+  (WindowFromDC/GetClientRect) with screen size x display scale; 30 frames off by >10 % -> re-create (max 3x). The final
+  pass clears the whole GL window, so an oversize window shows black, not stale frames. Editor opaque.
+- Video frame cost (384x216): default 11 -> 3.3 ms; tone 16 -> ~4; Smoke border 29 -> ~5 (mask cached per size/settings,
+  tone via 256-entry LUT, Sobel on a padded copy, CDF walked instead of binary-searched, no Hilbert keys for video).
+- Audit: header comment still described brightness-rank pairing (fixed). ASAN run of all checks clean. 123/123 checks
+  (new: orientation exact / 4 turns / flips, picture rotate + flip on dots, EXIF Intel + Motorola + none, phone photo
+  loads upright, ROTATE/FLIP saved, SPIN state survives the editor).

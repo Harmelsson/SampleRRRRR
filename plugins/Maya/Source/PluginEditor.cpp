@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "GLWindowCheck.h"
 #include "ui/HostMenu.h"
 #include "ui/Theme.h"
 
@@ -661,6 +662,19 @@ public:
         invert.setClickingTogglesState (true);
         invert.setTooltip ("Negative: dark becomes bright (dots move to the dark parts).");
         addAndMakeVisible (invert);
+        rotateButton.setButtonText ("ROTATE 90");
+        rotateButton.setTooltip ("Turns the picture exactly a quarter turn clockwise (click again for 180, 270, back to 0). "
+                                 "For pictures or videos that load sideways or upside down.");
+        rotateButton.onClick = [this] { rotation = (rotation + 1) % 4; push(); };
+        addAndMakeVisible (rotateButton);
+        flipH.setButtonText ("FLIP <>");
+        flipH.setClickingTogglesState (true);
+        flipH.setTooltip ("Mirrors the picture left-right.");
+        addAndMakeVisible (flipH);
+        flipV.setButtonText ("FLIP UP/DN");
+        flipV.setClickingTogglesState (true);
+        flipV.setTooltip ("Mirrors the picture upside down.");
+        addAndMakeVisible (flipV);
         reset.setButtonText ("RESET");
         reset.setTooltip ("All conversion settings of this picture back to default.");
         addAndMakeVisible (reset);
@@ -669,6 +683,8 @@ public:
         keyBox.onChange = [this] { push(); };
         borderBox.onChange = [this] { push(); };
         invert.onClick = [this] { push(); };
+        flipH.onClick = [this] { push(); };
+        flipV.onClick = [this] { push(); };
         reset.onClick = [this] { ed.proc.media.setAdjust (layer, selected, {}); pull(); };
     }
 
@@ -699,10 +715,19 @@ public:
         keyBox.setBounds (cell (idx++).reduced (3, 0).withTrimmedBottom (16).removeFromBottom (24));
         keyAmount->setBounds (cell (idx++));
         keySoft->setBounds (cell (idx++));
-        ++idx;
+        {
+            auto r = cell (idx++).reduced (6, 10);
+            rotateButton.setBounds (r.removeFromTop (r.getHeight() / 2).reduced (0, 3));
+            rotationLabelArea = r;
+        }
         borderBox.setBounds (cell (idx++).reduced (3, 0).withTrimmedBottom (16).removeFromBottom (24));
         fade->setBounds (cell (idx++));
         rough->setBounds (cell (idx++));
+        {
+            auto r = cell (idx++).reduced (6, 10);
+            flipH.setBounds (r.removeFromTop (r.getHeight() / 2).reduced (0, 3));
+            flipV.setBounds (r.reduced (0, 3));
+        }
     }
 
     void paint (juce::Graphics& g) override
@@ -739,6 +764,9 @@ public:
         g.setFont (theme::sans (10.5f).withExtraKerningFactor (0.1f));
         g.drawText ("KEY", keyBox.getBounds().translated (0, 26).withHeight (14), juce::Justification::centred);
         g.drawText ("SHAPE", borderBox.getBounds().translated (0, 26).withHeight (14), juce::Justification::centred);
+        g.setColour (theme::dim());
+        g.setFont (theme::mono (10.5f));
+        g.drawText (juce::String (rotation * 90) + juce::String::fromUTF8 ("\xc2\xb0"), rotationLabelArea, juce::Justification::centred);
     }
 
 private:
@@ -762,7 +790,11 @@ private:
         a.keyAmount = (float) keyAmount->slider.getValue();
         a.keySoft = (float) keySoft->slider.getValue();
         a.invert = invert.getToggleState();
+        a.rotate = rotation;
+        a.flipH = flipH.getToggleState();
+        a.flipV = flipV.getToggleState();
         ed.proc.media.setAdjust (layer, selected, a);
+        repaint();
         for (auto* k : knobs) k->repaint();
     }
 
@@ -784,6 +816,9 @@ private:
         keyAmount->slider.setValue (a.keyAmount, juce::dontSendNotification);
         keySoft->slider.setValue (a.keySoft, juce::dontSendNotification);
         invert.setToggleState (a.invert, juce::dontSendNotification);
+        rotation = a.rotate;
+        flipH.setToggleState (a.flipH, juce::dontSendNotification);
+        flipV.setToggleState (a.flipV, juce::dontSendNotification);
         for (auto* k : knobs) k->repaint();
         repaint();
     }
@@ -809,7 +844,9 @@ private:
     juce::OwnedArray<AdjustKnob> knobs;
     AdjustKnob* exposure, * contrast, * black, * white, * mid, * saturation, * edges, * fade, * rough, * keyAmount, * keySoft;
     juce::ComboBox keyBox, borderBox;
-    juce::TextButton invert, reset;
+    juce::TextButton invert, reset, rotateButton, flipH, flipV;
+    int rotation = 0;
+    juce::Rectangle<int> rotationLabelArea;
     juce::Rectangle<int> preview;
     juce::Image previewImage;
     const ImageData* lastPreviewSource = nullptr;
@@ -1564,9 +1601,8 @@ Page* buildAudioPage (MayaEditor& e)
 } // namespace
 
 // ==== VisualView =====================================================================================
-VisualView::VisualView (MayaProcessor& p) : proc (p)
+VisualView::VisualView (MayaProcessor& p) : proc (p), state (p.visual), frame (p.visualFrame)
 {
-    state.bind (proc.apvts);
     context.setRenderer (this);
     context.setOpenGLVersionRequired (juce::OpenGLContext::openGL3_2);
     context.setComponentPaintingEnabled (false);
@@ -1580,6 +1616,14 @@ void VisualView::shutdownGL()
 {
     if (context.isAttached())
         context.detach();
+}
+
+void VisualView::reattachGL()
+{
+    if (context.isAttached())
+        context.detach();
+    wrongFrames = 0;
+    context.attachTo (*this);
 }
 
 void VisualView::newOpenGLContextCreated()
@@ -1618,6 +1662,18 @@ void VisualView::renderOpenGL()
     const double scale = context.getRenderingScale();
     const int w = juce::roundToInt (scale * getWidth()), h = juce::roundToInt (scale * getHeight());
     renderer.render (frame, proc.getImages(), w, h, context.getFrameBufferID());
+
+    // Is the GL window as big as it should be? (Windows: see GLWindowCheck.h.) A clear mismatch for
+    // ~1/2 s = the window kept an old screen's scale: ask the editor to re-create it.
+    int rw = 0, rh = 0;
+    const int ew = expectedW.load(), eh = expectedH.load();
+    if (ew > 0 && eh > 0 && maya::currentGLWindowSize (rw, rh))
+    {
+        const bool wrong = std::abs (rw - ew) > std::max (4, ew / 10) || std::abs (rh - eh) > std::max (4, eh / 10);
+        wrongFrames = wrong ? wrongFrames + 1 : 0;
+        if (wrongFrames == 30)
+            glWindowWrong.store (true);
+    }
 }
 
 // ==== Editor =========================================================================================
@@ -1666,8 +1722,11 @@ MayaEditor::MayaEditor (MayaProcessor& p)
     constrainer.setMinimumSize (980, 520);
     setConstrainer (&constrainer);
     setResizable (true, true);
+    setOpaque (true);   // we paint every pixel: the host never has to (stale areas on a second screen)
     setSize (1440, 860);
     showTab (0);
+    // Screen scale changes (window dragged to another monitor): JUCE's GL child window doesn't always follow.
+    scaleNotifier = std::make_unique<juce::NativeScaleFactorNotifier> (this, [this] (float) { scheduleScreenRefresh(); });
     startTimerHz (30);
 }
 
@@ -1677,6 +1736,7 @@ MayaEditor::~MayaEditor()
     // the parts (while the look-and-feel still exists), then the look-and-feel itself (a member).
     view.shutdownGL();
     stopTimer();
+    scaleNotifier.reset();
     railSync = nullptr;
     rail.reset();
     viewports.clear();
@@ -1775,8 +1835,55 @@ void MayaEditor::resized()
     view.setBounds (b);
 }
 
+void MayaEditor::setScaleFactor (float s)
+{
+    AudioProcessorEditor::setScaleFactor (s);
+    scheduleScreenRefresh();
+}
+
+void MayaEditor::scheduleScreenRefresh()
+{
+    // Wait until the move / scale change has settled (hosts send several in a row).
+    refreshAt = juce::Time::getMillisecondCounterHiRes() + 300.0;
+    glRepairs = 0;
+}
+
+void MayaEditor::checkScreen()
+{
+    // Where the picture should be, in physical pixels: its size on screen x that screen's scale.
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getDisplayForRect (view.getScreenBounds()))
+    {
+        const auto sb = view.getScreenBounds();
+        view.setExpectedPhysicalSize (juce::roundToInt (sb.getWidth() * d->scale), juce::roundToInt (sb.getHeight() * d->scale));
+    }
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    bool refresh = false;
+    if (refreshAt > 0.0 && now >= refreshAt)
+    {
+        refreshAt = 0.0;
+        refresh = true;
+    }
+    if (view.takeGLWindowWrong() && glRepairs < 3)
+    {
+        ++glRepairs;
+        refresh = true;
+    }
+    if (! refresh)
+        return;
+    view.reattachGL();
+    resized();
+    repaint();
+    // Make the host fit its window to us again (a 1-pixel size change and back): FL otherwise can keep
+    // a window sized for the old scale, with unpainted (smeared) areas beside the plugin.
+    const int w = getWidth(), h = getHeight();
+    setSize (w, h + 1);
+    juce::Component::SafePointer<MayaEditor> safe (this);
+    juce::Timer::callAfterDelay (60, [safe, w, h] { if (safe != nullptr) safe->setSize (w, h); });
+}
+
 void MayaEditor::timerCallback()
 {
+    checkScreen();
     if (! panelVisible)
         return;
     if (railVisible && railSync)

@@ -15,6 +15,7 @@ MayaProcessor::MayaProcessor()
         slotDst[(size_t) s] = apvts.getRawParameterValue (maya::slotId (s, "dst"));
         slotAmt[(size_t) s] = apvts.getRawParameterValue (maya::slotId (s, "amt"));
     }
+    visual.bind (apvts);
     loadDefaultImages();
     startTimerHz (4);
 }

@@ -111,6 +111,10 @@ User idea from a Paint sketch: spectrum around a circle, change the sound by cha
 | V1 | **Maya** | Audio-reactive image visualizer (user 2026-12-17: "images converted into something liquidy, glitchy, psychedelic", layers, morphs, audio drives the settings; end goal = full software to make videos for tracks). Images -> GPU dot clouds (importance-sampled on brightness + edges) + scan lines / mesh; 3 layers x 4 images (morph between them, empty = scatter into nothing); depth relief, flow, swirl, wave, explode, dissolve, glitch, kaleidoscope; feedback trails (tunnel, twist, melt, rainbow); moods + JOURNEY; 4 listeners (any input incl. sends from other Maya instances) -> 12 mod slots. | 🔴 | med | **testing** — v0.4.0 (border shapes, morph styles + MORPH TIME, wheel gate; v0.3 Ears + drag-to-knob; v0.2 videos + ADJUST) |
 
 ### Maya — next ideas
+- **Video editing per slot (user 2026-12-17)**: START / END points, speed, and tempo sync, e.g. "land the punches clean
+  on the kick". Ideas: VID START / VID END knobs (automatable), loop region, BEAT SYNC = stretch the clip region to N
+  bars of FL's tempo, and "hit points": mark frames in the clip that jump to the next kick (a listener's HITS).
+- Shipped v0.4.2: ADJUST ROTATE / FLIP, EXIF photos, video speed-ups, second-screen repair, state kept in the processor.
 - Shipped v0.4: BORDER shapes (oval / soft square / circle / torn / smoke / dust), MORPH styles (fade / fly / crawl /
   swarm / melt / burst) + MORPH TIME, spatial (Hilbert) dot pairing, wheel gate. Next: per-layer border animation
   (edge breathing with audio), morph "via" a third shape (dots spell a word / form a sphere mid-way), FL host menu on right-click.

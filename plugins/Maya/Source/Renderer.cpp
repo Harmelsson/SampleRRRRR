@@ -860,6 +860,10 @@ void Renderer::render (const Frame& f, const ImageSet& images, int width, int he
 
     // ---- 4. composite ----
     glBindFramebuffer (GL_FRAMEBUFFER, targetFbo);
+    // Clear the WHOLE window first (glClear ignores the viewport): if the GL window is ever bigger than
+    // the picture (screen-scale change, v0.4.1 second-screen report), the rest is black, not stale frames.
+    glClearColor (0, 0, 0, 1);
+    glClear (GL_COLOR_BUFFER_BIT);
     glViewport (0, 0, width, height);
     glUseProgram (progComposite);
     glActiveTexture (GL_TEXTURE0);

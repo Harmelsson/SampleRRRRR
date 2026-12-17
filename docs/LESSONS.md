@@ -292,6 +292,18 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - **Morph pairing needs a spatial order, not a brightness order**: pairing dot i of picture A with dot i of B by brightness
   rank sends dots across the whole screen (a shuffle, not a transformation). Sorting by a Hilbert-curve key (still stored
   bit-reversed so DENSITY prefixes stay even) pairs dots in the same region: partners ~0.28 apart vs 0.98 random.
+- **Keep a visualizer's running state (time, angles, smoothing) in the PROCESSOR, not the editor**: hosts destroy and
+  re-create editors (closing the window, FL moving it to another screen); state in the editor restarts -> a SPIN-turned
+  picture "flipped back".
+- **JUCE GL child window vs screen scale (Windows)**: after moving to a screen with another scale, the GL HWND can keep the
+  old scale (covers the panel; areas outside the drawn viewport show stale garbage). Clear the whole default framebuffer
+  every frame (glClear ignores the viewport), re-create the context after scale changes, and compare the real HWND client
+  size (WindowFromDC(wglGetCurrentDC())) with the expected one.
+- **JUCE doesn't apply JPEG EXIF orientation**: phone photos load sideways / upside down. Parse APP1 tag 0x0112 yourself.
+- **Media Foundation RGB32 row order**: a plain (non-2D) buffer has no pitch: take the sign of MF_MT_DEFAULT_STRIDE from the
+  output type (negative = bottom-up); prefer MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING over the old flag.
+- **Per-frame image passes: tables + caches before threads**: a pow() per channel per pixel and an fbm border mask per frame
+  cost 30 ms on a 384x216 video frame; a 256-entry tone LUT + a cached mask made it ~4 ms.
 - **Mouse wheel over a scrolling panel**: JUCE gives the wheel to whatever is under the pointer, so scrolling a page of
   knobs turns them. Gate it: a control takes the wheel only after the pointer rested on it (~350 ms) and the page has
   not scrolled in the last ~450 ms; otherwise pass the event up to the Viewport.

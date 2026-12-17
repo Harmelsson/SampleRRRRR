@@ -1,3 +1,4 @@
+#include <cstring>
 #include "ImageCloud.h"
 #include <algorithm>
 #include <cmath>
@@ -299,19 +300,32 @@ void buildCloud (ImageData& d, uint32_t seed, int pointBits, bool sortByRank, fl
         lum[i] = (0.2126f * p[0] + 0.7152f * p[1] + 0.0722f * p[2]) / 255.0f;
         alpha[i] = p[3] / 255.0f;
     }
-    // Edges: Sobel on brightness (alpha-weighted so a cut-out's outline counts as an edge).
-    auto L = [&] (int x, int y) { x = std::clamp (x, 0, w - 1); y = std::clamp (y, 0, h - 1); const size_t i = (size_t) y * (size_t) w + (size_t) x; return lum[i] * 0.7f + alpha[i] * 0.3f; };
+    // Edges: Sobel on brightness (alpha-weighted so a cut-out's outline counts as an edge). The Sobel input
+    // is computed once into a padded copy (edges repeated), so the inner loop needs no bounds checks.
+    const int pw = w + 2;
+    std::vector<float> Lp ((size_t) pw * (size_t) (h + 2));
+    for (int y = -1; y <= h; ++y)
+        for (int x = -1; x <= w; ++x)
+        {
+            const size_t i = (size_t) std::clamp (y, 0, h - 1) * (size_t) w + (size_t) std::clamp (x, 0, w - 1);
+            Lp[(size_t) (y + 1) * (size_t) pw + (size_t) (x + 1)] = lum[i] * 0.7f + alpha[i] * 0.3f;
+        }
     std::vector<float> sorted;
     sorted.reserve (n);
     for (int y = 0; y < h; ++y)
+    {
+        const float* up = &Lp[(size_t) y * (size_t) pw + 1];
+        const float* mid = up + pw;
+        const float* dn = mid + pw;
         for (int x = 0; x < w; ++x)
         {
-            const float gx = (L (x + 1, y - 1) + 2 * L (x + 1, y) + L (x + 1, y + 1)) - (L (x - 1, y - 1) + 2 * L (x - 1, y) + L (x - 1, y + 1));
-            const float gy = (L (x - 1, y + 1) + 2 * L (x, y + 1) + L (x + 1, y + 1)) - (L (x - 1, y - 1) + 2 * L (x, y - 1) + L (x + 1, y - 1));
+            const float gx = (up[x + 1] + 2 * mid[x + 1] + dn[x + 1]) - (up[x - 1] + 2 * mid[x - 1] + dn[x - 1]);
+            const float gy = (dn[x - 1] + 2 * dn[x] + dn[x + 1]) - (up[x - 1] + 2 * up[x] + up[x + 1]);
             const float m = std::sqrt (gx * gx + gy * gy);
             edge[(size_t) y * (size_t) w + (size_t) x] = m;
             sorted.push_back (m);
         }
+    }
     // Normalise by the 97th percentile, so a few hard edges don't make every other edge invisible.
     const size_t k = std::min (n - 1, (size_t) ((double) n * 0.97));
     std::nth_element (sorted.begin(), sorted.begin() + (long) k, sorted.end());
@@ -333,15 +347,17 @@ void buildCloud (ImageData& d, uint32_t seed, int pointBits, bool sortByRank, fl
     struct Tmp { CloudPoint p; uint64_t key; };
     std::vector<Tmp> tmp ((size_t) numPoints);
     const float ax = d.aspect;
+    size_t walk = 0;
     for (int i = 0; i < numPoints; ++i)
     {
         size_t pix;
         if (total > 0.0)
         {
             // Stratified: one sample per 1/N slice of the total weight -> even coverage, no clumps.
+            // u only grows with i, so the first cdf >= u is found by walking on (same as lower_bound).
             const double u = ((double) i + uni (rng)) / (double) numPoints * total;
-            pix = (size_t) (std::lower_bound (cdf.begin(), cdf.end(), u) - cdf.begin());
-            pix = std::min (pix, n - 1);
+            while (walk < n - 1 && cdf[walk] < u) ++walk;
+            pix = walk;
         }
         else
         {
@@ -357,7 +373,7 @@ void buildCloud (ImageData& d, uint32_t seed, int pointBits, bool sortByRank, fl
         p.r = visible ? c[0] : 0; p.g = visible ? c[1] : 0; p.b = visible ? c[2] : 0;
         p.edge = (uint8_t) std::lround (edge[pix] * 255.0f);
         p.rnd = uni (rng);
-        tmp[(size_t) i] = { p, hilbertKey (fx, fy) };
+        tmp[(size_t) i] = { p, sortByRank ? hilbertKey (fx, fy) : 0 };
     }
     // Stills: sorted along the Hilbert curve, then stored at bit-reversed indices: any prefix (DENSITY)
     // is an even spread over the picture, and index i pairs spatially matching dots between pictures.
@@ -438,7 +454,15 @@ bool Adjust::isDefault() const
     return std::abs (exposure - d.exposure) < 1e-4f && std::abs (contrast - d.contrast) < 1e-4f && std::abs (black - d.black) < 1e-4f
         && std::abs (white - d.white) < 1e-4f && std::abs (mid - d.mid) < 1e-4f && std::abs (saturation - d.saturation) < 1e-4f
         && key == d.key && std::abs (fade - d.fade) < 1e-4f && std::abs (edges - d.edges) < 1e-4f && invert == d.invert
-        && shape == d.shape && std::abs (rough - d.rough) < 1e-4f;
+        && shape == d.shape && std::abs (rough - d.rough) < 1e-4f
+        && rotate == d.rotate && flipH == d.flipH && flipV == d.flipV;
+}
+
+bool Adjust::toneIsDefault() const
+{
+    Adjust a = *this;
+    a.rotate = 0; a.flipH = a.flipV = false;
+    return a.isDefault();
 }
 
 void Adjust::toXml (juce::XmlElement& e) const
@@ -449,6 +473,7 @@ void Adjust::toXml (juce::XmlElement& e) const
     e.setAttribute ("keyAmount", keyAmount); e.setAttribute ("keySoft", keySoft);
     e.setAttribute ("fade", fade); e.setAttribute ("edges", edges); e.setAttribute ("invert", invert ? 1 : 0);
     e.setAttribute ("shape", shape); e.setAttribute ("rough", rough);
+    e.setAttribute ("rotate", rotate); e.setAttribute ("flipH", flipH ? 1 : 0); e.setAttribute ("flipV", flipV ? 1 : 0);
 }
 
 Adjust Adjust::fromXml (const juce::XmlElement& e)
@@ -468,12 +493,130 @@ Adjust Adjust::fromXml (const juce::XmlElement& e)
     a.invert = e.getIntAttribute ("invert", 0) != 0;
     a.shape = juce::jlimit (0, 5, e.getIntAttribute ("shape", a.shape));
     a.rough = (float) e.getDoubleAttribute ("rough", a.rough);
+    a.rotate = ((e.getIntAttribute ("rotate", 0) % 4) + 4) % 4;
+    a.flipH = e.getIntAttribute ("flipH", 0) != 0;
+    a.flipV = e.getIntAttribute ("flipV", 0) != 0;
     return a;
+}
+
+void orientPixels (std::vector<uint8_t>& px, int& w, int& h, int ch, int turns, bool flipH, bool flipV)
+{
+    turns = ((turns % 4) + 4) % 4;
+    if (turns == 0 && ! flipH && ! flipV)
+        return;
+    const int nw = (turns & 1) ? h : w, nh = (turns & 1) ? w : h;
+    std::vector<uint8_t> out (px.size());
+    for (int y = 0; y < nh; ++y)
+        for (int x = 0; x < nw; ++x)
+        {
+            // Output (x, y) after the mirror, then back through the clockwise turn to the source pixel.
+            const int mx = flipH ? nw - 1 - x : x, my = flipV ? nh - 1 - y : y;
+            int sx, sy;
+            switch (turns)
+            {
+                case 1:  sx = my;          sy = h - 1 - mx; break;   // 90 deg clockwise
+                case 2:  sx = w - 1 - mx;  sy = h - 1 - my; break;
+                case 3:  sx = w - 1 - my;  sy = mx;         break;   // 270 deg clockwise
+                default: sx = mx;          sy = my;         break;
+            }
+            std::memcpy (&out[((size_t) y * (size_t) nw + (size_t) x) * (size_t) ch], &px[((size_t) sy * (size_t) w + (size_t) sx) * (size_t) ch], (size_t) ch);
+        }
+    px.swap (out);
+    w = nw;
+    h = nh;
+}
+
+int jpegExifOrientation (const void* data, size_t size)
+{
+    // JPEG: FF D8, then segments FF xx <len16>. APP1 "Exif\0\0" holds a TIFF header (II / MM byte order),
+    // IFD0's tag 0x0112 = orientation. Defensive: any inconsistency -> 1 (as stored).
+    const auto* b = static_cast<const uint8_t*> (data);
+    if (size < 4 || b[0] != 0xff || b[1] != 0xd8) return 1;
+    size_t pos = 2;
+    while (pos + 4 <= size && b[pos] == 0xff)
+    {
+        const uint8_t marker = b[pos + 1];
+        const size_t len = ((size_t) b[pos + 2] << 8) | b[pos + 3];
+        if (marker == 0xda || len < 2) break;   // start of image data: no EXIF before it
+        if (marker == 0xe1 && pos + 2 + len <= size && len >= 16 && std::memcmp (b + pos + 4, "Exif\0\0", 6) == 0)
+        {
+            const uint8_t* t = b + pos + 10;
+            const size_t tl = len - 8;
+            const bool le = t[0] == 'I' && t[1] == 'I';
+            if (! le && ! (t[0] == 'M' && t[1] == 'M')) return 1;
+            auto u16 = [&] (size_t o) -> uint32_t { return o + 2 > tl ? 0u : le ? (uint32_t) (t[o] | (t[o + 1] << 8)) : (uint32_t) ((t[o] << 8) | t[o + 1]); };
+            auto u32 = [&] (size_t o) -> uint32_t { return o + 4 > tl ? 0u : le ? (uint32_t) (t[o] | (t[o + 1] << 8) | (t[o + 2] << 16) | ((uint32_t) t[o + 3] << 24))
+                                                                                 : (uint32_t) (((uint32_t) t[o] << 24) | (t[o + 1] << 16) | (t[o + 2] << 8) | t[o + 3]); };
+            const size_t ifd = u32 (4);
+            const uint32_t count = u16 (ifd);
+            for (uint32_t k = 0; k < count && k < 512; ++k)
+            {
+                const size_t e = ifd + 2 + (size_t) k * 12;
+                if (e + 12 > tl) break;
+                if (u16 (e) == 0x0112)
+                {
+                    const uint32_t v = u16 (e + 8);
+                    return v >= 1 && v <= 8 ? (int) v : 1;
+                }
+            }
+            return 1;
+        }
+        pos += 2 + len;
+    }
+    return 1;
+}
+
+juce::Image applyExifOrientation (const juce::Image& src, int o)
+{
+    if (o <= 1 || o > 8 || ! src.isValid())
+        return src;
+    // EXIF 1..8 -> (clockwise quarter turns, mirror) that make the stored picture upright.
+    static const int turns[9] = { 0, 0, 0, 2, 2, 1, 1, 3, 3 };
+    static const bool mirror[9] = { false, false, true, false, true, true, false, true, false };
+    const auto img = src.convertedToFormat (juce::Image::ARGB);
+    int w = img.getWidth(), h = img.getHeight();
+    std::vector<uint8_t> px ((size_t) w * (size_t) h * 4);
+    {
+        const juce::Image::BitmapData bd (img, juce::Image::BitmapData::readOnly);
+        for (int y = 0; y < h; ++y)
+            std::memcpy (&px[(size_t) y * (size_t) w * 4], bd.getLinePointer (y), (size_t) w * 4);
+    }
+    // Turn, then mirror left-right: 2 = mirror, 4 = upside-down mirror, 5 = transpose, 7 = transverse.
+    orientPixels (px, w, h, 4, turns[o], mirror[o], false);
+    juce::Image out (juce::Image::ARGB, w, h, false);
+    juce::Image::BitmapData bd (out, juce::Image::BitmapData::writeOnly);
+    for (int y = 0; y < h; ++y)
+        std::memcpy (bd.getLinePointer (y), &px[(size_t) y * (size_t) w * 4], (size_t) w * 4);
+    return out;
+}
+
+namespace
+{
+/// The BORDER mask only depends on the size and the border settings, not on the pixels: a video plays
+/// hundreds of frames with the same mask, so it is computed once and kept (per thread: the media worker).
+const std::vector<float>& cachedBorderMask (int w, int h, const Adjust& a)
+{
+    struct Cache { int w = -1, h = -1, shape = -1; float fade = -1.0f, rough = -1.0f; std::vector<float> mask; };
+    thread_local Cache c;
+    if (c.w != w || c.h != h || c.shape != a.shape || ! juce::exactlyEqual (c.fade, a.fade) || ! juce::exactlyEqual (c.rough, a.rough))
+    {
+        c.w = w; c.h = h; c.shape = a.shape; c.fade = a.fade; c.rough = a.rough;
+        c.mask.resize ((size_t) w * (size_t) h);
+        const float aspect = (float) w / (float) h;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+            {
+                const float u = ((float) x + 0.5f) / (float) w * 2.0f - 1.0f, v = ((float) y + 0.5f) / (float) h * 2.0f - 1.0f;
+                c.mask[(size_t) y * (size_t) w + (size_t) x] = borderMask (u, v, aspect, a, x, y);
+            }
+    }
+    return c.mask;
+}
 }
 
 void applyAdjust (std::vector<uint8_t>& rgba, int w, int h, const Adjust& a)
 {
-    if (a.isDefault())
+    if (a.toneIsDefault())
         return;
     const size_t n = (size_t) w * (size_t) h;
     // Background colour = median of the border pixels (per channel), measured BEFORE any change.
@@ -490,27 +633,35 @@ void applyAdjust (std::vector<uint8_t>& rgba, int w, int h, const Adjust& a)
             bg[c] = ch[c][ch[c].size() / 2] / 255.0f;
         }
     }
-    const float gain = std::exp2 (a.exposure);
-    const float range = std::max (0.01f, a.white - a.black);
-    const float gamma = std::exp2 (-a.mid * 1.5f);
-    const float t = a.keyAmount, soft = std::max (0.01f, a.keySoft);
-    for (size_t i = 0; i < n; ++i)
+    // Invert / exposure / levels / midtones / contrast act on each channel alone: one 256-entry table
+    // instead of a pow() per channel per pixel (a video runs this on every frame).
+    float tone[256];
     {
-        auto* p = &rgba[i * 4];
-        float c[3] = { p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f };
-        const float orig[3] = { c[0], c[1], c[2] };
-        float alpha = p[3] / 255.0f;
-        for (auto& v : c)
+        const float gain = std::exp2 (a.exposure);
+        const float range = std::max (0.01f, a.white - a.black);
+        const float gamma = std::exp2 (-a.mid * 1.5f);
+        for (int i = 0; i < 256; ++i)
         {
+            float v = (float) i / 255.0f;
             if (a.invert) v = 1.0f - v;
             v *= gain;
             v = clamp01 ((v - a.black) / range);
             v = std::pow (v, gamma);
-            v = clamp01 ((v - 0.5f) * a.contrast + 0.5f);
+            tone[i] = clamp01 ((v - 0.5f) * a.contrast + 0.5f);
         }
+    }
+    const float t = a.keyAmount, soft = std::max (0.01f, a.keySoft);
+    const std::vector<float>* mask = a.fade > 0.001f ? &cachedBorderMask (w, h, a) : nullptr;
+    for (size_t i = 0; i < n; ++i)
+    {
+        auto* p = &rgba[i * 4];
+        float c[3] = { tone[p[0]], tone[p[1]], tone[p[2]] };
+        const float orig[3] = { p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f };
+        float alpha = p[3] / 255.0f;
         const float lum = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
-        for (auto& v : c)
-            v = clamp01 (lum + (v - lum) * a.saturation);
+        if (! juce::exactlyEqual (a.saturation, 1.0f))
+            for (auto& v : c)
+                v = clamp01 (lum + (v - lum) * a.saturation);
         // Background removal (alpha): dark / light parts, or everything close to the border's colour.
         if (a.key == 1) alpha *= smooth (t, t + soft, lum);
         else if (a.key == 2) alpha *= 1.0f - smooth (1.0f - t - soft, 1.0f - t, lum);
@@ -521,12 +672,8 @@ void applyAdjust (std::vector<uint8_t>& rgba, int w, int h, const Adjust& a)
             alpha *= smooth (t * 0.6f, t * 0.6f + soft * 0.6f, d);
         }
         // BORDER: dissolve the rectangle's edge in the chosen shape.
-        if (a.fade > 0.001f)
-        {
-            const int x = (int) (i % (size_t) w), y = (int) (i / (size_t) w);
-            const float u = ((float) x + 0.5f) / (float) w * 2.0f - 1.0f, v = ((float) y + 0.5f) / (float) h * 2.0f - 1.0f;
-            alpha *= borderMask (u, v, (float) w / (float) h, a, x, y);
-        }
+        if (mask != nullptr)
+            alpha *= (*mask)[i];
         p[0] = (uint8_t) std::lround (c[0] * 255.0f);
         p[1] = (uint8_t) std::lround (c[1] * 255.0f);
         p[2] = (uint8_t) std::lround (c[2] * 255.0f);
@@ -539,6 +686,8 @@ ImagePtr processPixels (const juce::String& name, int builtin, int width, int he
 {
     if (width <= 0 || height <= 0 || rgba.size() < (size_t) width * (size_t) height * 4)
         return nullptr;
+    // ROTATE / FLIP first: everything after (key colour from the border, BORDER, dots) sees the upright picture.
+    orientPixels (rgba, width, height, 4, adjust.rotate, adjust.flipH, adjust.flipV);
     auto d = std::make_shared<ImageData>();
     d->name = name;
     d->builtin = builtin;
@@ -603,9 +752,15 @@ StillPtr stillFromImage (const juce::Image& source, const juce::String& name)
 
 StillPtr stillFromFile (const juce::File& file)
 {
-    const auto img = juce::ImageFileFormat::loadFrom (file);
+    juce::MemoryBlock bytes;
+    if (! file.loadFileAsData (bytes))
+        return nullptr;
+    auto img = juce::ImageFileFormat::loadFrom (bytes.getData(), bytes.getSize());
     if (! img.isValid())
         return nullptr;
+    // Phone photos: stored sideways / upside down + an EXIF tag saying how to turn them (JUCE ignores it).
+    // The turned picture is what gets saved in the project, so this happens once, at loading.
+    img = applyExifOrientation (img, jpegExifOrientation (bytes.getData(), bytes.getSize()));
     return stillFromImage (img, file.getFileName());
 }
 

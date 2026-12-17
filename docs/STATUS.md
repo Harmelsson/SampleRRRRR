@@ -19,7 +19,7 @@ Beef 0.1.1, Elegy 0.1.1, Ivory 0.3.1, SampleRRRRR 0.2.1, Sane 0.3.1, Seed 0.8.1,
 2. Right-click must not move the knob. Left-drag / double-click as before.
 3. Vortex: right-click a hole -> Pitch / Channel / Mass / Spin submenus. Sane / Seed: modulation items still there on top.
 
-## Maya v0.4.1 (audio-reactive image + video visualizer, OpenGL) — waiting for the user's eyes
+## Maya v0.4.2 (audio-reactive image + video visualizer, OpenGL) — waiting for the user's eyes
 `plugins/Maya/` (effect, `Prtl` / `Maya`) + **MAYA EAR** (`Prtl` / `MyEr`, `plugins/Maya/Ear/`, same zip).
 **Manual: `plugins/Maya/MANUAL.md`.** Images/videos -> GPU dot clouds / lines / mesh in 3D (3 layers x 4 slots, per-slot
 ADJUST conversion, morph, flow, glitch, kaleidoscope, trails, moods); Maya Ear per track + MODULATORS side panel (v0.3).
@@ -30,9 +30,16 @@ User on v0.1: "magnificent". v0.2: videos + ADJUST. v0.3: Ears, drag-to-knob, pl
   old form visibly crawls into the new one. Lines morph behind the same front.
 - **Mouse wheel**: knobs / menus / scopes only take the wheel after the pointer rested ~1/3 s and the page wasn't just scrolled.
 - **v0.4.1: right-click** any knob / menu / listener window / AUDIO row = FL's menu for it (Create automation clip, Link to controller), below Maya's own routing items.
-107 headless checks (GL ones via EGL). Windows video decoding (Media Foundation) still only compiled by CI, never run.
+- **v0.4.2 fixes** (user test 2026-12-17): ADJUST **ROTATE 90 / FLIP** (exact); phone photos upright (EXIF); Windows video
+  row order (advanced MF converter + the type's stride sign); SPIN angle / time kept in the processor (window close or
+  screen move no longer resets it); second screen: GL window re-created after a scale change + checked against its real
+  size, whole GL window cleared; video frames 3-10 ms (were 11-40 ms with ADJUST: tone LUT, cached BORDER mask, faster dots).
+123 headless checks (GL ones via EGL). Windows video decoding (Media Foundation) still only compiled by CI, never run.
 Demo: project files `maya/maya-v0.4.0-morph-styles.mp4` (6 styles, 6 s each).
-### What to look for (Maya v0.4.1)
+### What to look for (Maya v0.4.2)
+0. v0.4.2: a video / photo that came in upside down: right way up now? If not, ROTATE 90 / FLIP fix it exactly.
+   Move Maya to the second screen: no smeared copies, panel complete? SPIN a picture, close + reopen: same angle?
+   A video with ADJUST settings (KEY, BORDER Smoke): still lag spikes?
 1. A photo / video slot: SHAPE Torn or Smoke, BORDER 30-60 %, ROUGH: does the square card disappear nicely?
 2. Two pictures on a layer, IMAGE 1 -> 2 with each MORPH style; MORPH TIME 4 s+: do the dots visibly crawl into the new form?
 3. Scroll the panel up and down over the knobs: no knob changes any more? (Hold still on a knob, then scroll = still works.)
