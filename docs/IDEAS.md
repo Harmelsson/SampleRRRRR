@@ -104,3 +104,15 @@ User idea from a Paint sketch: spectrum around a circle, change the sound by cha
 | V13 | Wormhole feedback (the exit feeds back into the field: spiralling echoes up / down in pitch) | idea |
 | V14 | Accretion: a black hole stores what it swallows and releases it as a burst when "full" | idea |
 | V8 | Full-circle mode (one channel, 20 Hz -> 20 kHz all the way round, the ends meeting at 9 o'clock) | idea |
+
+## Visuals (audio in -> picture)
+| # | Name | What it does | Weird | Risk | Status |
+|---|---|---|---|---|---|
+| V1 | **Maya** | Audio-reactive image visualizer (user 2026-12-17: "images converted into something liquidy, glitchy, psychedelic", layers, morphs, audio drives the settings; end goal = full software to make videos for tracks). Images -> GPU dot clouds (importance-sampled on brightness + edges) + scan lines / mesh; 3 layers x 4 images (morph between them, empty = scatter into nothing); depth relief, flow, swirl, wave, explode, dissolve, glitch, kaleidoscope; feedback trails (tunnel, twist, melt, rainbow); moods + JOURNEY; 4 listeners (any input incl. sends from other Maya instances) -> 12 mod slots. | 🔴 | med | **testing** — v0.1.0 |
+
+### Maya — next ideas
+- **Video export** synced to the song (render offline at the song's tempo / from FL's playback, to mp4): the user's end goal.
+- **Pop-out / full-screen window** (second monitor, OBS capture), presets (scenes), "plexus" lines between near dots,
+  shards / ASCII / voxel styles, per-layer masks (show layer 2 only inside layer 1's shape), MIDI notes -> scene changes,
+  depth from a real depth estimate (faces look 3D from brightness only now), beat-synced (BPM) LFOs, text layers.
+

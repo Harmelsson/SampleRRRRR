@@ -252,3 +252,21 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   near-identical spectra once K matches the same contact time). Calibrate K from measured contact times (Askenfelt &
   Jansson: ~4 ms A0, ~2 ms C4, <1 ms top) including the string's compliance, not the rigid-wall estimate.
 
+## Maya (OpenGL visualizer, 2026-12-17)
+- **Head-less OpenGL in the container: EGL "surfaceless" + Mesa llvmpipe**, not a JUCE window under Xvfb (a JUCE
+  window on bare Xvfb dies with `BadAtom` in X_ChangeProperty: no window manager). `eglGetPlatformDisplayEXT
+  (EGL_PLATFORM_SURFACELESS_MESA)`, core 3.2 context, then `juce::gl::loadFunctions()` (its glXGetProcAddress stubs work
+  for an EGL context through glvnd). Needs `apt install libegl-dev`, link `EGL` on Linux only. Renders 1280x720 at ~12 fps.
+- **Windows CI runners have no OpenGL 3.2** (Microsoft basic driver = GL 1.1): GL checks run only with `--gl`, in the container.
+- **Feedback trails must combine with max(), not +**: adding the faded last frame to the new one makes a still picture
+  1/(1-keep) times brighter (x5 at TRAILS 50 %) -> blown-out white blobs. max(prev * keep, now) keeps stills as they are.
+- **Many additive dots + lines + bloom saturate fast**: render into half-float buffers, compensate dot gain by
+  sqrt(40000 / count) so DENSITY doesn't change the brightness, and look at real frames (contact sheet via ffmpeg tile) —
+  the first numbers-only check passed while the picture was a white blob.
+- **2nd-order 1/3-octave band-passes leak ~-50 dB 7 octaves away**: with auto-levelled listeners that leakage becomes a
+  full-scale "hats" signal on a kick-only track. Two cascaded stages (Q 3) = -100 dB, and the level reference is kept within
+  18 dB of the whole input's peak.
+- **A test burst that starts at a non-zero sample is a click** (broadband): the hats listener rightly heard it. Fade test
+  bursts in (4 ms) before blaming the analyser.
+- **Band power of low sines: average over >= 1.5 periods** (one-pole per band), not a 128-sample block peak (+2-3 dB ripple at 100 Hz).
+

@@ -1,10 +1,22 @@
 # Status
 
-_Last updated: 2026-12-16 (NEW Elegy v0.1.0: concert grand + lush hall; Vortex v0.4.0: white holes, wormholes, orbit, nova)_
+_Last updated: 2026-12-17 (NEW Maya v0.1.0: audio-reactive image visualizer)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
+
+## Maya v0.1.0 (NEW: audio-reactive image visualizer, OpenGL) — waiting for the user's eyes
+`plugins/Maya/` (effect, `Prtl` / `Maya`). **Manual: `plugins/Maya/MANUAL.md`.** Audio passes through untouched; images
+become GPU dot clouds / scan lines / mesh in 3D (3 layers x 4 images, morph, flow, swirl, explode, dissolve, glitch,
+kaleidoscope, trails, moods + JOURNEY); 4 listeners (this track / sidechain / sends from other Maya instances) -> 12 mod
+slots. 43 headless checks (GL ones via EGL in the container). Demo video: project files `maya/maya-v0.1.0-demo.mp4`.
+### What to look for (Maya v0.1.0)
+1. Does the window show the picture at all (header shows fps)? If "GL error": tell me the graphics card. Smooth? CPU / GPU?
+2. Load your own images (click a slot or drag a file on it; PNG cut-outs for figures). Coherent at start? Contours visible?
+3. Play a track: kick = small bursts + flash, bass = background flow, hats = glitch. Too much / too little? (AUDIO tab)
+4. IMAGE knob between slots (morph), DISSOLVE, MIRROR, TRAILS + TUNNEL / MELT, JOURNEY: which ones are joyous, which useless?
+5. Big window / HIDE / screen recording: usable for a video? What's missing first (export, full screen, presets...)?
 
 ## Elegy v0.1.0 (NEW: modern concert grand + lush hall, microtonal) — waiting for the user's ears
 `plugins/Elegy/` (instrument, `Prtl` / `Elgy`). **Manual: `plugins/Elegy/MANUAL.md`; research: `plugins/Elegy/README.md`.**
@@ -133,20 +145,7 @@ possible later if the user wants it. UI redesign: user flagged, not started.
 7. Scale = Harmonics of the key on a drum loop, SNAP on, play bass notes. Harmonics of the voice on a rough sound.
 8. LOAD .SCL (e.g. a .scl exported from Seed). Save the FL project, reopen: line, drawn partials, scale come back.
 
-## Sane v0.2.0 (step 1 of the rework) — waiting for the user's ears
-**Download:** Release `build-24` (CI green on Windows incl. all tests): https://github.com/Harmelsson/Partial-VSTs/releases/tag/build-24
-Plan + diagnosis: `docs/SANE_V02_PLAN.md`. User decisions 2026-10-18: Seed-style drag-and-drop modulation; mockup 3 for the
-exciter / EQ / modulation areas before building them; **modulation row goes on the bottom, above the keyboard**.
-**Done in v0.2.0:** LOOP TIME (Keys / Hz / ms / BPM + key track; Delay core up to 2.1 s = echo-like), DIRECT (dry hit) knob,
-output tapped after the loop processing (no raw noise unless DIRECT), every slot IN LOOP or AFTER LOOP, remove (×) + "off"
-in the picker, per-type knob defaults, in-loop freq shift / chorus / ring mod always wet with C = spread (no thin tail),
-loop level calibrated to ~1.0 (saturate / fold bite), velocity = loudness / position = timbre, hover help on every control,
-middle-click = default, INIT button, bigger / darker text. Tests: all pass (`plugins/Sane/tests/SaneTests.cpp`, v0.2 section).
-CPU (Linux): default 12 voices ~28 %; extreme (Partials, 5 slots incl. freq shift + chorus, 12 voices) ~83 % → optimise in v0.3.
-**Mockup 3** (right board on the canvas, `docs/mockups/sane/V3.dc.html`): exciter envelope + lock/random + 3-band tone,
-Dyn EQ slot + output EQ (tab next to HIT), modulation row above the keys (11 sources, editor, link list, white rings on knobs).
-The per-note "velocity → X" bars are gone (replaced by modulation).
-Superseded by v0.3.0 above.
+## Sane v0.2.0 — superseded by v0.3.0 above (plan: `docs/SANE_V02_PLAN.md`, mockups `docs/mockups/sane/`).
 
 ## Seed v0.7.0 (v0.8.0 adds the keyboard strip, see top) — feedback batch 2 (drawn LFOs, modulate everything, locks, window scale)
 Design: `docs/PLAYGROUND.md` ("v0.7.0 changes"); every control: `plugins/Seed/MANUAL.md`. Not yet tested in FL by the
