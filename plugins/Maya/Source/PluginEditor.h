@@ -9,7 +9,7 @@
 #include "Renderer.h"
 #include "VisualState.h"
 
-namespace maya { constexpr const char* kVersion = "0.4.1"; }
+namespace maya { constexpr const char* kVersion = "0.4.2"; }
 
 /// The live picture. Renders on JUCE's GL thread, every screen refresh.
 class VisualView : public juce::Component, private juce::OpenGLRenderer
@@ -24,6 +24,13 @@ public:
     /// is destroyed (detaching only in our own destructor is too late: by then the editor around us is
     /// half gone, and JUCE's GL thread may still be rendering into it -> crash when Maya is removed).
     void shutdownGL();
+    /// Re-creates the GL window (detach + attach): after a screen / scale change it can keep a wrong size.
+    /// The picture's state lives in the processor, so nothing jumps.
+    void reattachGL();
+    /// Message thread: the size (physical pixels) the GL window should have; the GL thread compares it
+    /// with the real one and raises `glWindowWrong` if they disagree for a while (see GLWindowCheck.h).
+    void setExpectedPhysicalSize (int w, int h) { expectedW.store (w); expectedH.store (h); }
+    bool takeGLWindowWrong() { return glWindowWrong.exchange (false); }
 
     float displayed (int target) const { return state.displayed (target); }
     float listenerValue (int l) const { return listenerOut[(size_t) l].load(); }
@@ -39,13 +46,16 @@ private:
     MayaProcessor& proc;
     juce::OpenGLContext context;
     maya::Renderer renderer;
-    maya::VisualState state;
-    maya::Frame frame;
+    maya::VisualState& state;   // the processor's (survives the window)
+    maya::Frame& frame;
     double lastMs = 0.0;
     std::array<std::array<float, maya::kBands>, maya::kListeners> bandStore {};
     std::array<std::atomic<float>, maya::kListeners> listenerOut {};
     std::array<std::atomic<float>, maya::S_Count> sourceOut {};
     std::atomic<float> fpsOut { 0.0f };
+    std::atomic<int> expectedW { 0 }, expectedH { 0 };
+    std::atomic<bool> glWindowWrong { false };
+    int wrongFrames = 0;
     float fpsSmooth = 60.0f;
     juce::CriticalSection errLock;
     juce::String error;
@@ -74,6 +84,10 @@ public:
 private:
     void timerCallback() override;
     void showTab (int index);
+    void setScaleFactor (float) override;
+    /// After a scale / screen change: re-create the GL window and make the host re-fit its window.
+    void scheduleScreenRefresh();
+    void checkScreen();
 
     juce::OwnedArray<juce::Component> pages;     // one per tab
     juce::OwnedArray<juce::Viewport> viewports;
@@ -85,6 +99,9 @@ private:
     bool panelVisible = true, railVisible = true;
     juce::TooltipWindow tooltips { this, 500 };
     juce::ComponentBoundsConstrainer constrainer;
+    std::unique_ptr<juce::NativeScaleFactorNotifier> scaleNotifier;
+    double refreshAt = 0.0;          // ms (Time::getMillisecondCounterHiRes) of a pending screen refresh, 0 = none
+    int glRepairs = 0;               // GL window re-creations because of a wrong size (capped: no endless loop)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MayaEditor)
 };

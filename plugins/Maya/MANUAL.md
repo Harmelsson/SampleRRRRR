@@ -1,4 +1,4 @@
-# Maya — manual (v0.4.1)
+# Maya — manual (v0.4.2)
 
 Maya turns pictures into living light that the music moves. Load an image (a face, a figure, a forest, a
 god), and Maya rebuilds it out of **glowing dots and lines** in 3D space. Untouched, you see the picture's
@@ -106,6 +106,10 @@ result (checkerboard = gone, no dots there) and the main picture updates within 
   backgrounds), *Background colour* = the colour found around the picture's border disappears (a green screen,
   a blue sky, a flat wall). **KEY AMOUNT** = how much counts as background, **KEY SOFT** = how soft its edge is.
 - **INVERT**: negative picture (dark becomes bright, so it gets the dots).
+- **ROTATE 90**: turns the picture exactly a quarter turn clockwise per click (90, 180, 270, back to 0; the angle
+  shows below). **FLIP <>** mirrors it left-right, **FLIP UP/DN** upside down. Use these, not SPIN, when a
+  picture or video comes in sideways or upside down. (Phone photos are turned upright by themselves since
+  v0.4.2: Maya reads the photo's orientation tag.)
 - **RESET**: back to how the slot was loaded.
 
 ### Draw
@@ -126,7 +130,8 @@ result (checkerboard = gone, no dots there) and the main picture updates within 
   **appears out of the dark**.
 - **SIZE ALL**, **MOVE X / Y**, **DISTANCE**: size and place of the layer (DISTANCE left = further away).
 - **TILT** / **TURN**: tilts forward / back and turns left / right, up to 90 degrees.
-- **SPIN**: keeps rotating the layer (speed, direction).
+- **SPIN**: keeps rotating the layer (speed, direction). Where it stopped is kept when the window closes or
+  moves to another screen (since v0.4.2). For an exact upright picture use ADJUST ROTATE / FLIP instead.
 
 ### Motion
 - **FLOW**: the dots drift on a slowly moving liquid current. **LIQUID**: the current's size: left = big slow
@@ -224,6 +229,13 @@ Ear does this job and is much lighter). Old projects (v0.1/v0.2) keep their send
 - Video in time with the track: VID CLOCK Song, record while FL plays from the start.
 - Forest in a mirror behind a still figure: layer 1 = forest, MIRROR 100 %, SEGMENTS 6, FLOW from the bass;
   layer 2 = the figure (PNG cut-out), BLEND Solid, nothing modulated but SIZE from the kick.
+
+## Good to know
+- **Second screen / different display scaling**: when the window moves to a screen with another scale (e.g. laptop
+  125 %, monitor 100 %), Maya re-creates its picture window after a moment so it fits again. If something still
+  looks off, resize the plugin window by its corner once.
+- **Video cost**: each visible video slot rebuilds its dots for every video frame (about 3-10 ms per frame on a
+  laptop core since v0.4.2, whatever the ADJUST settings). Many videos at once: lower DENSITY or QUALITY.
 
 ## Not yet (ideas for next versions)
 Rendering a video file straight out of Maya, a pop-out full-screen window, presets, more image styles (connected

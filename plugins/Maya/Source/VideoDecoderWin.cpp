@@ -20,6 +20,12 @@ namespace maya
 {
 namespace
 {
+// Defined here (same values as mfreadwrite.h / mfapi.h) so the code doesn't depend on the SDK's WINVER
+// switches. An attribute a Windows version doesn't know is simply ignored.
+// MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING (Windows 8+): the newer converter (correct row order,
+// hardware-capable). The old MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING is only the fallback.
+const GUID kAdvancedVideoProcessing = { 0x0f81da2c, 0xb537, 0x4672, { 0xa8, 0xb2, 0xa6, 0x81, 0xb1, 0x73, 0x07, 0xa3 } };
+
 template <typename T> void safeRelease (T*& p) { if (p != nullptr) { p->Release(); p = nullptr; } }
 
 std::wstring widen (const std::string& s)
@@ -62,26 +68,41 @@ bool decodeVideo (const std::string& utf8Path, int maxSide, size_t byteBudget,
     IMFMediaType* cur = nullptr;
     auto cleanup = [&] { safeRelease (cur); safeRelease (want); safeRelease (reader); safeRelease (attr); };
 
-    HRESULT hr = MFCreateAttributes (&attr, 1);
-    if (SUCCEEDED (hr)) hr = attr->SetUINT32 (MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE); // lets the reader convert to RGB32
-    if (SUCCEEDED (hr)) hr = MFCreateSourceReaderFromURL (widen (utf8Path).c_str(), attr, &reader);
-    if (FAILED (hr)) { out.error = "can't open this file (format / codec not supported by Windows)"; cleanup(); return false; }
+    // Open with the advanced converter first; if that can't give RGB32, reopen with the old one.
+    HRESULT hr = E_FAIL;
+    for (int attempt = 0; attempt < 2 && FAILED (hr); ++attempt)
+    {
+        cleanup();
+        hr = MFCreateAttributes (&attr, 1);
+        if (SUCCEEDED (hr)) hr = attr->SetUINT32 (attempt == 0 ? kAdvancedVideoProcessing : MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
+        if (SUCCEEDED (hr)) hr = MFCreateSourceReaderFromURL (widen (utf8Path).c_str(), attr, &reader);
+        if (FAILED (hr)) { if (attempt == 0) continue; out.error = "can't open this file (format / codec not supported by Windows)"; cleanup(); return false; }
 
-    reader->SetStreamSelection ((DWORD) MF_SOURCE_READER_ALL_STREAMS, FALSE);
-    reader->SetStreamSelection ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
-    hr = MFCreateMediaType (&want);
-    if (SUCCEEDED (hr)) hr = want->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Video);
-    if (SUCCEEDED (hr)) hr = want->SetGUID (MF_MT_SUBTYPE, MFVideoFormat_RGB32);
-    if (SUCCEEDED (hr)) hr = reader->SetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, want);
+        reader->SetStreamSelection ((DWORD) MF_SOURCE_READER_ALL_STREAMS, FALSE);
+        reader->SetStreamSelection ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, TRUE);
+        hr = MFCreateMediaType (&want);
+        if (SUCCEEDED (hr)) hr = want->SetGUID (MF_MT_MAJOR_TYPE, MFMediaType_Video);
+        if (SUCCEEDED (hr)) hr = want->SetGUID (MF_MT_SUBTYPE, MFVideoFormat_RGB32);
+        if (SUCCEEDED (hr)) hr = reader->SetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, nullptr, want);
+    }
     if (FAILED (hr)) { out.error = "no video stream Windows can decode"; cleanup(); return false; }
 
     UINT32 w = 0, h = 0, num = 0, den = 0;
+    LONG typeStride = 0;   // the output type's row stride: NEGATIVE = rows stored bottom-up (old converter)
     auto readType = [&]
     {
         safeRelease (cur);
         if (FAILED (reader->GetCurrentMediaType ((DWORD) MF_SOURCE_READER_FIRST_VIDEO_STREAM, &cur))) return false;
         if (FAILED (MFGetAttributeSize (cur, MF_MT_FRAME_SIZE, &w, &h)) || w == 0 || h == 0) return false;
         if (FAILED (MFGetAttributeRatio (cur, MF_MT_FRAME_RATE, &num, &den)) || den == 0) { num = 30; den = 1; }
+        UINT32 st = 0;
+        if (SUCCEEDED (cur->GetUINT32 (MF_MT_DEFAULT_STRIDE, &st)))
+            typeStride = (LONG) (INT32) st;   // stored as UINT32, meant as signed
+        else
+        {
+            typeStride = (LONG) (w * 4);
+            MFGetStrideForBitmapInfoHeader (MFVideoFormat_RGB32.Data1, w, &typeStride);
+        }
         return true;
     };
     if (! readType()) { out.error = "can't read the video size"; cleanup(); return false; }
@@ -142,8 +163,10 @@ bool decodeVideo (const std::string& utf8Path, int maxSide, size_t byteBudget,
                 }
                 else if (SUCCEEDED (buf->Lock (&data, &maxLen, &curLen)))
                 {
-                    LONG stride = (LONG) (w * 4);
-                    MFGetStrideForBitmapInfoHeader (MFVideoFormat_RGB32.Data1, w, &stride);
+                    // A plain buffer has no pitch of its own: the media type's stride says which way the rows
+                    // go (until v0.4.1 this assumed top-down, and the old converter's bottom-up frames came out
+                    // upside down).
+                    const LONG stride = typeStride != 0 ? typeStride : (LONG) (w * 4);
                     const BYTE* first = stride < 0 ? data + (size_t) (-stride) * (h - 1) : data;
                     if (curLen >= (DWORD) (std::abs (stride) * (LONG) h))
                     {

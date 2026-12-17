@@ -9,11 +9,12 @@
 //     colour, how "edgy" its spot is, and a random number (used for dissolve / explode / stagger).
 //
 // The dots are stored in a special order so that two things hold for ANY image:
-//   1. dot i of image A and dot i of image B have the same brightness RANK -> when the IMAGE knob
-//      morphs A -> B, dark dots fly to dark places and bright dots to bright places;
+//   1. dot i of image A and dot i of image B sit at the same place along a Hilbert curve through the
+//      picture -> when the IMAGE knob morphs A -> B, every dot travels a short way (v0.4; until v0.3
+//      this was the brightness rank, which flew dots across the whole picture);
 //   2. any first-M prefix is an even spread of all ranks -> DENSITY just draws fewer dots (glDrawArrays
 //      0..M) and the image stays whole, only sparser.
-// (Sort by brightness, then store sorted dot s at index bitReverse(s).)
+// (Sort along the curve, then store sorted dot s at index bitReverse(s).)
 #include <juce_graphics/juce_graphics.h>
 #include <cstdint>
 #include <memory>
@@ -71,8 +72,12 @@ struct Adjust
     float rough = 0.5f;        // how irregular torn / smoke / dust borders are (0..1)
     float edges = 1.0f;        // dots on contours vs on bright areas: 0 = only brightness, 2 = mostly contours
     bool invert = false;
+    int rotate = 0;            // ROTATE: quarter turns clockwise (0..3), exact, applied before everything else (v0.4.2)
+    bool flipH = false, flipV = false;   // FLIP: mirror left-right / upside down
 
     bool isDefault() const;
+    /// True if only ROTATE / FLIP (or nothing) differ from the defaults: the pixel pass can be skipped.
+    bool toneIsDefault() const;
     void toXml (juce::XmlElement&) const;
     static Adjust fromXml (const juce::XmlElement&);
 };
@@ -81,6 +86,16 @@ juce::StringArray borderChoices(); // Oval, Soft square, Circle, Torn, Smoke, Du
 
 /// BORDER mask at (u, v) (-1..1 across the picture; px, py = pixel, for the dust grains): 1 = kept, 0 = gone.
 float borderMask (float u, float v, float aspect, const Adjust&, int px, int py);
+
+/// Turns / mirrors pixels (`channels` bytes each) exactly: quarter turns clockwise, then mirror. w / h swap on
+/// odd turns. Used for ROTATE / FLIP and for a video's or photo's own orientation tag.
+void orientPixels (std::vector<uint8_t>& px, int& width, int& height, int channels, int quarterTurns, bool flipH, bool flipV);
+
+/// EXIF orientation of a JPEG file (1 = as stored .. 8), or 1 if there is none. Phones store photos
+/// sideways / upside down and only set this tag; JUCE's loader ignores it.
+int jpegExifOrientation (const void* data, size_t size);
+/// The juce::Image turned the way an EXIF orientation says (1..8).
+juce::Image applyExifOrientation (const juce::Image&, int orientation);
 
 /// Applies the conversion settings to RGBA pixels in place.
 void applyAdjust (std::vector<uint8_t>& rgba, int width, int height, const Adjust&);

@@ -12,6 +12,7 @@
 #include "Media.h"
 #include "MayaParams.h"
 #include "Renderer.h"
+#include "VisualState.h"
 
 class MayaProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -44,6 +45,12 @@ public:
 
     // ---- Images and videos (3 layers x 4 slots, with their conversion settings) ----
     maya::MediaBank media;
+    /// The picture's running state (time, SPIN angles, orbit, video clocks, listener levels, smoothed knobs).
+    /// Kept here, not in the window, so closing / reopening the window or FL re-creating it (moving it to
+    /// another screen) continues where it was: until v0.4.1 a SPIN-turned picture jumped back to 0 degrees.
+    /// Only the window's render thread uses them (one window at a time).
+    maya::VisualState visual;
+    maya::Frame visualFrame;
     maya::ImagePtr getImage (int layer, int slot) const { return media.info (layer, slot).processed; }
     maya::ImageSet getImages() const { return media.images(); }
     int imagesVersion() const { return media.version(); }
