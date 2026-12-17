@@ -51,6 +51,8 @@ static const ContDef kLayer[L_Count] = {
     { "color",    "COLOUR",   0.0f, 1.0f,  0.5f,  -1.f, "0 = the image's own colours, 1 = fully painted with the MOOD colours (by brightness)." },
     { "hue",      "HUE",     -1.0f, 1.0f,  0.0f,  -2.f, "Shifts all colours around the colour wheel." },
     { "light",    "LIGHT",    0.0f, 2.0f,  1.0f,  1.0f, "Brightness of the whole layer. 0 = layer off (costs nothing)." },
+    // ---- added in v0.2.0 (append only) ----
+    { "vspeed",   "VID SPEED",-2.0f, 2.0f,  1.0f,  -2.f, "Playback speed of the layer's videos: 1 = normal, 0 = frozen frame, negative = backwards." },
 };
 
 const ContDef& globalDef (int i) { return kGlobal[i]; }
@@ -98,6 +100,28 @@ juce::StringArray moodChoices()
 }
 juce::StringArray qualityChoices() { return { "Full", "3/4", "1/2" }; }
 juce::StringArray sendChoices() { return { "Off", "A", "B", "C", "D" }; }
+juce::StringArray clockChoices() { return { "Free", "Song" }; }
+
+int targetIndex (int layer, int i)
+{
+    if (i < L_CountV1)
+        return (int) G_Count + layer * (int) L_CountV1 + i;
+    constexpr int extra = (int) L_Count - (int) L_CountV1;
+    return (int) G_Count + kLayers * (int) L_CountV1 + layer * extra + (i - (int) L_CountV1);
+}
+
+bool decodeTarget (int t, int& layer, int& param)
+{
+    layer = -1;
+    if (t < G_Count) { param = t; return false; }
+    t -= G_Count;
+    if (t < kLayers * L_CountV1) { layer = t / L_CountV1; param = t % L_CountV1; return true; }
+    t -= kLayers * L_CountV1;
+    constexpr int extra = (int) L_Count - (int) L_CountV1;
+    layer = t / extra;
+    param = L_CountV1 + t % extra;
+    return true;
+}
 juce::StringArray inputChoices() { return { "This track", "Sidechain", "Send A", "Send B", "Send C", "Send D" }; }
 juce::StringArray listenerModeChoices() { return { "Level", "Hits" }; }
 juce::StringArray sourceChoices()
@@ -113,18 +137,18 @@ static juce::String capitalised (const char* label)
 
 juce::String targetName (int t)
 {
-    if (t < G_Count)
-        return "Look: " + capitalised (kGlobal[t].label);
-    t -= G_Count;
-    return "Layer " + juce::String (t / L_Count + 1) + ": " + capitalised (kLayer[t % L_Count].label);
+    int l, i;
+    if (! decodeTarget (t, l, i))
+        return "Look: " + capitalised (kGlobal[i].label);
+    return "Layer " + juce::String (l + 1) + ": " + capitalised (kLayer[i].label);
 }
 
 juce::String targetParamId (int t)
 {
-    if (t < G_Count)
-        return globalId (t);
-    t -= G_Count;
-    return layerId (t / L_Count, t % L_Count);
+    int l, i;
+    if (! decodeTarget (t, l, i))
+        return globalId (i);
+    return layerId (l, i);
 }
 
 juce::StringArray targetChoices()
@@ -199,6 +223,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
             addFloat (layerId (l, i), pre + capitalised (kLayer[i].label), rangeFor (kLayer[i]), layerDefault (l, i));
         addChoice (layerChoiceId (l, "segments"), pre + "Segments", segmentChoices(), 2);
         addChoice (layerChoiceId (l, "blend"), pre + "Blend", blendChoices(), 0);
+        addChoice (layerChoiceId (l, "vclock"), pre + "Video clock", clockChoices(), 0);
     }
 
     // Listeners: defaults = kick, bass, mids, hats.
@@ -222,16 +247,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 
     // Modulation slots: a starting routing so the picture moves with the music out of the box.
     struct Init { int src; int target; float amt; };
-    const int L2 = G_Count + 1 * L_Count, L1 = G_Count;
+    auto L1 = [] (int i) { return targetIndex (0, i); };
+    auto L2 = [] (int i) { return targetIndex (1, i); };
     const Init init[kSlots] = {
-        { S_L1, L2 + L_explode, 0.10f },
+        { S_L1, L2 (L_explode), 0.10f },
         { S_L1, G_flash, 0.12f },
-        { S_L2, L1 + L_flow, 0.45f },
-        { S_L3, L2 + L_swirl, 0.15f },
-        { S_L4, L2 + L_glitch, 0.30f },
+        { S_L2, L1 (L_flow), 0.45f },
+        { S_L3, L2 (L_swirl), 0.15f },
+        { S_L4, L2 (L_glitch), 0.30f },
         { S_L4, G_chroma, 0.30f },
-        { S_L1, L2 + L_size, 0.10f },
-        { S_Wave, L1 + L_hue, 0.15f },
+        { S_L1, L2 (L_size), 0.10f },
+        { S_Wave, L1 (L_hue), 0.15f },
         { S_Off, -1, 0.0f }, { S_Off, -1, 0.0f }, { S_Off, -1, 0.0f }, { S_Off, -1, 0.0f },
     };
     for (int s = 0; s < kSlots; ++s)

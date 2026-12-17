@@ -1,6 +1,5 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
-#include <mutex>
 
 MayaProcessor::MayaProcessor()
     : AudioProcessor (BusesProperties()
@@ -69,6 +68,10 @@ void MayaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         slot.stampMs.store (now);
     }
     lastProcessMs.store (now);
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto secs = pos->getTimeInSeconds())
+                songPos.store (*secs);
 
     // Output = input. Only extra channels are cleared, and non-finite samples become silence.
     const int outCh = getMainBusNumOutputChannels();
@@ -107,78 +110,28 @@ void MayaProcessor::readBands (std::array<std::array<float, maya::kBands>, 6>& s
     }
 }
 
-// ---- Images ---------------------------------------------------------------------------------------
-maya::ImagePtr MayaProcessor::builtin (int index)
-{
-    static std::mutex m;
-    static std::array<maya::ImagePtr, 8> cache;
-    const std::lock_guard<std::mutex> lock (m);
-    index = juce::jlimit (0, maya::builtinNames().size() - 1, index);
-    if (cache[(size_t) index] == nullptr)
-        cache[(size_t) index] = maya::makeBuiltin (index);
-    return cache[(size_t) index];
-}
-
+// ---- Images -----------------------------------------------------------------------------------------
 void MayaProcessor::loadDefaultImages()
 {
     // Back: Nebula. Middle: Light being -> Mandala -> Eye -> (empty = scatter). Front: Tunnel (LIGHT 0).
-    const juce::ScopedLock sl (imageLock);
-    for (auto& l : images) for (auto& s : l) s = nullptr;
-    images[0][0] = builtin (3);
-    images[1][0] = builtin (2);
-    images[1][1] = builtin (0);
-    images[1][2] = builtin (1);
-    images[2][0] = builtin (4);
-    ++imageVersion;
-}
-
-void MayaProcessor::setImage (int layer, int slot, maya::ImagePtr img)
-{
-    const juce::ScopedLock sl (imageLock);
-    images[(size_t) layer][(size_t) slot] = std::move (img);
-    ++imageVersion;
-}
-
-maya::ImagePtr MayaProcessor::getImage (int layer, int slot) const
-{
-    const juce::ScopedLock sl (imageLock);
-    return images[(size_t) layer][(size_t) slot];
-}
-
-maya::ImageSet MayaProcessor::getImages() const
-{
-    maya::ImageSet s;
-    const juce::ScopedLock sl (imageLock);
-    s.slots = images;
-    return s;
+    for (int l = 0; l < maya::kLayers; ++l)
+        for (int s = 0; s < maya::kImages; ++s)
+            media.clear (l, s);
+    media.setStill (0, 0, maya::cachedBuiltin (3));
+    media.setStill (1, 0, maya::cachedBuiltin (2));
+    media.setStill (1, 1, maya::cachedBuiltin (0));
+    media.setStill (1, 2, maya::cachedBuiltin (1));
+    media.setStill (2, 0, maya::cachedBuiltin (4));
 }
 
 // ---- State ----------------------------------------------------------------------------------------
-// Parameters as usual, plus <IMAGES>: per slot either a built-in index or the (downscaled) picture
-// itself as base64, so an FL project opens with its images even if the original files are gone.
+// Parameters as usual, plus <IMAGES> (see MediaBank::writeState): pictures travel inside the project,
+// videos by file path, each with its ADJUST settings.
 void MayaProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
     auto state = apvts.copyState();
     auto xml = state.createXml();
-    auto* imgs = xml->createNewChildElement ("IMAGES");
-    const auto set = getImages();
-    for (int l = 0; l < maya::kLayers; ++l)
-        for (int s = 0; s < maya::kImages; ++s)
-        {
-            const auto& img = set.slots[(size_t) l][(size_t) s];
-            auto* e = imgs->createNewChildElement ("IMG");
-            e->setAttribute ("layer", l);
-            e->setAttribute ("slot", s);
-            if (img == nullptr)
-                e->setAttribute ("empty", 1);
-            else if (img->builtin >= 0)
-                e->setAttribute ("builtin", img->builtin);
-            else
-            {
-                e->setAttribute ("name", img->name);
-                e->setAttribute ("data", img->encoded.toBase64Encoding());
-            }
-        }
+    media.writeState (*xml->createNewChildElement ("IMAGES"));
     copyXmlToBinary (*xml, destData);
 }
 
@@ -195,24 +148,8 @@ void MayaProcessor::setStateInformation (const void* data, int sizeInBytes)
     }
     if (xml->hasTagName (apvts.state.getType()))
         apvts.replaceState (juce::ValueTree::fromXml (*xml));
-    if (imgs == nullptr)
-        return;
-    for (auto* e : imgs->getChildIterator())
-    {
-        const int l = e->getIntAttribute ("layer", -1), s = e->getIntAttribute ("slot", -1);
-        if (l < 0 || l >= maya::kLayers || s < 0 || s >= maya::kImages)
-            continue;
-        maya::ImagePtr img;
-        if (e->hasAttribute ("builtin"))
-            img = builtin (e->getIntAttribute ("builtin"));
-        else if (e->hasAttribute ("data"))
-        {
-            juce::MemoryBlock mb;
-            if (mb.fromBase64Encoding (e->getStringAttribute ("data")))
-                img = maya::loadEncoded (mb, e->getStringAttribute ("name"));
-        }
-        setImage (l, s, img);
-    }
+    if (imgs != nullptr)
+        media.readState (*imgs);
 }
 
 juce::AudioProcessorEditor* MayaProcessor::createEditor() { return new MayaEditor (*this); }

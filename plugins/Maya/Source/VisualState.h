@@ -25,6 +25,8 @@ struct Frame
     double time = 0.0;
     float flowPhase[kLayers] {};
     float spinAngle[kLayers] {};
+    double videoTime[kLayers] {};   // seconds into the layer's videos
+    int visibleMask[kLayers] {};    // which of the layer's 4 slots are on screen (bits)
     float orbitAngle = 0.0f, wavePhase = 0.0f, glitchSeed = 0.0f, shakeX = 0.0f, shakeY = 0.0f;
     float dt = 0.0f;
     uint32_t frameIndex = 0;
@@ -51,6 +53,7 @@ public:
         {
             segments[(size_t) l] = apvts.getRawParameterValue (layerChoiceId (l, "segments"));
             blend[(size_t) l] = apvts.getRawParameterValue (layerChoiceId (l, "blend"));
+            vclock[(size_t) l] = apvts.getRawParameterValue (layerChoiceId (l, "vclock"));
         }
         moodA = apvts.getRawParameterValue ("G_moodA");
         moodB = apvts.getRawParameterValue ("G_moodB");
@@ -75,8 +78,8 @@ public:
         bound = true;
     }
 
-    /// Advances by `dt` seconds and fills `f`.
-    void update (float dt, const ListenerInputs& in, Frame& f)
+    /// Advances by `dt` seconds and fills `f`. `songSeconds` = the host's song position (video clock "Song").
+    void update (float dt, const ListenerInputs& in, Frame& f, double songSeconds = 0.0)
     {
         jassert (bound);
         dt = std::clamp (dt, 0.0f, 0.25f);
@@ -127,17 +130,19 @@ public:
             auto& tg = targets[(size_t) i];
             const float base = tg.param->convertTo0to1 (tg.raw->load());
             const float goal = std::clamp (base + mod[(size_t) i], 0.0f, 1.0f);
-            const bool isImage = i >= G_Count && (i - G_Count) % L_Count == L_image;
+            int tl, ti;
+            const bool isLayer = decodeTarget (i, tl, ti);
+            const bool isImage = isLayer && ti == L_image;
             if (first)
                 tg.smoothed = goal;
             else
                 tg.smoothed += (goal - tg.smoothed) * (isImage ? aSlow : aFast);
             const float plain = tg.param->convertFrom0to1 (tg.smoothed);
             display[(size_t) i].store (tg.smoothed, std::memory_order_relaxed);
-            if (i < G_Count)
-                f.g[i] = plain;
+            if (! isLayer)
+                f.g[ti] = plain;
             else
-                f.l[(i - G_Count) / L_Count][(i - G_Count) % L_Count] = plain;
+                f.l[tl][ti] = plain;
         }
         first = false;
 
@@ -160,6 +165,25 @@ public:
             f.flowPhase[l] = std::fmod (f.flowPhase[l] + sdt * 0.35f, 1000.0f);
             f.spinAngle[l] = std::fmod (f.spinAngle[l] + sdt * f.l[l][L_spin] * twoPi / 6.0f, twoPi);
         }
+        // Videos: Free = own clock at VID SPEED (not SPEED: playback is not "motion"), Song = FL's position.
+        for (int l = 0; l < kLayers; ++l)
+        {
+            const float vs = f.l[l][L_vspeed];
+            if ((int) vclock[(size_t) l]->load() == 1)
+                f.videoTime[l] = songSeconds * vs;
+            else
+                f.videoTime[l] = std::fmod (f.videoTime[l] + (double) dt * vs, 86400.0);
+            const float img = std::clamp (f.l[l][L_image], 0.0f, (float) kImages - 1.0f);
+            const int ia = std::min ((int) img, kImages - 2);
+            const float frac = img - (float) ia;
+            int mask = 0;
+            if (f.l[l][L_light] > 0.001f)
+            {
+                if (frac < 0.999f) mask |= 1 << ia;
+                if (frac > 0.001f) mask |= 1 << (ia + 1);
+            }
+            f.visibleMask[l] = mask;
+        }
         f.orbitAngle = std::fmod (f.orbitAngle + sdt * f.g[G_orbit] * twoPi / 12.0f, twoPi);
         f.wavePhase = std::fmod (f.wavePhase + sdt * 4.0f, 1000.0f);
         f.glitchSeed = (float) std::floor (f.time * 11.0);
@@ -178,7 +202,7 @@ private:
     struct Slot { std::atomic<float>* src, * dst, * amt; };
     std::array<Target, kNumTargets> targets {};
     std::array<std::atomic<float>, kNumTargets> display {};
-    std::array<std::atomic<float>*, kLayers> segments {}, blend {};
+    std::array<std::atomic<float>*, kLayers> segments {}, blend {}, vclock {};
     std::atomic<float>* moodA = nullptr, * moodB = nullptr, * quality = nullptr;
     std::array<LP, kListeners> lp {};
     std::array<Slot, kSlots> slots {};

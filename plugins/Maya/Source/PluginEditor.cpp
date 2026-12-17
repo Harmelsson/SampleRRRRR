@@ -238,64 +238,81 @@ private:
     juce::OwnedArray<juce::Component> owned;
 };
 
-// ---- One image slot of a layer: thumbnail, click = menu, drop a file = load. ----------------------
+// ---- One image slot of a layer: thumbnail, click = select (menu on a second click), drop a file = load.
+const char* kImageExt = "png;jpg;jpeg;gif;bmp";
+const char* kVideoExt = "mp4;mov;m4v;wmv;avi;mkv;webm;mpg;mpeg";
+
+class ImageStrip;
+
 class ImageSlot : public juce::Component, public juce::FileDragAndDropTarget, public juce::SettableTooltipClient
 {
 public:
-    ImageSlot (MayaEditor& e, int l, int s) : ed (e), layer (l), slot (s)
-    {
-        setTooltip ("Image " + juce::String (s + 1) + ": click to load a picture (png / jpg / gif) or pick a built-in one; "
-                    "or drag an image file here. Transparent PNG cut-outs work best for figures.");
-        imageParam = e.proc.apvts.getRawParameterValue (layerId (l, L_image));
-    }
+    ImageSlot (MayaEditor& e, ImageStrip& st, int l, int s);
 
     void paint (juce::Graphics& g) override
     {
         auto b = getLocalBounds().toFloat().reduced (3.0f);
         g.setColour (juce::Colours::black);
         g.fillRect (b);
-        const auto img = ed.proc.getImage (layer, slot);
+        const auto info = ed.proc.media.info (layer, slot);
         auto pic = b.reduced (2.0f).withTrimmedBottom (14.0f);
-        if (img != nullptr && img->thumbnail.isValid())
-            g.drawImage (img->thumbnail, pic, juce::RectanglePlacement::centred);
-        else
+        if (info.processed != nullptr && info.processed->thumbnail.isValid())
+            g.drawImage (info.processed->thumbnail, pic, juce::RectanglePlacement::centred);
+        g.setFont (theme::sans (11.0f));
+        if (info.decoding)
         {
             g.setColour (theme::dim());
-            g.setFont (theme::sans (11.0f));
+            g.drawText ("decoding...", pic.withTrimmedBottom (14.0f), juce::Justification::centred);
+            auto bar = pic.removeFromBottom (6.0f).reduced (6.0f, 0.0f);
+            g.setColour (theme::frame());
+            g.fillRect (bar);
+            g.setColour (kAccent);
+            g.fillRect (bar.withWidth (bar.getWidth() * juce::jlimit (0.0f, 1.0f, info.progress)));
+        }
+        else if (info.error.isNotEmpty())
+        {
+            g.setColour (kAccent);
+            g.drawFittedText (info.error, pic.toNearestInt().reduced (4), juce::Justification::centred, 3);
+        }
+        else if (info.kind == SlotInfo::Empty)
+        {
+            g.setColour (theme::dim());
             g.drawText ("empty", pic, juce::Justification::centred);
         }
-        // How much this slot is showing right now (IMAGE knob position).
+        if (info.kind == SlotInfo::Video)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.6f));
+            g.fillRect (pic.getX(), pic.getY(), 34.0f, 13.0f);
+            g.setColour (theme::text());
+            g.setFont (theme::sans (9.5f, true));
+            g.drawText ("VIDEO", juce::Rectangle<float> (pic.getX(), pic.getY(), 34.0f, 13.0f), juce::Justification::centred);
+        }
+        if (! info.adjust.isDefault())
+        {
+            g.setColour (kAccent);
+            g.fillEllipse (pic.getRight() - 8.0f, pic.getY() + 3.0f, 5.0f, 5.0f);
+        }
+        // How much this slot is showing right now (IMAGE knob position), and the selection (ADJUST).
         const float v = imageParam->load();
         const float weight = std::max (0.0f, 1.0f - std::abs (v - (float) slot));
         g.setColour (weight > 0.0f ? kAccent.withAlpha (0.35f + 0.65f * weight) : theme::frame());
         g.drawRect (b, weight > 0.0f ? 2.0f : 1.0f);
-        g.setColour (dragOver ? kAccent : theme::dim());
+        if (isSelected())
+        {
+            g.setColour (theme::text());
+            g.drawRect (b.reduced (-2.0f).withTrimmedBottom (-1.0f), 1.0f);
+        }
+        g.setColour (dragOver ? kAccent : isSelected() ? theme::text() : theme::dim());
         g.setFont (theme::sans (10.0f));
-        g.drawText (juce::String (slot + 1) + "  " + (img != nullptr ? img->name : juce::String()),
-                    b.removeFromBottom (14.0f).reduced (3.0f, 0.0f), juce::Justification::centredLeft, true);
+        g.drawText (juce::String (slot + 1) + "  " + info.name, b.removeFromBottom (14.0f).reduced (3.0f, 0.0f),
+                    juce::Justification::centredLeft, true);
     }
 
-    void mouseUp (const juce::MouseEvent&) override
-    {
-        juce::PopupMenu m, builtins;
-        m.addItem (1, "Load image file...");
-        const auto names = builtinNames();
-        for (int i = 0; i < names.size(); ++i)
-            builtins.addItem (100 + i, names[i]);
-        m.addSubMenu ("Built-in", builtins);
-        m.addSeparator();
-        m.addItem (2, "Empty (dots scatter into nothing)");
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
-        {
-            if (r == 1) choose();
-            else if (r == 2) ed.proc.setImage (layer, slot, nullptr);
-            else if (r >= 100) ed.proc.setImage (layer, slot, MayaProcessor::builtin (r - 100));
-        });
-    }
+    void mouseUp (const juce::MouseEvent& e) override;
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override
     {
-        return files.size() > 0 && juce::File (files[0]).hasFileExtension ("png;jpg;jpeg;gif;bmp");
+        return files.size() > 0 && (juce::File (files[0]).hasFileExtension (kImageExt) || juce::File (files[0]).hasFileExtension (kVideoExt));
     }
     void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
     void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
@@ -306,33 +323,267 @@ public:
     }
 
 private:
-    void choose()
+    bool isSelected() const;
+    void showMenu()
     {
-        chooser = std::make_unique<juce::FileChooser> ("Pick an image", juce::File(), "*.png;*.jpg;*.jpeg;*.gif;*.bmp");
+        juce::PopupMenu m, builtins;
+        m.addItem (1, "Load image file...");
+        m.addItem (3, "Load video file...");
+        const auto names = builtinNames();
+        for (int i = 0; i < names.size(); ++i)
+            builtins.addItem (100 + i, names[i]);
+        m.addSubMenu ("Built-in", builtins);
+        m.addSeparator();
+        m.addItem (2, "Empty (dots scatter into nothing)");
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int r)
+        {
+            if (r == 1) choose (false);
+            else if (r == 3) choose (true);
+            else if (r == 2) ed.proc.media.clear (layer, slot);
+            else if (r >= 100) ed.proc.media.setStill (layer, slot, cachedBuiltin (r - 100));
+        });
+    }
+    void choose (bool video)
+    {
+        const juce::String ext = video ? kVideoExt : kImageExt;
+        chooser = std::make_unique<juce::FileChooser> (video ? "Pick a video" : "Pick an image", juce::File(), "*." + ext.replace (";", ";*."));
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                               [this] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) load (fc.getResult()); });
     }
     void load (const juce::File& f)
     {
-        if (auto img = loadImageFile (f))
-            ed.proc.setImage (layer, slot, img);
+        if (f.hasFileExtension (kVideoExt))
+            ed.proc.media.loadVideo (layer, slot, f);
+        else if (auto img = stillFromFile (f))
+            ed.proc.media.setStill (layer, slot, img);
         repaint();
     }
 
     MayaEditor& ed;
+    ImageStrip& strip;
     int layer, slot;
     std::atomic<float>* imageParam;
     bool dragOver = false;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
-class ImageStrip : public juce::Component, public juce::SettableTooltipClient
+// ---- ADJUST: the selected slot's conversion settings (not host parameters: they belong to the picture).
+class AdjustKnob : public juce::Component
 {
 public:
-    ImageStrip (MayaEditor& e, int layer)
+    AdjustKnob (const juce::String& caption, const juce::String& tip, double lo, double hi, double def, std::function<juce::String (double)> fmt)
+        : label (caption), format (std::move (fmt))
+    {
+        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        slider.setRange (lo, hi, 0.0);
+        slider.setDoubleClickReturnValue (true, def);
+        slider.setTooltip (tip);
+        slider.setMouseDragSensitivity (180);
+        if (lo < 0.0 && hi > 0.0) slider.getProperties().set ("bipolar", true);
+        addAndMakeVisible (slider);
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds();
+        b.removeFromBottom (28);
+        const int side = std::min (b.getWidth(), b.getHeight());
+        slider.setBounds (b.withSizeKeepingCentre (side, side));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto text = getLocalBounds().removeFromBottom (28);
+        g.setColour (theme::text());
+        g.setFont (theme::sans (10.5f).withExtraKerningFactor (0.1f));
+        g.drawText (label, text.removeFromTop (13), juce::Justification::centred);
+        g.setColour (theme::dim());
+        g.setFont (theme::mono (10.5f));
+        g.drawText (format (slider.getValue()), text, juce::Justification::centred);
+    }
+    juce::Slider slider;
+
+private:
+    juce::String label;
+    std::function<juce::String (double)> format;
+};
+
+class AdjustPanel : public juce::Component
+{
+public:
+    AdjustPanel (MayaEditor& e, int l) : ed (e), layer (l)
+    {
+        auto pct = [] (double v) { return juce::String (juce::roundToInt (v * 100.0)) + " %"; };
+        auto num = [] (double v) { return juce::String (v, 2); };
+        auto stops = [] (double v) { return (v > 0 ? "+" : "") + juce::String (v, 1) + " st"; };
+        add (exposure = new AdjustKnob ("EXPOSURE", "Brightness before the dots are placed (stops). Brighter = more dots, higher relief.", -3, 3, 0, stops));
+        add (contrast = new AdjustKnob ("CONTRAST", "Contrast around mid grey: up = darks darker, brights brighter.", 0, 3, 1, num));
+        add (black = new AdjustKnob ("BLACK", "Everything this dark or darker becomes black (few dots, no relief). Up = a dark background disappears.", 0, 1, 0, pct));
+        add (white = new AdjustKnob ("WHITE", "Everything this bright or brighter becomes full white.", 0, 1, 1, pct));
+        add (mid = new AdjustKnob ("MIDTONES", "Brighter (right) or darker (left) middle tones.", -1, 1, 0, pct));
+        add (saturation = new AdjustKnob ("SATURATION", "Colour strength (0 = grey).", 0, 2, 1, pct));
+        add (edges = new AdjustKnob ("CONTOURS", "Where the dots go: left = only by brightness (filled shapes), right = mostly on edges (line drawing).", 0, 2, 1, pct));
+        add (fade = new AdjustKnob ("EDGE FADE", "Fades the picture's border to nothing: keeps a centred subject, hides the frame.", 0, 1, 0, pct));
+        keyBox.addItemList (keyChoices(), 1);
+        keyBox.setTooltip ("Background removal: Dark = dark parts vanish, Light = bright parts vanish, "
+                           "Background colour = everything like the colour along the picture's border vanishes (green screen, white wall, sky).");
+        addAndMakeVisible (keyBox);
+        add (keyAmount = new AdjustKnob ("KEY AMOUNT", "How much counts as background (KEY must be on).", 0, 1, 0.25, pct));
+        add (keySoft = new AdjustKnob ("KEY SOFT", "Soft or hard edge between kept and removed parts.", 0, 1, 0.15, pct));
+        invert.setButtonText ("INVERT");
+        invert.setClickingTogglesState (true);
+        invert.setTooltip ("Negative: dark becomes bright (dots move to the dark parts).");
+        addAndMakeVisible (invert);
+        reset.setButtonText ("RESET");
+        reset.setTooltip ("All conversion settings of this picture back to default.");
+        addAndMakeVisible (reset);
+        for (auto* k : knobs)
+            k->slider.onValueChange = [this] { push(); };
+        keyBox.onChange = [this] { push(); };
+        invert.onClick = [this] { push(); };
+        reset.onClick = [this] { ed.proc.media.setAdjust (layer, selected, {}); pull(); };
+    }
+
+    void select (int slot) { selected = slot; pull(); }
+    int selectedSlot() const { return selected; }
+
+    /// Called ~30x / s: follows changes from elsewhere (loading a project) and refreshes the preview.
+    void refresh()
+    {
+        const int v = ed.proc.media.version();
+        if (v != seenVersion) { seenVersion = v; pull(); }
+    }
+
+    void resized() override
+    {
+        auto b = getLocalBounds();
+        b.removeFromTop (18);
+        preview = b.removeFromTop (116).reduced (6, 2);
+        const int cw = b.getWidth() / 4, ch = 82;
+        auto cell = [&] (int idx) { return juce::Rectangle<int> (b.getX() + (idx % 4) * cw, b.getY() + (idx / 4) * ch, cw, ch); };
+        int idx = 0;
+        for (auto* k : { exposure, contrast, black, white, mid, saturation, edges, fade })
+            k->setBounds (cell (idx++));
+        auto kc = cell (idx++).reduced (3, 0);
+        keyBox.setBounds (kc.withTrimmedBottom (16).removeFromBottom (24));
+        keyAmount->setBounds (cell (idx++));
+        keySoft->setBounds (cell (idx++));
+        auto last = cell (idx++).reduced (6, 10);
+        invert.setBounds (last.removeFromTop (last.getHeight() / 2).reduced (0, 3));
+        reset.setBounds (last.reduced (0, 3));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto info = ed.proc.media.info (layer, selected);
+        g.setColour (theme::text());
+        g.setFont (theme::sans (11.5f).withExtraKerningFactor (0.22f));
+        g.drawText ("ADJUST IMAGE " + juce::String (selected + 1), getLocalBounds().removeFromTop (18).reduced (6, 0), juce::Justification::centredLeft);
+        g.setColour (theme::dim());
+        g.setFont (theme::sans (11.0f));
+        juce::String what;
+        if (info.kind == SlotInfo::Video)
+            what = "video  " + juce::String (info.frames) + " frames  " + juce::String (info.fps, 1) + " fps  " + juce::String (info.width) + "x" + juce::String (info.height);
+        else if (info.kind == SlotInfo::Still)
+            what = "image  " + juce::String (info.width) + "x" + juce::String (info.height);
+        else
+            what = "empty slot";
+        g.drawText (what, getLocalBounds().removeFromTop (18).reduced (6, 0), juce::Justification::centredRight);
+        // Preview: the converted picture (transparent = removed = checkerboard).
+        g.setColour (juce::Colours::black);
+        g.fillRect (preview);
+        if (info.processed != nullptr)
+        {
+            if (info.processed.get() != lastPreviewSource)
+            {
+                lastPreviewSource = info.processed.get();
+                previewImage = makePreview (*info.processed);
+            }
+            g.drawImage (previewImage, preview.toFloat(), juce::RectanglePlacement::centred);
+        }
+        g.setColour (theme::frame());
+        g.drawRect (preview);
+        g.setColour (theme::text());
+        g.setFont (theme::sans (10.5f).withExtraKerningFactor (0.1f));
+        g.drawText ("KEY", keyBox.getBounds().translated (0, 26).withHeight (14), juce::Justification::centred);
+    }
+
+private:
+    void add (AdjustKnob* k) { knobs.add (k); addAndMakeVisible (k); }
+
+    void push()
+    {
+        if (pulling) return;
+        Adjust a;
+        a.exposure = (float) exposure->slider.getValue();
+        a.contrast = (float) contrast->slider.getValue();
+        a.black = (float) black->slider.getValue();
+        a.white = (float) white->slider.getValue();
+        a.mid = (float) mid->slider.getValue();
+        a.saturation = (float) saturation->slider.getValue();
+        a.edges = (float) edges->slider.getValue();
+        a.fade = (float) fade->slider.getValue();
+        a.key = std::max (0, keyBox.getSelectedId() - 1);
+        a.keyAmount = (float) keyAmount->slider.getValue();
+        a.keySoft = (float) keySoft->slider.getValue();
+        a.invert = invert.getToggleState();
+        ed.proc.media.setAdjust (layer, selected, a);
+        for (auto* k : knobs) k->repaint();
+    }
+
+    void pull()
+    {
+        const auto a = ed.proc.media.getAdjust (layer, selected);
+        const juce::ScopedValueSetter<bool> svs (pulling, true);
+        exposure->slider.setValue (a.exposure, juce::dontSendNotification);
+        contrast->slider.setValue (a.contrast, juce::dontSendNotification);
+        black->slider.setValue (a.black, juce::dontSendNotification);
+        white->slider.setValue (a.white, juce::dontSendNotification);
+        mid->slider.setValue (a.mid, juce::dontSendNotification);
+        saturation->slider.setValue (a.saturation, juce::dontSendNotification);
+        edges->slider.setValue (a.edges, juce::dontSendNotification);
+        fade->slider.setValue (a.fade, juce::dontSendNotification);
+        keyBox.setSelectedId (a.key + 1, juce::dontSendNotification);
+        keyAmount->slider.setValue (a.keyAmount, juce::dontSendNotification);
+        keySoft->slider.setValue (a.keySoft, juce::dontSendNotification);
+        invert.setToggleState (a.invert, juce::dontSendNotification);
+        for (auto* k : knobs) k->repaint();
+        repaint();
+    }
+
+    static juce::Image makePreview (const ImageData& d)
+    {
+        juce::Image img (juce::Image::RGB, d.width, d.height, false);
+        juce::Image::BitmapData bd (img, juce::Image::BitmapData::writeOnly);
+        for (int y = 0; y < d.height; ++y)
+            for (int x = 0; x < d.width; ++x)
+            {
+                const auto* p = &d.rgba[((size_t) y * (size_t) d.width + (size_t) x) * 4];
+                const float a = p[3] / 255.0f, bg = ((x / 8 + y / 8) & 1) ? 0.2f : 0.1f;
+                bd.setPixelColour (x, y, juce::Colour::fromFloatRGBA (p[0] / 255.0f * a + bg * (1 - a), p[1] / 255.0f * a + bg * (1 - a),
+                                                                      p[2] / 255.0f * a + bg * (1 - a), 1.0f));
+            }
+        return img;
+    }
+
+    MayaEditor& ed;
+    int layer, selected = 0, seenVersion = -1;
+    bool pulling = false;
+    juce::OwnedArray<AdjustKnob> knobs;
+    AdjustKnob* exposure, * contrast, * black, * white, * mid, * saturation, * edges, * fade, * keyAmount, * keySoft;
+    juce::ComboBox keyBox;
+    juce::TextButton invert, reset;
+    juce::Rectangle<int> preview;
+    juce::Image previewImage;
+    const ImageData* lastPreviewSource = nullptr;
+};
+
+class ImageStrip : public juce::Component
+{
+public:
+    ImageStrip (MayaEditor& e, int layer, AdjustPanel& p) : panel (p)
     {
         for (int s = 0; s < kImages; ++s)
-            addAndMakeVisible (slots.add (new ImageSlot (e, layer, s)));
+            addAndMakeVisible (slots.add (new ImageSlot (e, *this, layer, s)));
     }
     void resized() override
     {
@@ -341,9 +592,36 @@ public:
         for (auto* s : slots)
             s->setBounds (b.removeFromLeft (w));
     }
-    void refresh() { for (auto* s : slots) s->repaint(); }
+    void refresh()
+    {
+        for (auto* s : slots) s->repaint();
+        panel.refresh();
+        panel.repaint();
+    }
+    void select (int s) { panel.select (s); for (auto* sl : slots) sl->repaint(); }
+    int selected() const { return panel.selectedSlot(); }
     juce::OwnedArray<ImageSlot> slots;
+
+private:
+    AdjustPanel& panel;
 };
+
+ImageSlot::ImageSlot (MayaEditor& e, ImageStrip& st, int l, int s) : ed (e), strip (st), layer (l), slot (s)
+{
+    setTooltip ("Image " + juce::String (s + 1) + ": click to select it (ADJUST below shows its conversion), click again for the menu: "
+                "load a picture or a VIDEO, or a built-in one. Or drag an image / video file here. Transparent PNG cut-outs work best for figures.");
+    imageParam = e.proc.apvts.getRawParameterValue (layerId (l, L_image));
+}
+
+bool ImageSlot::isSelected() const { return strip.selected() == slot; }
+
+void ImageSlot::mouseUp (const juce::MouseEvent& e)
+{
+    const bool wasSelected = isSelected();
+    strip.select (slot);
+    if (wasSelected || e.mods.isPopupMenu() || ed.proc.media.info (layer, slot).kind == SlotInfo::Empty)
+        showMenu();
+}
 
 // ---- Mood strip: the two palettes and the JOURNEY blend. -------------------------------------------
 class MoodStrip : public juce::Component
@@ -457,8 +735,9 @@ public:
         for (int t = 0; t < kNumTargets; ++t)
         {
             const auto name = targetName (t).fromFirstOccurrenceOf (": ", false, false);
-            if (t < G_Count) look.addItem (t + 2, name);
-            else layers[(t - G_Count) / L_Count].addItem (t + 2, name);
+            int tl, ti;
+            if (! decodeTarget (t, tl, ti)) look.addItem (t + 2, name);
+            else layers[tl].addItem (t + 2, name);
         }
         menu->addSubMenu ("Look", look);
         for (int l = 0; l < kLayers; ++l)
@@ -532,10 +811,16 @@ private:
 Page* buildLayerPage (MayaEditor& e, int l)
 {
     auto* p = new Page();
-    auto K = [&] (int i) { p->knob (e, layerId (l, i), layerDef (i), G_Count + l * L_Count + i); };
+    auto K = [&] (int i) { p->knob (e, layerId (l, i), layerDef (i), targetIndex (l, i)); };
     p->addHeader ("Images", l == 0 ? "back layer" : l == 1 ? "middle layer" : "front layer");
-    p->addWide (new ImageStrip (e, l), 104);
+    auto* adjust = new AdjustPanel (e, l);
+    p->addWide (new ImageStrip (e, l, *adjust), 104);
     K (L_image); K (L_fly); K (L_light);
+    p->newRow();
+    K (L_vspeed);
+    p->addCell (new Choice (e, layerChoiceId (l, "vclock"), "VID CLOCK", "Free = videos run on their own (loop). Song = they follow FL's song position: "
+                                                                       "scrub the playlist and the video scrubs too, every render is the same."));
+    p->addWide (adjust, 18 + 116 + 3 * 82 + 4);
     p->addHeader ("Draw");
     K (L_dots); K (L_lines); K (L_mesh); K (L_density);
     K (L_size);
@@ -653,7 +938,9 @@ void VisualView::renderOpenGL()
     for (size_t i = 0; i < 6; ++i)
         for (size_t k = 0; k < (size_t) kBands; ++k)
             bands[i][k].store (bandStore[i][k], std::memory_order_relaxed);
-    state.update (dt, in, frame);
+    state.update (dt, in, frame, proc.songSeconds());
+    for (int l = 0; l < kLayers; ++l)
+        proc.media.setPlayback (l, frame.videoTime[l], frame.visibleMask[l]);
     for (int a = 0; a < kListeners; ++a)
         listenerOut[(size_t) a].store (frame.listener[a]);
     for (int s = 0; s < S_Count; ++s)

@@ -45,6 +45,8 @@ enum LayerParam
     L_image, L_fly, L_dots, L_lines, L_mesh, L_density, L_size, L_depth, L_cut, L_flow, L_liquid,
     L_swirl, L_wave, L_explode, L_dissolve, L_glitch, L_mirror, L_scale, L_x, L_y, L_z, L_tilt,
     L_turn, L_spin, L_color, L_hue, L_light,
+    L_CountV1,                 // v0.1.0 had exactly these (their target indices are saved in projects)
+    L_vspeed = L_CountV1,      // v0.2.0: video playback speed
     L_Count
 };
 
@@ -66,6 +68,7 @@ juce::StringArray blendChoices();    // Glow (additive), Solid
 juce::StringArray moodChoices();     // colour palettes
 juce::StringArray qualityChoices();  // render resolution
 juce::StringArray sendChoices();     // Off, A..D
+juce::StringArray clockChoices();    // video clock: Free, Song
 juce::StringArray inputChoices();    // This track, Sidechain, Send A..D
 juce::StringArray listenerModeChoices(); // Level, Hits
 juce::StringArray sourceChoices();   // Off, Listener 1..4, Slow wave, Drift
@@ -74,8 +77,14 @@ juce::StringArray sourceChoices();   // Off, Listener 1..4, Slow wave, Drift
 enum Source { S_Off, S_L1, S_L2, S_L3, S_L4, S_Wave, S_Drift, S_Count };
 
 // ---- Modulation targets --------------------------------------------------------------------------
-// Target index t: [0, G_Count) = global params, then layer l, param i = G_Count + l * L_Count + i.
-constexpr int kNumTargets = G_Count + kLayers * L_Count;
+// Target index t (saved in projects as a choice index, so only ever extend at the END):
+//   [0, G_Count)                          global params
+//   then the v0.1 layer params             G_Count + layer * L_CountV1 + i          (i < L_CountV1)
+//   then params added later, per layer     G_Count + kLayers * L_CountV1 + layer * (L_Count - L_CountV1) + (i - L_CountV1)
+constexpr int kNumTargets = (int) G_Count + kLayers * (int) L_Count;
+int targetIndex (int layer, int layerParam);
+/// Decodes a target: returns true for a layer param (layer, param set), false for a global one (param set).
+bool decodeTarget (int t, int& layer, int& param);
 juce::String targetName (int t);   // "Look: Trails", "Layer 2: Explode"
 juce::String targetParamId (int t);
 juce::StringArray targetChoices(); // "(none)" first, then every target: choice index = t + 1

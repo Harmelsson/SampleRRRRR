@@ -35,31 +35,82 @@ struct CloudPoint
 #pragma pack(pop)
 static_assert (sizeof (CloudPoint) == 16, "CloudPoint must be 16 bytes (GPU vertex layout)");
 
+/// The finished, GPU-ready picture (one still image, or one video frame), after the conversion settings.
 struct ImageData
 {
     juce::String name;               // file name or built-in name, shown in the UI
-    int builtin = -1;                // >= 0: a generated image (not stored in the project)
+    int builtin = -1;                // >= 0: a generated image
     int width = 0, height = 0;
     float aspect = 1.0f;             // width / height
-    std::vector<uint8_t> rgba;       // width * height * 4
-    std::vector<CloudPoint> points;  // kMaxPoints
-    juce::MemoryBlock encoded;       // PNG / JPEG bytes saved in the FL project (empty for built-ins)
+    std::vector<uint8_t> rgba;       // width * height * 4 (after the conversion settings; alpha = keyed / faded)
+    std::vector<CloudPoint> points;  // kMaxPoints for stills, kVideoPoints for video frames
+    juce::MemoryBlock encoded;       // (convenience wrappers only) PNG / JPEG bytes of the source
     juce::Image thumbnail;           // small, for the UI
 };
 
 using ImagePtr = std::shared_ptr<const ImageData>;
 
+// ---- Conversion settings ("ADJUST", per image slot) -----------------------------------------------
+// How a picture becomes dots, tweakable per image until it looks right (user 2026-12-17: "some I don't
+// want the background to be seen ... exposure or contrast tricks ... tweak the base conversion itself").
+// Applied to the pixels before the dots are placed: brightness decides where dots go and how high the
+// relief is; alpha 0 (KEY, FADE, transparent PNG) = no dots and no lines at all.
+struct Adjust
+{
+    float exposure = 0.0f;     // stops, -3..3
+    float contrast = 1.0f;     // 0..3, around mid grey
+    float black = 0.0f;        // levels: this brightness and below -> black (0..1)
+    float white = 1.0f;        // levels: this brightness and above -> white (0..1)
+    float mid = 0.0f;          // midtones (gamma), -1..1: right = brighter midtones
+    float saturation = 1.0f;   // 0..2
+    int key = 0;               // background removal: 0 off, 1 dark, 2 light, 3 background colour (from the border)
+    float keyAmount = 0.25f;   // how much counts as background (0..1)
+    float keySoft = 0.15f;     // soft edge of the key (0..1)
+    float fade = 0.0f;         // fades the picture's border to nothing (0..1), keeps a centred subject
+    float edges = 1.0f;        // dots on contours vs on bright areas: 0 = only brightness, 2 = mostly contours
+    bool invert = false;
+
+    bool isDefault() const;
+    void toXml (juce::XmlElement&) const;
+    static Adjust fromXml (const juce::XmlElement&);
+};
+juce::StringArray keyChoices(); // Off, Dark, Light, Background colour
+
+/// Applies the conversion settings to RGBA pixels in place.
+void applyAdjust (std::vector<uint8_t>& rgba, int width, int height, const Adjust&);
+
+/// A still picture as loaded (before conversion settings).
+struct StillSource
+{
+    juce::String name;
+    int builtin = -1;
+    juce::MemoryBlock encoded;      // saved in the project (empty for built-ins)
+    int width = 0, height = 0;
+    std::vector<uint8_t> rgba;
+};
+using StillPtr = std::shared_ptr<const StillSource>;
+
+constexpr int kVideoPointBits = 16;    // video frames: 65 536 dots (rebuilt every frame)
+
+/// Pixels + settings -> finished picture (dots, texture, thumbnail).
+/// `sortByRank`: stills yes (morphs pair dots by brightness rank); video frames no (faster, and a fixed
+/// sampling pattern keeps the dots steady from frame to frame).
+ImagePtr processPixels (const juce::String& name, int builtin, int width, int height, std::vector<uint8_t> rgba,
+                        const Adjust& adjust, int pointBits, bool sortByRank, uint32_t seed);
+ImagePtr processStill (const StillSource&, const Adjust&);
+
 /// Built-in generated images (so the plugin shows something before the user loads a picture).
 juce::StringArray builtinNames();
-ImagePtr makeBuiltin (int index);
+StillPtr builtinSource (int index);
+/// From a decoded JUCE image: downscaled to 512 px, re-encoded for the project (PNG if transparent, else JPEG).
+StillPtr stillFromImage (const juce::Image& source, const juce::String& name);
+StillPtr stillFromFile (const juce::File& file);
+StillPtr stillFromEncoded (const juce::MemoryBlock& bytes, const juce::String& name);
 
-/// From any JUCE image (file already decoded): downscales, re-encodes for the project, builds the cloud.
+// Convenience (tests): source + default settings in one step.
+ImagePtr makeBuiltin (int index);
 ImagePtr makeFromImage (const juce::Image& source, const juce::String& name);
-/// From a file on disk (png, jpg, gif). Null if it can't be read.
-ImagePtr loadImageFile (const juce::File& file);
-/// From bytes saved in a project.
-ImagePtr loadEncoded (const juce::MemoryBlock& bytes, const juce::String& name);
 
 /// Exposed for tests.
-void buildCloud (ImageData& img, uint32_t seed);
+void buildCloud (ImageData& img, uint32_t seed, int pointBits = kPointBits, bool sortByRank = true, float edgeWeight = 1.0f);
 } // namespace maya

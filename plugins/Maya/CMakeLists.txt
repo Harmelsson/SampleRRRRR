@@ -5,7 +5,7 @@ juce_add_plugin(Maya
     PLUGIN_MANUFACTURER_CODE Prtl      # shared with the other Partial plugins; never change after release
     PLUGIN_CODE Maya                   # unique per plugin, never change after release
     PRODUCT_NAME "Maya"
-    VERSION 0.1.0
+    VERSION 0.2.0
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -18,6 +18,10 @@ juce_add_plugin(Maya
 set(MAYA_SOURCES
     Source/MayaParams.cpp
     Source/ImageCloud.cpp
+    Source/Media.cpp
+    Source/VideoShrink.cpp
+    Source/VideoDecoderWin.cpp
+    Source/VideoDecoderPosix.cpp
     Source/Renderer.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
@@ -50,6 +54,7 @@ juce_add_console_app(MayaTests PRODUCT_NAME "MayaTests")
 target_sources(MayaTests PRIVATE tests/MayaTests.cpp ${MAYA_SOURCES})
 target_include_directories(MayaTests PRIVATE Source)
 target_compile_definitions(MayaTests PRIVATE
+    MAYA_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_MODAL_LOOPS_PERMITTED=1)

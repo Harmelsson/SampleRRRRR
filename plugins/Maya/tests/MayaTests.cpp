@@ -2,7 +2,7 @@
 //
 //   MayaTests                              all CPU checks (exit code = number of failures)
 //   MayaTests --gl                         + renderer checks (needs OpenGL 3.2: xvfb-run on Linux)
-//   MayaTests --demo in.wav out.rgb W H    render a scripted demo video (raw RGB frames, 30 fps,
+//   MayaTests --demo in.wav out.rgb W H [video]  render a scripted demo video (with a video: the v0.2 video demo) (raw RGB frames, 30 fps,
 //                                          bottom-up rows) driven by the audio file; see tests/make_demo.sh
 //   MayaTests --snapshot out.png [tab]     the editor as a PNG (tab 0-4; Linux, EGL for the picture)
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -61,7 +61,7 @@ static void testParams()
     auto* dst = dynamic_cast<juce::AudioParameterChoice*> (p.apvts.getParameter ("M1_dst"));
     check (dst != nullptr && dst->choices.size() == kNumTargets + 1, "target list = (none) + every target");
     check (p.getParameters().size() > 150, "parameter count " + juce::String (p.getParameters().size()));
-    check (targetName ((int) G_Count + (int) L_Count + (int) L_explode) == "Layer 2: Explode", "target names: " + targetName ((int) G_Count + (int) L_Count + (int) L_explode));
+    check (targetName (targetIndex (1, L_explode)) == "Layer 2: Explode", "target names: " + targetName (targetIndex (1, L_explode)));
 }
 
 static void testAnalyzer()
@@ -197,17 +197,23 @@ static void testStateAndAudio()
     MayaProcessor a;
     juce::Image pic (juce::Image::ARGB, 64, 48, true);
     { juce::Graphics g (pic); g.setColour (juce::Colours::orange); g.fillEllipse (8, 8, 40, 30); }
-    a.setImage (2, 3, makeFromImage (pic, "orb.png"));
-    a.setImage (1, 3, nullptr);
+    Adjust adj;
+    adj.key = 1; adj.exposure = 0.5f; adj.fade = 0.3f;
+    a.media.setStill (2, 3, stillFromImage (pic, "orb.png"), adj);
+    a.media.clear (1, 3);
     setParam (a, "L2_explode", 0.7f);
     setParam (a, "M3_amt", -0.5f);
+    check (a.media.waitUntilIdle (5000), "media worker finishes the default pictures + a new one");
     juce::MemoryBlock mb;
     a.getStateInformation (mb);
     MayaProcessor b;
-    b.setImage (1, 0, nullptr);
+    b.media.clear (1, 0);
     b.setStateInformation (mb.getData(), (int) mb.getSize());
+    b.media.waitUntilIdle (5000);
     const auto img = b.getImage (2, 3);
     check (img != nullptr && img->name == "orb.png" && img->width == 64, "loaded image survives save / load (name, size)");
+    const auto ra = b.media.getAdjust (2, 3);
+    check (ra.key == 1 && std::abs (ra.exposure - 0.5f) < 1e-4f && std::abs (ra.fade - 0.3f) < 1e-4f, "its ADJUST settings survive save / load");
     check (b.getImage (1, 0) != nullptr && b.getImage (1, 0)->builtin == 2, "built-in slot restored by index");
     check (b.getImage (1, 3) == nullptr, "empty slot stays empty");
     check (std::abs (b.apvts.getRawParameterValue ("L2_explode")->load() - 0.7f) < 1e-4f
@@ -252,6 +258,101 @@ static void testStateAndAudio()
     check (toDb (in.bands[3][4]) > -12.0f && toDb (in.bands[2][4]) < -100.0f, "send B carries the other track's 63 Hz band (" + juce::String (toDb (in.bands[3][4]), 1) + " dB), send A silent");
 }
 
+static float meanAlpha (const ImageData& d, int x0, int y0, int x1, int y1)
+{
+    double sum = 0; int n = 0;
+    for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) { sum += d.rgba[((size_t) y * (size_t) d.width + (size_t) x) * 4 + 3]; ++n; }
+    return (float) (sum / std::max (1, n) / 255.0);
+}
+
+static void testAdjust()
+{
+    // Green "screen" with a red disc: Background colour key removes the green, keeps the disc.
+    juce::Image pic (juce::Image::RGB, 120, 80, true);
+    { juce::Graphics g (pic); g.fillAll (juce::Colour (40, 200, 60)); g.setColour (juce::Colours::red); g.fillEllipse (40, 20, 40, 40); }
+    auto src = stillFromImage (pic, "green.png");
+    Adjust k; k.key = 3; k.keyAmount = 0.3f; k.keySoft = 0.1f;
+    auto keyed = processStill (*src, k);
+    check (meanAlpha (*keyed, 0, 0, 20, 80) < 0.02f && meanAlpha (*keyed, 55, 35, 65, 45) > 0.98f,
+           "KEY Background colour: green screen gone (" + juce::String (meanAlpha (*keyed, 0, 0, 20, 80), 3) + "), red subject kept");
+    int onGreen = 0;
+    for (const auto& p : keyed->points) if (std::hypot (p.x * 40.0f, p.y * 40.0f) > 23.0f) ++onGreen; // pixels from the disc centre (disc radius 20)
+    check (onGreen == 0, "no dots on the removed background (" + juce::String (onGreen) + ")");
+
+    // Dark key on a left-to-right gradient: left (dark) half transparent, right kept.
+    juce::Image grad (juce::Image::RGB, 100, 20, true);
+    { juce::Graphics g (grad); g.setGradientFill (juce::ColourGradient (juce::Colours::black, 0, 0, juce::Colours::white, 100, 0, false)); g.fillAll(); }
+    auto gs = stillFromImage (grad, "grad.png");
+    Adjust dk; dk.key = 1; dk.keyAmount = 0.4f; dk.keySoft = 0.05f;
+    auto dark = processStill (*gs, dk);
+    check (meanAlpha (*dark, 0, 0, 30, 20) < 0.01f && meanAlpha (*dark, 60, 0, 100, 20) > 0.99f, "KEY Dark: dark part removed, bright kept");
+    // BLACK point: brightness at 25 % becomes black.
+    Adjust bp; bp.black = 0.5f;
+    auto lv = processStill (*gs, bp);
+    check (lv->rgba[((size_t) 10 * 100 + 25) * 4] == 0 && lv->rgba[((size_t) 10 * 100 + 99) * 4] > 240, "BLACK 50 %: lower half -> black, top stays bright");
+    // INVERT, EXPOSURE.
+    Adjust inv; inv.invert = true;
+    auto iv = processStill (*gs, inv);
+    check (iv->rgba[((size_t) 10 * 100 + 2) * 4] > 240, "INVERT: black -> white");
+    Adjust ex; ex.exposure = 1.0f;
+    auto e1 = processStill (*gs, ex);
+    const int mid = gs->rgba[((size_t) 10 * 100 + 40) * 4];
+    check (std::abs (e1->rgba[((size_t) 10 * 100 + 40) * 4] - std::min (255, mid * 2)) <= 2, "EXPOSURE +1 stop doubles brightness");
+    // EDGE FADE: corners gone, centre kept.
+    Adjust fd; fd.fade = 0.6f;
+    auto fa = processStill (*src, fd);
+    check (meanAlpha (*fa, 0, 0, 8, 8) < 0.01f && meanAlpha (*fa, 55, 35, 65, 45) > 0.98f, "EDGE FADE: corners gone, centre kept");
+    // CONTOURS 2 puts more dots on edges than CONTOURS 0.
+    Adjust e0; e0.edges = 0.0f;
+    Adjust e2; e2.edges = 2.0f;
+    auto c0 = processStill (*src, e0), c2 = processStill (*src, e2);
+    auto edgeShare = [] (const ImageData& d) { int n = 0; for (const auto& p : d.points) if (p.edge > 128) ++n; return (float) n / (float) d.points.size(); };
+    check (edgeShare (*c2) > edgeShare (*c0) * 2.0f, "CONTOURS: dots move onto edges (" + juce::String (edgeShare (*c0), 3) + " -> " + juce::String (edgeShare (*c2), 3) + ")");
+    check (Adjust().isDefault() && ! k.isDefault(), "default settings detected (no processing cost)");
+}
+
+static void testVideo()
+{
+    check (MediaBank::frameAt (0.0, 10.0, 20) == 0 && MediaBank::frameAt (2.05, 10.0, 20) == 0 && MediaBank::frameAt (-0.05, 10.0, 20) == 19
+           && MediaBank::frameAt (1.55, 10.0, 20) == 15, "video frame index: loops, plays backwards");
+    const juce::File clip (juce::String (MAYA_TEST_DATA) + "/red_blue_2s.mp4");
+    std::atomic<bool> cancel { false };
+    std::atomic<float> progress { 0.0f };
+    DecodedVideo dv;
+    const bool ok = decodeVideo (clip.getFullPathName().toStdString(), 384, (size_t) 64 << 20, cancel, progress, dv);
+    if (! ok)
+    {
+        std::cout << "SKIP: video decoding not available here (" << dv.error << ")\n";
+        return;
+    }
+    check (dv.frames.size() >= 18 && dv.frames.size() <= 21 && std::abs (dv.fps - 10.0) < 0.6 && dv.width == 64 && dv.height == 48,
+           "decodes the test clip: " + juce::String ((int) dv.frames.size()) + " frames, " + juce::String (dv.fps, 1) + " fps, "
+           + juce::String (dv.width) + "x" + juce::String (dv.height));
+    const auto& f0 = dv.frames.front();
+    const auto& fl = dv.frames.back();
+    check (f0[0] > 200 && f0[2] < 60 && fl[2] > 200 && fl[0] < 60, "colours right: first frame red, last blue (RGB order)");
+    // Memory budget: a budget for 5 frames keeps ~5 evenly spread frames (lower frame rate).
+    DecodedVideo small;
+    decodeVideo (clip.getFullPathName().toStdString(), 384, (size_t) 64 * 48 * 3 * 5, cancel, progress, small);
+    check (small.frames.size() >= 4 && small.frames.size() <= 6 && small.fps < 4.0, "long clip over budget: frames thinned out ("
+           + juce::String ((int) small.frames.size()) + " frames at " + juce::String (small.fps, 2) + " fps)");
+
+    // Through the media bank: playback time picks the frame.
+    MediaBank bank;
+    bank.loadVideo (0, 1, clip);
+    check (bank.waitUntilIdle (10000), "media bank decodes the video in the background");
+    const auto info = bank.info (0, 1);
+    check (info.kind == SlotInfo::Video && info.frames >= 18 && info.processed != nullptr, "video slot ready, first frame built");
+    bank.setPlayback (0, 1.5, 0b10);
+    juce::Thread::sleep (200);
+    bank.waitUntilIdle (2000);
+    const auto later = bank.info (0, 1).processed;
+    check (later != nullptr && later->rgba[2] > 200 && later->rgba[0] < 60 && (int) later->points.size() == (1 << kVideoPointBits),
+           "at 1.5 s the slot shows a blue frame with 65 536 dots");
+    bank.loadVideo (0, 2, juce::File ("/nonexistent/clip.mp4"));
+    check (bank.info (0, 2).error == "file not found", "missing video file -> error shown, no crash");
+}
+
 static void testVisualState()
 {
     MayaProcessor p;
@@ -266,7 +367,7 @@ static void testVisualState()
     // Clear the default routing, then: listener 1 (kick, hits) -> layer 2 explode +100 %.
     for (int s = 0; s < kSlots; ++s) setParam (p, slotId (s, "src"), 0.0f);
     setParam (p, "M1_src", (float) S_L1);
-    setParam (p, "M1_dst", (float) ((int) G_Count + (int) L_Count + (int) L_explode + 1));
+    setParam (p, "M1_dst", (float) (targetIndex (1, L_explode) + 1));
     setParam (p, "M1_amt", 1.0f);
     setParam (p, "L2_explode", 0.0f);
     for (int i = 0; i < 60; ++i) vs.update (1.0f / 60.0f, quiet, f);
@@ -381,6 +482,7 @@ static void testRenderer()
     GLHarness gl;
     if (! gl.open()) { check (false, "OpenGL 3.2 context (run under xvfb-run)"); return; }
     MayaProcessor p;
+    p.media.waitUntilIdle (5000);
     VisualState vs;
     vs.bind (p.apvts);
     Frame f;
@@ -474,11 +576,26 @@ static const Key kScript[] = {
     { 29.5f, "L1_dissolve", 0.0f }, { 32.0f, "L1_dissolve", 1.0f },
 };
 
+// Second demo (v0.2): a video on the back layer (a zooming fractal, KEY Dark removes its black),
+// the light being turned into a line drawing (CONTOURS) in front, video clock = Song.
+static const Key kVideoScript[] = {
+    { 0.0f, "L1_light", 1.0f }, { 0.0f, "L1_scale", 1.25f }, { 0.0f, "L1_z", -0.8f }, { 0.0f, "L1_color", 0.6f },
+    { 0.0f, "L1_depth", 0.3f }, { 0.0f, "L1_tilt", 0.0f }, { 10.0f, "L1_tilt", 0.35f },
+    { 0.0f, "L1_lines", 0.0f }, { 6.0f, "L1_lines", 0.0f }, { 9.0f, "L1_lines", 0.35f },
+    { 0.0f, "L1_mirror", 0.0f }, { 12.0f, "L1_mirror", 0.0f }, { 14.0f, "L1_mirror", 1.0f },
+    { 0.0f, "L1_flow", 0.1f }, { 0.0f, "G_journey", 0.0f }, { 16.0f, "G_journey", 1.0f },
+    { 0.0f, "G_moodA", 2.0f }, { 0.0f, "G_moodB", 3.0f }, // Acid -> Holy
+    { 0.0f, "L2_light", 0.0f }, { 3.0f, "L2_light", 0.0f }, { 5.0f, "L2_light", 1.0f },
+    { 0.0f, "L2_cut", 0.3f }, { 0.0f, "G_trails", 0.5f }, { 0.0f, "L1_vclock", 1.0f },
+};
+static const Key* gScript = kScript;
+static size_t gScriptSize = std::size (kScript);
+
 static void applyScript (MayaProcessor& p, float t)
 {
     // For each parameter: linear between its surrounding keys (held before the first / after the last).
     std::map<juce::String, std::vector<const Key*>> byId;
-    for (const auto& k : kScript) byId[k.id].push_back (&k);
+    for (size_t i = 0; i < gScriptSize; ++i) byId[gScript[i].id].push_back (&gScript[i]);
     for (auto& [id, keys] : byId)
     {
         float v = keys.front()->v;
@@ -495,8 +612,14 @@ static void applyScript (MayaProcessor& p, float t)
     }
 }
 
-static int renderDemo (const juce::File& wav, const juce::File& out, int W, int H)
+
+static int renderDemo (const juce::File& wav, const juce::File& out, int W, int H, const juce::File& video = {})
 {
+    if (video.existsAsFile())
+    {
+        gScript = kVideoScript;
+        gScriptSize = std::size (kVideoScript);
+    }
     juce::AudioFormatManager fm;
     fm.registerBasicFormats();
     std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (wav));
@@ -509,6 +632,17 @@ static int renderDemo (const juce::File& wav, const juce::File& out, int W, int 
     GLHarness gl;
     if (! gl.open()) { std::cerr << "no GL\n"; return 1; }
     MayaProcessor p;
+    if (video.existsAsFile())
+    {
+        Adjust key;
+        key.key = 1; key.keyAmount = 0.12f; key.keySoft = 0.1f;
+        key.exposure = 1.0f; key.saturation = 1.4f; key.edges = 0.6f;
+        p.media.loadVideo (0, 0, video, key);
+        Adjust lines;
+        lines.edges = 2.0f; lines.saturation = 0.3f;
+        p.media.setAdjust (1, 0, lines);
+    }
+    p.media.waitUntilIdle (60000);
     VisualState vs;
     vs.bind (p.apvts);
     Frame f;
@@ -539,7 +673,10 @@ static int renderDemo (const juce::File& wav, const juce::File& out, int W, int 
         }
         for (int k = 0; k < kBands; ++k) arr[(size_t) k] = bands[(size_t) k].load();
         applyScript (p, (float) (i / fps));
-        vs.update ((float) (1.0 / fps), in, f);
+        vs.update ((float) (1.0 / fps), in, f, i / fps);
+        for (int l = 0; l < kLayers; ++l)
+            p.media.setPlayback (l, f.videoTime[l], f.visibleMask[l]);
+        p.media.waitUntilIdle (2000);
         std::vector<uint8_t> px;
         gl.run ([&] { r.render (f, p.getImages(), W, H, off.fbo); px = off.read(); });
         os->write (px.data(), px.size());
@@ -557,6 +694,7 @@ static int renderDemo (const juce::File& wav, const juce::File& out, int W, int 
 static int snapshot (const juce::File& out, int layerTab)
 {
     MayaProcessor p;
+    p.media.waitUntilIdle (5000);
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
     auto* me = dynamic_cast<MayaEditor*> (ed.get());
     if (layerTab >= 0)
@@ -614,7 +752,20 @@ int main (int argc, char** argv)
     for (int i = 1; i < argc; ++i) args.add (argv[i]);
 
     if (args[0] == "--demo" && args.size() >= 5)
-        return renderDemo (juce::File (args[1]), juce::File (args[2]), args[3].getIntValue(), args[4].getIntValue());
+        return renderDemo (juce::File (args[1]), juce::File (args[2]), args[3].getIntValue(), args[4].getIntValue(),
+                           args.size() >= 6 ? juce::File (args[5]) : juce::File());
+    if (args[0] == "--bench")
+    {
+        auto im = makeBuiltin (3);
+        ImageData d = *im;
+        auto t1 = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < 10; ++i) buildCloud (d, 5, kVideoPointBits, false);
+        std::cout << "video-style cloud " << (juce::Time::getMillisecondCounterHiRes() - t1) / 10 << " ms\n";
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < 10; ++i) buildCloud (d, 5);
+        std::cout << "cloud " << (juce::Time::getMillisecondCounterHiRes() - t0) / 10 << " ms at " << d.width << "x" << d.height << "\n";
+        return 0;
+    }
     if (args[0] == "--snapshot" && args.size() >= 2)
         return snapshot (juce::File (args[1]), args.size() >= 3 ? args[2].getIntValue() : -1);
 
@@ -623,6 +774,8 @@ int main (int argc, char** argv)
     testListeners();
     testImages();
     testStateAndAudio();
+    testAdjust();
+    testVideo();
     testVisualState();
     if (args.contains ("--gl"))
         testRenderer();
