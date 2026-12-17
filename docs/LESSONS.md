@@ -269,4 +269,12 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - **A test burst that starts at a non-zero sample is a click** (broadband): the hats listener rightly heard it. Fade test
   bursts in (4 ms) before blaming the analyser.
 - **Band power of low sines: average over >= 1.5 periods** (one-pole per band), not a 128-sample block peak (+2-3 dB ripple at 100 Hz).
+- **Video frames -> dot clouds: don't sort per frame and keep the random seed fixed.** The stills' brightness-rank sort
+  (for morph pairing) reshuffles which dot sits where every frame -> sparkling noise. Unsorted + same seed = dots stay put
+  between similar frames. Pre-decode to small frames (384 px) and convert only visible layers' current frame (~9 ms, worker).
+- **Media Foundation: ask the source reader for RGB32 with `MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING`**, read via
+  IMF2DBuffer::Lock2D (pitch can be negative = bottom-up), fall back to Lock + MFGetStrideForBitmapInfoHeader. Link
+  mfplat / mfreadwrite / mfuuid / ole32 with `#pragma comment`. Linux tests use the ffmpeg CLI instead (same interface).
+- **Settings that are not host parameters** (per-slot ADJUST) live in the state XML next to the images; new modulatable
+  params get *appended* target indices so old projects' mod slots keep pointing at the same knob.
 

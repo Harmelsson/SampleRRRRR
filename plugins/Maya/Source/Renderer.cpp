@@ -448,7 +448,8 @@ void Renderer::syncImages (const ImageSet& images)
                 continue;
             if (g.vbo == 0) glGenBuffers (1, &g.vbo);
             glBindBuffer (GL_ARRAY_BUFFER, g.vbo);
-            glBufferData (GL_ARRAY_BUFFER, (GLsizeiptr) (src->points.size() * sizeof (CloudPoint)), src->points.data(), GL_STATIC_DRAW);
+            glBufferData (GL_ARRAY_BUFFER, (GLsizeiptr) (src->points.size() * sizeof (CloudPoint)), src->points.data(),
+                          src->points.size() < (size_t) kMaxPoints ? GL_STREAM_DRAW : GL_STATIC_DRAW); // video frames change every frame
             if (g.tex == 0) glGenTextures (1, &g.tex);
             glBindTexture (GL_TEXTURE_2D, g.tex);
             glPixelStorei (GL_UNPACK_ALIGNMENT, 1);
@@ -580,7 +581,9 @@ void Renderer::drawLayer (int l, const Frame& f, const float* mvp, const float* 
     if (dots > 0.001f)
     {
         const float dens = p[L_density];
-        const int count = 2000 + (int) ((float) (kMaxPoints - 2000) * dens * dens);
+        // Stills have 131k dots, video frames 65k: never draw past the smaller of the two.
+        const int avail = (int) std::min (hasA ? A.src->points.size() : B.src->points.size(), hasB ? B.src->points.size() : A.src->points.size());
+        const int count = std::min (avail, 2000 + (int) ((float) (kMaxPoints - 2000) * dens * dens));
         // Keep the total light roughly the same when the dot count changes.
         const float gain = light * dots * 0.32f * std::sqrt (40000.0f / (float) count);
         glUseProgram (progDots);

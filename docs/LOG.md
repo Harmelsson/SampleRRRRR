@@ -768,3 +768,22 @@ surfaceless. (3) listener: 2nd-order bands leaked (hats = 1.0 on a kick track); 
 counted 7/16 (spacing too tight for the release, and a floor that followed the average) -> 4th-order bands, per-band power
 smoothing, hit floor fast-down / slow-up, test at 140 BPM.
 
+
+## 2026-12-17 — Maya v0.2.0: videos + per-slot ADJUST (same thread)
+**User (verbatim-ish), on v0.1:** "Holy fuck bro, this is... amazing ... i didn't expect it to be this cool ... next phase is to
+be able to put in videos with the same purpose. Also ... set some things about how the image/video conversion happens, like i
+have some that i don't want the background to be seen ... exposure or contrast tricks could make it disappear ... options where
+i can tweak the base conversion itself for each image until i like it ... it's magneficient"
+- **Media bank** (`Media.h/.cpp`): owns the 3x4 slots (still or video), their `Adjust` settings and a worker thread that
+  re-converts a slot when its settings change, and for videos converts the frame the layer is at (only visible layers).
+- **Adjust** (`ImageCloud`): exposure, contrast, levels, midtones, saturation, key (dark / light / border-median colour) with
+  amount + softness, edge fade, contours (edge weight in the dot importance), invert. Applied to pixels before the cloud is
+  built; saved per slot in the project (`<ADJUST>`). Panel under the slot strip with a checkerboard preview.
+- **Video**: `VideoDecoderWin.cpp` (Media Foundation source reader, RGB32 via its video processor), `VideoDecoderPosix.cpp`
+  (ffmpeg CLI, tests only). Pre-decoded to 384 px, 240 MB budget (frames thinned beyond). Per-frame cloud: 65k dots,
+  unsorted, fixed seed, so consecutive frames keep dots in similar places (no shimmer from reshuffling); ~9 ms per frame.
+- VID SPEED (append-only target index for modulation, v0.1 projects still load) and VID CLOCK (Free integrates speed,
+  Song = FL song seconds x speed). Videos stored by path only (projects would become huge).
+- 62/62 checks (new: adjust maths, ffmpeg decode, budget thinning, frame lookup, media bank frame at 1.5 s, missing file).
+  Video demo: fractal clip with KEY Dark behind the light being as a line drawing (CONTOURS 200 %).
+- Not tested: the Media Foundation path at runtime (CI only compiles it), real GPU, FL.

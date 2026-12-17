@@ -1,22 +1,26 @@
 # Status
 
-_Last updated: 2026-12-17 (NEW Maya v0.1.0: audio-reactive image visualizer)_
+_Last updated: 2026-12-17 (Maya v0.2.0: videos + per-slot ADJUST conversion)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
 
-## Maya v0.1.0 (NEW: audio-reactive image visualizer, OpenGL) — waiting for the user's eyes
+## Maya v0.2.0 (audio-reactive image + video visualizer, OpenGL) — waiting for the user's eyes
 `plugins/Maya/` (effect, `Prtl` / `Maya`). **Manual: `plugins/Maya/MANUAL.md`.** Audio passes through untouched; images
-become GPU dot clouds / scan lines / mesh in 3D (3 layers x 4 images, morph, flow, swirl, explode, dissolve, glitch,
-kaleidoscope, trails, moods + JOURNEY); 4 listeners (this track / sidechain / sends from other Maya instances) -> 12 mod
-slots. 43 headless checks (GL ones via EGL in the container). Demo video: project files `maya/maya-v0.1.0-demo.mp4`.
-### What to look for (Maya v0.1.0)
-1. Does the window show the picture at all (header shows fps)? If "GL error": tell me the graphics card. Smooth? CPU / GPU?
-2. Load your own images (click a slot or drag a file on it; PNG cut-outs for figures). Coherent at start? Contours visible?
-3. Play a track: kick = small bursts + flash, bass = background flow, hats = glitch. Too much / too little? (AUDIO tab)
-4. IMAGE knob between slots (morph), DISSOLVE, MIRROR, TRAILS + TUNNEL / MELT, JOURNEY: which ones are joyous, which useless?
-5. Big window / HIDE / screen recording: usable for a video? What's missing first (export, full screen, presets...)?
+become GPU dot clouds / scan lines / mesh in 3D (3 layers x 4 slots, morph, flow, swirl, explode, dissolve, glitch,
+kaleidoscope, trails, moods + JOURNEY); 4 listeners (this track / sidechain / sends from other Maya instances) -> 12 mod slots.
+User on v0.1: "magnificent". **v0.2:** slots take **videos** (Media Foundation on Windows, pre-decoded to 384 px, every frame
+-> its own 65k dot cloud on a worker thread; VID SPEED + VID CLOCK Free/Song per layer) and every slot has an **ADJUST**
+panel (exposure, contrast, black/white levels, midtones, saturation, contours, edge fade, KEY dark/light/background colour,
+invert, preview). 62 headless checks (video via ffmpeg on Linux; the Windows decoder is only compiled by CI, never run yet).
+Demos: project files `maya/maya-v0.1.0-demo.mp4`, `maya/maya-v0.2.0-video-demo.mp4`.
+### What to look for (Maya v0.2.0)
+1. Load a video (mp4 first): does it load (progress bar), play smoothly, loop? Error text instead? Which format/codec?
+2. VID CLOCK Song: does it follow FL's play position (same frames each time you play from the same spot)?
+3. A picture with an unwanted background: KEY + KEY AMOUNT + BLACK: can you make it disappear? Which knob helped most?
+4. CONTOURS 200 % (line drawing) vs 0 % (filled): useful? Missing a conversion knob?
+5. CPU/GPU with a video on 2 layers; memory with long videos (each is held at most ~240 MB).
 
 ## Elegy v0.1.0 (NEW: modern concert grand + lush hall, microtonal) — waiting for the user's ears
 `plugins/Elegy/` (instrument, `Prtl` / `Elgy`). **Manual: `plugins/Elegy/MANUAL.md`; research: `plugins/Elegy/README.md`.**

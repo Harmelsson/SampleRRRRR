@@ -211,22 +211,39 @@ juce::Image renderBuiltin (int index, int size)
     return img;
 }
 
-void fillPixels (ImageData& d, const juce::Image& src)
+void toRGBA (const juce::Image& src, int& w, int& h, std::vector<uint8_t>& rgba)
 {
     const auto img = src.convertedToFormat (juce::Image::ARGB);
-    d.width = img.getWidth();
-    d.height = img.getHeight();
-    d.aspect = (float) d.width / (float) std::max (1, d.height);
-    d.rgba.assign ((size_t) d.width * (size_t) d.height * 4, 0);
+    w = img.getWidth();
+    h = img.getHeight();
+    rgba.assign ((size_t) w * (size_t) h * 4, 0);
     const juce::Image::BitmapData bd (img, juce::Image::BitmapData::readOnly);
-    for (int y = 0; y < d.height; ++y)
-        for (int x = 0; x < d.width; ++x)
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
         {
             const auto c = bd.getPixelColour (x, y); // un-premultiplied
-            auto* p = &d.rgba[((size_t) y * (size_t) d.width + (size_t) x) * 4];
+            auto* p = &rgba[((size_t) y * (size_t) w + (size_t) x) * 4];
             p[0] = c.getRed(); p[1] = c.getGreen(); p[2] = c.getBlue(); p[3] = c.getAlpha();
         }
-    d.thumbnail = img.rescaled (96, juce::jmax (1, 96 * d.height / juce::jmax (1, d.width)), juce::Graphics::mediumResamplingQuality);
+}
+
+/// Small preview (nearest sampling, transparent parts shown as a dark checkerboard).
+juce::Image makeThumb (const std::vector<uint8_t>& rgba, int w, int h)
+{
+    const int tw = 96, th = std::max (1, 96 * h / std::max (1, w));
+    juce::Image t (juce::Image::RGB, tw, th, false);
+    juce::Image::BitmapData bd (t, juce::Image::BitmapData::writeOnly);
+    for (int y = 0; y < th; ++y)
+        for (int x = 0; x < tw; ++x)
+        {
+            const int sx = std::min (w - 1, x * w / tw), sy = std::min (h - 1, y * h / th);
+            const auto* p = &rgba[((size_t) sy * (size_t) w + (size_t) sx) * 4];
+            const float a = p[3] / 255.0f;
+            const float bg = ((x / 6 + y / 6) & 1) ? 0.16f : 0.09f;
+            bd.setPixelColour (x, y, juce::Colour::fromFloatRGBA (p[0] / 255.0f * a + bg * (1 - a), p[1] / 255.0f * a + bg * (1 - a),
+                                                                  p[2] / 255.0f * a + bg * (1 - a), 1.0f));
+        }
+    return t;
 }
 
 juce::Image downscaled (const juce::Image& src)
@@ -248,8 +265,9 @@ uint32_t bitReverse (uint32_t v, int bits)
 }
 } // namespace
 
-void buildCloud (ImageData& d, uint32_t seed)
+void buildCloud (ImageData& d, uint32_t seed, int pointBits, bool sortByRank, float edgeWeight)
 {
+    const int numPoints = 1 << pointBits;
     const int w = d.width, h = d.height;
     const size_t n = (size_t) w * (size_t) h;
     std::vector<float> lum (n), alpha (n), edge (n, 0.0f);
@@ -283,7 +301,7 @@ void buildCloud (ImageData& d, uint32_t seed)
     double total = 0.0;
     for (size_t i = 0; i < n; ++i)
     {
-        const float wgt = alpha[i] * (0.04f + 0.9f * std::pow (lum[i], 1.3f) + 1.6f * edge[i]);
+        const float wgt = alpha[i] * (0.04f + 0.9f * lum[i] * std::sqrt (lum[i]) + 1.6f * edgeWeight * edge[i]);
         total += wgt;
         cdf[i] = total;
     }
@@ -291,15 +309,15 @@ void buildCloud (ImageData& d, uint32_t seed)
     std::uniform_real_distribution<float> uni (0.0f, 1.0f);
 
     struct Tmp { CloudPoint p; float key; };
-    std::vector<Tmp> tmp ((size_t) kMaxPoints);
+    std::vector<Tmp> tmp ((size_t) numPoints);
     const float ax = d.aspect;
-    for (int i = 0; i < kMaxPoints; ++i)
+    for (int i = 0; i < numPoints; ++i)
     {
         size_t pix;
         if (total > 0.0)
         {
             // Stratified: one sample per 1/N slice of the total weight -> even coverage, no clumps.
-            const double u = ((double) i + uni (rng)) / (double) kMaxPoints * total;
+            const double u = ((double) i + uni (rng)) / (double) numPoints * total;
             pix = (size_t) (std::lower_bound (cdf.begin(), cdf.end(), u) - cdf.begin());
             pix = std::min (pix, n - 1);
         }
@@ -319,21 +337,147 @@ void buildCloud (ImageData& d, uint32_t seed)
         p.rnd = uni (rng);
         tmp[(size_t) i] = { p, lum[pix] + p.rnd * 1e-4f };
     }
-    std::sort (tmp.begin(), tmp.end(), [] (const Tmp& a, const Tmp& b) { return a.key < b.key; });
-    d.points.resize ((size_t) kMaxPoints);
-    for (uint32_t s = 0; s < (uint32_t) kMaxPoints; ++s)
-        d.points[bitReverse (s, kPointBits)] = tmp[s].p;
+    if (sortByRank)
+        std::sort (tmp.begin(), tmp.end(), [] (const Tmp& a, const Tmp& b) { return a.key < b.key; });
+    d.points.resize ((size_t) numPoints);
+    for (uint32_t s = 0; s < (uint32_t) numPoints; ++s)
+        d.points[bitReverse (s, pointBits)] = tmp[s].p;
 }
 
 juce::StringArray builtinNames() { return { "Mandala", "Eye", "Light being", "Nebula", "Tunnel" }; }
 
-ImagePtr makeBuiltin (int index)
+juce::StringArray keyChoices() { return { "Off", "Dark", "Light", "Background colour" }; }
+
+bool Adjust::isDefault() const
 {
+    const Adjust d;
+    return std::abs (exposure - d.exposure) < 1e-4f && std::abs (contrast - d.contrast) < 1e-4f && std::abs (black - d.black) < 1e-4f
+        && std::abs (white - d.white) < 1e-4f && std::abs (mid - d.mid) < 1e-4f && std::abs (saturation - d.saturation) < 1e-4f
+        && key == d.key && std::abs (fade - d.fade) < 1e-4f && std::abs (edges - d.edges) < 1e-4f && invert == d.invert;
+}
+
+void Adjust::toXml (juce::XmlElement& e) const
+{
+    e.setAttribute ("exposure", exposure); e.setAttribute ("contrast", contrast);
+    e.setAttribute ("black", black); e.setAttribute ("white", white); e.setAttribute ("mid", mid);
+    e.setAttribute ("saturation", saturation); e.setAttribute ("key", key);
+    e.setAttribute ("keyAmount", keyAmount); e.setAttribute ("keySoft", keySoft);
+    e.setAttribute ("fade", fade); e.setAttribute ("edges", edges); e.setAttribute ("invert", invert ? 1 : 0);
+}
+
+Adjust Adjust::fromXml (const juce::XmlElement& e)
+{
+    Adjust a;
+    a.exposure = (float) e.getDoubleAttribute ("exposure", a.exposure);
+    a.contrast = (float) e.getDoubleAttribute ("contrast", a.contrast);
+    a.black = (float) e.getDoubleAttribute ("black", a.black);
+    a.white = (float) e.getDoubleAttribute ("white", a.white);
+    a.mid = (float) e.getDoubleAttribute ("mid", a.mid);
+    a.saturation = (float) e.getDoubleAttribute ("saturation", a.saturation);
+    a.key = e.getIntAttribute ("key", a.key);
+    a.keyAmount = (float) e.getDoubleAttribute ("keyAmount", a.keyAmount);
+    a.keySoft = (float) e.getDoubleAttribute ("keySoft", a.keySoft);
+    a.fade = (float) e.getDoubleAttribute ("fade", a.fade);
+    a.edges = (float) e.getDoubleAttribute ("edges", a.edges);
+    a.invert = e.getIntAttribute ("invert", 0) != 0;
+    return a;
+}
+
+void applyAdjust (std::vector<uint8_t>& rgba, int w, int h, const Adjust& a)
+{
+    if (a.isDefault())
+        return;
+    const size_t n = (size_t) w * (size_t) h;
+    // Background colour = median of the border pixels (per channel), measured BEFORE any change.
+    float bg[3] = { 0, 0, 0 };
+    if (a.key == 3)
+    {
+        std::vector<uint8_t> ch[3];
+        auto take = [&] (int x, int y) { const auto* p = &rgba[((size_t) y * (size_t) w + (size_t) x) * 4]; for (int c = 0; c < 3; ++c) ch[c].push_back (p[c]); };
+        for (int x = 0; x < w; ++x) { take (x, 0); take (x, h - 1); }
+        for (int y = 1; y < h - 1; ++y) { take (0, y); take (w - 1, y); }
+        for (int c = 0; c < 3; ++c)
+        {
+            std::nth_element (ch[c].begin(), ch[c].begin() + (long) ch[c].size() / 2, ch[c].end());
+            bg[c] = ch[c][ch[c].size() / 2] / 255.0f;
+        }
+    }
+    const float gain = std::exp2 (a.exposure);
+    const float range = std::max (0.01f, a.white - a.black);
+    const float gamma = std::exp2 (-a.mid * 1.5f);
+    const float t = a.keyAmount, soft = std::max (0.01f, a.keySoft);
+    for (size_t i = 0; i < n; ++i)
+    {
+        auto* p = &rgba[i * 4];
+        float c[3] = { p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f };
+        const float orig[3] = { c[0], c[1], c[2] };
+        float alpha = p[3] / 255.0f;
+        for (auto& v : c)
+        {
+            if (a.invert) v = 1.0f - v;
+            v *= gain;
+            v = clamp01 ((v - a.black) / range);
+            v = std::pow (v, gamma);
+            v = clamp01 ((v - 0.5f) * a.contrast + 0.5f);
+        }
+        const float lum = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+        for (auto& v : c)
+            v = clamp01 (lum + (v - lum) * a.saturation);
+        // Background removal (alpha): dark / light parts, or everything close to the border's colour.
+        if (a.key == 1) alpha *= smooth (t, t + soft, lum);
+        else if (a.key == 2) alpha *= 1.0f - smooth (1.0f - t - soft, 1.0f - t, lum);
+        else if (a.key == 3)
+        {
+            const float d = std::sqrt (((orig[0] - bg[0]) * (orig[0] - bg[0]) + (orig[1] - bg[1]) * (orig[1] - bg[1])
+                                        + (orig[2] - bg[2]) * (orig[2] - bg[2])) / 3.0f);
+            alpha *= smooth (t * 0.6f, t * 0.6f + soft * 0.6f, d);
+        }
+        // Border fade: an ellipse that shrinks as FADE grows.
+        if (a.fade > 0.001f)
+        {
+            const size_t x = i % (size_t) w, y = i / (size_t) w;
+            const float u = ((float) x + 0.5f) / (float) w * 2.0f - 1.0f, v = ((float) y + 0.5f) / (float) h * 2.0f - 1.0f;
+            const float r = std::sqrt (u * u + v * v) / 1.41421356f;
+            const float outer = 1.0f - a.fade * 0.55f;
+            alpha *= smooth (outer, outer - 0.15f - a.fade * 0.3f, r);
+        }
+        p[0] = (uint8_t) std::lround (c[0] * 255.0f);
+        p[1] = (uint8_t) std::lround (c[1] * 255.0f);
+        p[2] = (uint8_t) std::lround (c[2] * 255.0f);
+        p[3] = (uint8_t) std::lround (clamp01 (alpha) * 255.0f);
+    }
+}
+
+ImagePtr processPixels (const juce::String& name, int builtin, int width, int height, std::vector<uint8_t> rgba,
+                        const Adjust& adjust, int pointBits, bool sortByRank, uint32_t seed)
+{
+    if (width <= 0 || height <= 0 || rgba.size() < (size_t) width * (size_t) height * 4)
+        return nullptr;
     auto d = std::make_shared<ImageData>();
+    d->name = name;
+    d->builtin = builtin;
+    d->width = width;
+    d->height = height;
+    d->aspect = (float) width / (float) height;
+    applyAdjust (rgba, width, height, adjust);
+    d->rgba = std::move (rgba);
+    buildCloud (*d, seed, pointBits, sortByRank, adjust.edges);
+    d->thumbnail = makeThumb (d->rgba, width, height);
+    return d;
+}
+
+ImagePtr processStill (const StillSource& s, const Adjust& a)
+{
+    const uint32_t seed = s.builtin >= 0 ? 1234u + (uint32_t) s.builtin : (uint32_t) s.name.hashCode() ^ 0x9e3779b9u;
+    return processPixels (s.name, s.builtin, s.width, s.height, s.rgba, a, kPointBits, true, seed);
+}
+
+StillPtr builtinSource (int index)
+{
+    auto d = std::make_shared<StillSource>();
     d->builtin = index;
     d->name = builtinNames()[index];
-    fillPixels (*d, renderBuiltin (index, 384));
-    buildCloud (*d, 1234u + (uint32_t) index);
+    toRGBA (renderBuiltin (index, 384), d->width, d->height, d->rgba);
     return d;
 }
 
@@ -349,21 +493,18 @@ static bool hasTransparency (const juce::Image& img)
     return false;
 }
 
-ImagePtr makeFromImage (const juce::Image& source, const juce::String& name)
+StillPtr stillFromImage (const juce::Image& source, const juce::String& name)
 {
     if (! source.isValid())
         return nullptr;
     const auto img = downscaled (source.convertedToFormat (juce::Image::ARGB));
-    auto d = std::make_shared<ImageData>();
+    auto d = std::make_shared<StillSource>();
     d->name = name;
-    fillPixels (*d, img);
+    toRGBA (img, d->width, d->height, d->rgba);
     // Keep the downscaled picture in the project: PNG if it has transparency (cut-outs!), else JPEG.
     juce::MemoryOutputStream out (d->encoded, false);
     if (hasTransparency (img))
-    {
-        juce::PNGImageFormat png;
-        png.writeImageToStream (img, out);
-    }
+        juce::PNGImageFormat().writeImageToStream (img, out);
     else
     {
         juce::JPEGImageFormat jpg;
@@ -371,29 +512,40 @@ ImagePtr makeFromImage (const juce::Image& source, const juce::String& name)
         jpg.writeImageToStream (img, out);
     }
     out.flush();
-    buildCloud (*d, (uint32_t) name.hashCode() ^ 0x9e3779b9u);
     return d;
 }
 
-ImagePtr loadImageFile (const juce::File& file)
+StillPtr stillFromFile (const juce::File& file)
 {
     const auto img = juce::ImageFileFormat::loadFrom (file);
     if (! img.isValid())
         return nullptr;
-    return makeFromImage (img, file.getFileName());
+    return stillFromImage (img, file.getFileName());
 }
 
-ImagePtr loadEncoded (const juce::MemoryBlock& bytes, const juce::String& name)
+StillPtr stillFromEncoded (const juce::MemoryBlock& bytes, const juce::String& name)
 {
     const auto img = juce::ImageFileFormat::loadFrom (bytes.getData(), bytes.getSize());
     if (! img.isValid())
         return nullptr;
     // Already downscaled when it was saved: decode, keep the same bytes (no re-encoding loss).
-    auto d = std::make_shared<ImageData>();
+    auto d = std::make_shared<StillSource>();
     d->name = name;
-    fillPixels (*d, downscaled (img.convertedToFormat (juce::Image::ARGB)));
+    toRGBA (downscaled (img.convertedToFormat (juce::Image::ARGB)), d->width, d->height, d->rgba);
     d->encoded = bytes;
-    buildCloud (*d, (uint32_t) name.hashCode() ^ 0x9e3779b9u);
     return d;
+}
+
+ImagePtr makeBuiltin (int index) { return processStill (*builtinSource (index), {}); }
+
+ImagePtr makeFromImage (const juce::Image& source, const juce::String& name)
+{
+    auto s = stillFromImage (source, name);
+    if (s == nullptr)
+        return nullptr;
+    auto img = processStill (*s, {});
+    auto copy = std::make_shared<ImageData> (*img);
+    copy->encoded = s->encoded;
+    return copy;
 }
 } // namespace maya

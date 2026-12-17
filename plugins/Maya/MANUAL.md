@@ -1,4 +1,4 @@
-# Maya — manual (v0.1.0)
+# Maya — manual (v0.2.0)
 
 Maya turns pictures into living light that the music moves. Load an image (a face, a figure, a forest, a
 god), and Maya rebuilds it out of **glowing dots and lines** in 3D space. Untouched, you see the picture's
@@ -28,17 +28,49 @@ Three layers are drawn on top of each other: 1 at the back, 3 in front. Each has
 own knobs, so a forest at the back can melt into a mirror while a figure in front stays still and only pulses.
 At start: layer 1 = Nebula (background), layer 2 = Light being -> Mandala -> Eye, layer 3 = Tunnel (switched off, LIGHT 0).
 
-### Images
-- **4 image slots**: click one -> *Load image file...* (png, jpg, gif, bmp), a **Built-in** picture (Mandala,
-  Eye, Light being, Nebula, Tunnel), or *Empty*. You can also **drag a file from Explorer onto a slot**.
-  A red frame shows which slot is showing now. **PNG cut-outs with a transparent background work best for
-  figures**: transparent parts get no dots at all. Pictures are shrunk to 512 px and **saved inside the FL
-  project**, so the project still opens with them if the file is moved.
+### Images and videos
+- **4 slots**, each holds a picture or a **video**. **Click** a slot = select it (its ADJUST panel opens below).
+  **Click it again, or right-click** (or click an empty slot) = menu: *Load image file...* (png, jpg, gif, bmp),
+  *Load video file...* (mp4, mov, m4v, wmv, avi, mkv, webm, mpg), a **Built-in** picture (Mandala, Eye,
+  Light being, Nebula, Tunnel), or *Empty*. You can also **drag a file from Explorer onto a slot**.
+  A red frame = the slot showing now; a white frame = the slot selected for ADJUST; a small red dot = that
+  slot's conversion was changed. **PNG cut-outs with a transparent background work best for figures**:
+  transparent parts get no dots at all. Pictures are shrunk to 512 px and **saved inside the FL project**.
+- **Videos**: every frame becomes its own dot cloud, so the moving picture is rebuilt from dots the same way
+  (65 000 dots per frame). While a video loads, the slot shows a progress bar; it is shrunk to 384 px and held
+  in memory (about 240 MB at most: very long videos keep fewer frames per second). No sound is used.
+  Videos are **not** copied into the project, only their path: if you move the file, load it again.
+  Windows reads the formats Windows itself can play (mp4/mov with H.264 always work; mkv/webm need the
+  free Windows video extensions). A red message in the slot says if a file could not be read.
 - **IMAGE** (1 .. 4): which slot is shown. In between = the dots **fly from one picture to the next** (each dot
   leaves at its own moment; dark dots go to dark places, bright to bright). An **empty** slot = the dots
   scatter out into nothing, so you can morph a picture into the void and back. Automate it for a story.
+  Morphing to or from a video works too.
 - **FLY**: how far the dots swing out into 3D while they morph.
-- **LIGHT**: brightness of the whole layer. 0 = layer off (costs nothing).
+- **LIGHT**: brightness of the whole layer. 0 = layer off (costs nothing; hidden videos are not converted).
+- **VID SPEED** (-2 .. 2): playback speed of this layer's videos. 1 = normal, 0 = frozen, negative = backwards.
+  Changing it while playing never jumps. Can be driven by the music (AUDIO tab).
+- **VID CLOCK**: *Free* = the video runs all the time, looping. *Song* = the video follows **FL's song position**
+  (times VID SPEED): press play from the same spot and you get the same frames, so it can be screen-recorded
+  in sync with the track; stopped = frozen.
+
+### Adjust (the conversion of the selected slot)
+How a picture or video is turned into dots, per slot. Change it until you like it; the small preview shows the
+result (checkerboard = gone, no dots there) and the main picture updates within a moment. Saved with the project.
+- **EXPOSURE** (stops): brighter / darker before anything else.
+- **CONTRAST**: around mid grey. High contrast + a dark background = the background sinks into black.
+- **BLACK / WHITE** (levels): everything darker than BLACK becomes black (= no dots), everything brighter than
+  WHITE becomes full white. Raising BLACK is the quickest way to clean up a murky background.
+- **MIDTONES**: brighter or darker middle greys without touching black and white.
+- **SATURATION**: 0 = grey, 100 % = as loaded, 200 % = extra colourful.
+- **CONTOURS**: where the dots go. 0 = only by brightness (filled areas), 100 % = normal, 200 % = mostly on
+  edges (a line drawing).
+- **EDGE FADE**: fades the borders of the picture to nothing, keeping a centred subject.
+- **KEY**: removes the background. *Dark* = dark areas disappear, *Light* = light areas disappear (white studio
+  backgrounds), *Background colour* = the colour found around the picture's border disappears (a green screen,
+  a blue sky, a flat wall). **KEY AMOUNT** = how much counts as background, **KEY SOFT** = how soft its edge is.
+- **INVERT**: negative picture (dark becomes bright, so it gets the dots).
+- **RESET**: back to how the slot was loaded.
 
 ### Draw
 - **DOTS**: the dot cloud. The picture is rebuilt from up to 131 000 dots, placed where it is bright and,
@@ -133,9 +165,12 @@ mids -> layer 2 SWIRL (+15 %); hats -> layer 2 GLITCH (+30 %), CHROMA (+30 %); s
 - Figure out of the dark: layer 2 DARK CUT 70 % -> 5 % over 8 bars, MOOD Blood.
 - Dark to light: automate JOURNEY 0 -> 100 % and IMAGE 1 -> 2 across the breakdown.
 - Psychedelic tunnel: TRAILS 80 %, TUNNEL 40 %, RAINBOW 30 %, a listener on the kick -> EXPLODE.
+- Background gone: select the slot, KEY Dark or Background colour, raise KEY AMOUNT until only the subject
+  is left (preview), then BLACK up a little to clean the rest.
+- Video in time with the track: VID CLOCK Song, record while FL plays from the start.
 - Forest in a mirror behind a still figure: layer 1 = forest, MIRROR 100 %, SEGMENTS 6, FLOW from the bass;
   layer 2 = the figure (PNG cut-out), BLEND Solid, nothing modulated but SIZE from the kick.
 
 ## Not yet (ideas for next versions)
-Video export synced to the song, a pop-out full-screen window, presets, more image styles (connected
+Rendering a video file straight out of Maya, a pop-out full-screen window, presets, more image styles (connected
 "plexus" lines, shards, ASCII), per-layer masks, MIDI-triggered scene changes.

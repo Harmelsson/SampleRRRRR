@@ -8,6 +8,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Analysis.h"
 #include "ImageCloud.h"
+#include "Media.h"
 #include "MayaParams.h"
 #include "Renderer.h"
 
@@ -40,14 +41,15 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
-    // ---- Images (message thread writes, render thread reads a copy) ----
-    void setImage (int layer, int slot, maya::ImagePtr img);
-    maya::ImagePtr getImage (int layer, int slot) const;
-    maya::ImageSet getImages() const;
-    /// Bumped whenever an image changes (the UI refreshes its thumbnails).
-    int imagesVersion() const { return imageVersion.load(); }
+    // ---- Images and videos (3 layers x 4 slots, with their conversion settings) ----
+    maya::MediaBank media;
+    maya::ImagePtr getImage (int layer, int slot) const { return media.info (layer, slot).processed; }
+    maya::ImageSet getImages() const { return media.images(); }
+    int imagesVersion() const { return media.version(); }
     void loadDefaultImages();
-    static maya::ImagePtr builtin (int index); // generated once per process, shared by all instances
+
+    /// FL's song position in seconds (for videos with CLOCK = Song).
+    double songSeconds() const { return songPos.load(); }
 
     // ---- Analysis, for the listeners (render thread) ----
     /// Copies the 6 inputs' band energies (this track, sidechain, send A..D) into `store` and points
@@ -64,9 +66,7 @@ private:
     std::atomic<int> scrubbed { 0 };
     std::atomic<float>* sendParam = nullptr;
 
-    mutable juce::CriticalSection imageLock;
-    std::array<std::array<maya::ImagePtr, maya::kImages>, maya::kLayers> images;
-    std::atomic<int> imageVersion { 0 };
+    std::atomic<double> songPos { 0.0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (MayaProcessor)
 };
