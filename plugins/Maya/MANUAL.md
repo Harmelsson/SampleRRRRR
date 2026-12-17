@@ -1,4 +1,4 @@
-# Maya — manual (v0.3.0)
+# Maya — manual (v0.4.0)
 
 Maya turns pictures into living light that the music moves. Load an image (a face, a figure, a forest, a
 god), and Maya rebuilds it out of **glowing dots and lines** in 3D space. Untouched, you see the picture's
@@ -23,6 +23,9 @@ not smooth, lower **QUALITY** (LOOK tab) or **DENSITY** on the layers.
 - **Header**: version + build (check that FL loaded the newest one) and the frames per second right now.
 - **Tabs**: LAYER 1 (back), LAYER 2 (middle), LAYER 3 (front), LOOK (the whole picture), AUDIO (the full routing list).
 - Every knob: drag up / down, **double-click = default**, hover = help text.
+- **Scrolling the page** with the mouse wheel never turns a knob the pointer passes over: a knob, menu or
+  scope only takes the wheel when the pointer has rested on it for a moment (about 1/3 s) and the page
+  was not just scrolled. To scroll a knob's ring or a menu on purpose, hold still on it, then scroll.
 - **Modulation on the knob**: each source that moves a knob draws a **coloured arc** around it (in the source's
   colour) from the knob's position to as far as that source can push it. The **white dot** = where the music
   has pushed it right now. **Drag the coloured ring** up / down = how much (Shift = fine; mouse wheel on the
@@ -49,11 +52,25 @@ At start Maya is **plain**: one picture (Light being) on layer 1, every other sl
   Videos are **not** copied into the project, only their path: if you move the file, load it again.
   Windows reads the formats Windows itself can play (mp4/mov with H.264 always work; mkv/webm need the
   free Windows video extensions). A red message in the slot says if a file could not be read.
-- **IMAGE** (1 .. 4): which slot is shown. In between = the dots **fly from one picture to the next** (each dot
-  leaves at its own moment; dark dots go to dark places, bright to bright). An **empty** slot = the dots
-  scatter out into nothing, so you can morph a picture into the void and back. Automate it for a story.
-  Morphing to or from a video works too.
-- **FLY**: how far the dots swing out into 3D while they morph.
+- **IMAGE** (1 .. 4): which slot is shown. In between = the dots **travel from one picture to the next**. Each
+  dot goes to a dot in the **same region** of the next picture (top-left dots go to the top-left, ...), so you
+  can watch the old form crawl into the new one instead of everything swapping across the screen. An
+  **empty** slot = the dots scatter out into nothing, so you can morph a picture into the void and back.
+  Automate it for a story. Morphing to or from a video works too.
+- **MORPH** (how the dots travel when IMAGE changes; lines follow the same way):
+  - *Fade*: the old picture fades out, the new one fades in (no travel).
+  - *Fly*: each dot leaves at its own moment and swings out into 3D on the way (v0.1-v0.3's morph).
+  - *Crawl* (default): a wave front sweeps across the picture; behind it the dots crawl along wriggling
+    paths to their new place and the lines wriggle and lift as the front passes.
+  - *Swarm*: the dots swirl around in a flock on curved paths, then settle into the new form.
+  - *Melt*: the old picture drips down like wax, the new one grows up out of the drips.
+  - *Burst*: the old picture blows outward, then everything implodes into the new form.
+- **MORPH TIME** (0 .. 10 s, default 1.5 s): how long one step of IMAGE takes. Turn IMAGE from 1 to 2 (a click,
+  an automation jump, a hit from a listener) and the dots take this long to get there, at a steady pace, so the
+  journey can be seen. 0 = IMAGE follows the knob almost at once (as before v0.4): then turning IMAGE slowly
+  by hand or with automation is the journey.
+  Projects saved before v0.4 open with MORPH Fly and MORPH TIME 0, so they look exactly as they did.
+- **FLY**: how far the dots swing out on their way, in every MORPH style.
 - **LIGHT**: brightness of the whole layer. 0 = layer off (costs nothing; hidden videos are not converted).
 - **VID SPEED** (-2 .. 2): playback speed of this layer's videos. 1 = normal, 0 = frozen, negative = backwards.
   Changing it while playing never jumps. Can be driven by the music (AUDIO tab).
@@ -72,7 +89,16 @@ result (checkerboard = gone, no dots there) and the main picture updates within 
 - **SATURATION**: 0 = grey, 100 % = as loaded, 200 % = extra colourful.
 - **CONTOURS**: where the dots go. 0 = only by brightness (filled areas), 100 % = normal, 200 % = mostly on
   edges (a line drawing).
-- **EDGE FADE**: fades the borders of the picture to nothing, keeping a centred subject.
+- **BORDER / SHAPE / ROUGH**: dissolves the edges of the picture so it doesn't look like a square card
+  (great for photos and videos that fill their whole rectangle). **BORDER** = how much of the edge goes
+  (0 = the whole rectangle). **SHAPE**:
+  - *Oval*: a soft oval vignette (v0.2-v0.3's EDGE FADE; old projects keep their setting).
+  - *Soft square*: the same distance faded in from every edge, corners stay square-ish.
+  - *Circle*: a round window, round on screen even on a wide picture.
+  - *Torn*: a ragged, torn-paper edge.
+  - *Smoke*: an oval whose edge is warped into wisps with a long soft falloff.
+  - *Dust*: towards the edge the picture breaks into scattered grains.
+  **ROUGH** = how ragged / wispy / grainy the edge is (Torn, Smoke, Dust).
 - **KEY**: removes the background. *Dark* = dark areas disappear, *Light* = light areas disappear (white studio
   backgrounds), *Background colour* = the colour found around the picture's border disappears (a green screen,
   a blue sky, a flat wall). **KEY AMOUNT** = how much counts as background, **KEY SOFT** = how soft its edge is.
@@ -190,6 +216,8 @@ Ear does this job and is much lighter). Old projects (v0.1/v0.2) keep their send
 - Psychedelic tunnel: TRAILS 80 %, TUNNEL 40 %, RAINBOW 30 %, a listener on the kick -> EXPLODE.
 - Background gone: select the slot, KEY Dark or Background colour, raise KEY AMOUNT until only the subject
   is left (preview), then BLACK up a little to clean the rest.
+- No more square cards: select the slot, SHAPE Smoke or Torn, BORDER 30-60 %, ROUGH up for more raggedness.
+- A watched transformation: MORPH Crawl or Swarm, MORPH TIME 4-8 s, then jump IMAGE 1 -> 2 on the drop.
 - Video in time with the track: VID CLOCK Song, record while FL plays from the start.
 - Forest in a mirror behind a still figure: layer 1 = forest, MIRROR 100 %, SEGMENTS 6, FLOW from the bass;
   layer 2 = the figure (PNG cut-out), BLEND Solid, nothing modulated but SIZE from the kick.
