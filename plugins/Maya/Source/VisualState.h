@@ -1,0 +1,189 @@
+#pragma once
+// Maya — what the picture should look like RIGHT NOW (computed once per video frame, render thread).
+//
+// Reads every parameter, runs the 4 listeners, applies the 12 modulation slots (in the parameters'
+// normalised 0..1 space, so +100 % on any target = its whole range), smooths every value (~50 ms, so
+// automation steps and audio jumps never make the picture jump), and integrates the things that
+// "run" (time, flow, spin, orbit), so turning a speed knob changes the speed, never the position.
+// Pure CPU, no OpenGL: the headless tests drive it directly.
+#include <juce_audio_processors/juce_audio_processors.h>
+#include "Analysis.h"
+#include "MayaParams.h"
+
+namespace maya
+{
+struct Frame
+{
+    float g[G_Count] {};
+    float l[kLayers][L_Count] {};
+    int segments[kLayers] {};
+    int blend[kLayers] {};
+    int moodA = 0, moodB = 3, quality = 0;
+    float listener[kListeners] {};
+    float sources[S_Count] {};
+    // Integrated ("running") values.
+    double time = 0.0;
+    float flowPhase[kLayers] {};
+    float spinAngle[kLayers] {};
+    float orbitAngle = 0.0f, wavePhase = 0.0f, glitchSeed = 0.0f, shakeX = 0.0f, shakeY = 0.0f;
+    float dt = 0.0f;
+    uint32_t frameIndex = 0;
+};
+
+/// Up to 6 band arrays: this track, sidechain, send A..D (null = silent).
+struct ListenerInputs
+{
+    const float* bands[6] {};
+};
+
+class VisualState
+{
+public:
+    void bind (juce::AudioProcessorValueTreeState& apvts)
+    {
+        for (int t = 0; t < kNumTargets; ++t)
+        {
+            targets[(size_t) t].param = apvts.getParameter (targetParamId (t));
+            targets[(size_t) t].raw = apvts.getRawParameterValue (targetParamId (t));
+            jassert (targets[(size_t) t].param != nullptr);
+        }
+        for (int l = 0; l < kLayers; ++l)
+        {
+            segments[(size_t) l] = apvts.getRawParameterValue (layerChoiceId (l, "segments"));
+            blend[(size_t) l] = apvts.getRawParameterValue (layerChoiceId (l, "blend"));
+        }
+        moodA = apvts.getRawParameterValue ("G_moodA");
+        moodB = apvts.getRawParameterValue ("G_moodB");
+        quality = apvts.getRawParameterValue ("G_quality");
+        for (int a = 0; a < kListeners; ++a)
+        {
+            auto& p = lp[(size_t) a];
+            p.input = apvts.getRawParameterValue (listenerId (a, "input"));
+            p.freq = apvts.getRawParameterValue (listenerId (a, "freq"));
+            p.width = apvts.getRawParameterValue (listenerId (a, "width"));
+            p.mode = apvts.getRawParameterValue (listenerId (a, "mode"));
+            p.range = apvts.getRawParameterValue (listenerId (a, "range"));
+            p.attack = apvts.getRawParameterValue (listenerId (a, "attack"));
+            p.release = apvts.getRawParameterValue (listenerId (a, "release"));
+        }
+        for (int s = 0; s < kSlots; ++s)
+        {
+            slots[(size_t) s].src = apvts.getRawParameterValue (slotId (s, "src"));
+            slots[(size_t) s].dst = apvts.getRawParameterValue (slotId (s, "dst"));
+            slots[(size_t) s].amt = apvts.getRawParameterValue (slotId (s, "amt"));
+        }
+        bound = true;
+    }
+
+    /// Advances by `dt` seconds and fills `f`.
+    void update (float dt, const ListenerInputs& in, Frame& f)
+    {
+        jassert (bound);
+        dt = std::clamp (dt, 0.0f, 0.25f);
+        f.dt = dt;
+        f.frameIndex = frameCounter++;
+
+        // 1. Listeners.
+        static const float silent[kBands] {};
+        for (int a = 0; a < kListeners; ++a)
+        {
+            const auto& p = lp[(size_t) a];
+            ListenerSettings s;
+            s.input = std::clamp ((int) p.input->load(), 0, 5);
+            s.freq = p.freq->load();
+            s.width = p.width->load();
+            s.mode = (int) p.mode->load();
+            s.range = p.range->load();
+            s.attackMs = p.attack->load();
+            s.releaseMs = p.release->load();
+            const float* b = in.bands[s.input] != nullptr ? in.bands[s.input] : silent;
+            f.listener[a] = listeners[(size_t) a].update (b, s, dt);
+        }
+
+        // 2. Sources.
+        const float speed = targets[G_speed].raw->load();
+        f.sources[S_Off] = 0.0f;
+        for (int a = 0; a < kListeners; ++a)
+            f.sources[S_L1 + a] = f.listener[a];
+        const double t = f.time;
+        f.sources[S_Wave] = 0.5f + 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * t / 12.0);
+        f.sources[S_Drift] = 0.5f + 0.5f * (float) (0.5 * std::sin (t * 0.31) + 0.3 * std::sin (t * 0.73 + 1.0) + 0.2 * std::sin (t * 1.37 + 2.0));
+
+        // 3. Modulation sums (normalised space).
+        std::array<float, kNumTargets> mod {};
+        for (const auto& s : slots)
+        {
+            const int src = (int) s.src->load(), dst = (int) s.dst->load() - 1;
+            const float amt = s.amt->load();
+            if (src <= S_Off || src >= S_Count || dst < 0 || dst >= kNumTargets || std::abs (amt) < 1e-6f)
+                continue;
+            mod[(size_t) dst] += amt * f.sources[src];
+        }
+
+        // 4. Targets -> smoothed plain values.
+        const float aFast = 1.0f - std::exp (-dt / 0.05f), aSlow = 1.0f - std::exp (-dt / 0.12f);
+        for (int i = 0; i < kNumTargets; ++i)
+        {
+            auto& tg = targets[(size_t) i];
+            const float base = tg.param->convertTo0to1 (tg.raw->load());
+            const float goal = std::clamp (base + mod[(size_t) i], 0.0f, 1.0f);
+            const bool isImage = i >= G_Count && (i - G_Count) % L_Count == L_image;
+            if (first)
+                tg.smoothed = goal;
+            else
+                tg.smoothed += (goal - tg.smoothed) * (isImage ? aSlow : aFast);
+            const float plain = tg.param->convertFrom0to1 (tg.smoothed);
+            display[(size_t) i].store (tg.smoothed, std::memory_order_relaxed);
+            if (i < G_Count)
+                f.g[i] = plain;
+            else
+                f.l[(i - G_Count) / L_Count][(i - G_Count) % L_Count] = plain;
+        }
+        first = false;
+
+        for (int l = 0; l < kLayers; ++l)
+        {
+            f.segments[l] = segmentsForIndex ((int) segments[(size_t) l]->load());
+            f.blend[l] = (int) blend[(size_t) l]->load();
+        }
+        f.moodA = (int) moodA->load();
+        f.moodB = (int) moodB->load();
+        f.quality = (int) quality->load();
+
+        // 5. Running values (speed changes the rate, never the position).
+        const float sdt = dt * f.g[G_speed];
+        f.time += sdt;
+        juce::ignoreUnused (speed);
+        constexpr float twoPi = juce::MathConstants<float>::twoPi;
+        for (int l = 0; l < kLayers; ++l)
+        {
+            f.flowPhase[l] = std::fmod (f.flowPhase[l] + sdt * 0.35f, 1000.0f);
+            f.spinAngle[l] = std::fmod (f.spinAngle[l] + sdt * f.l[l][L_spin] * twoPi / 6.0f, twoPi);
+        }
+        f.orbitAngle = std::fmod (f.orbitAngle + sdt * f.g[G_orbit] * twoPi / 12.0f, twoPi);
+        f.wavePhase = std::fmod (f.wavePhase + sdt * 4.0f, 1000.0f);
+        f.glitchSeed = (float) std::floor (f.time * 11.0);
+        // Shake: a new random offset every frame, scaled by SHAKE.
+        const auto h = [] (uint32_t x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return (float) (x & 0xffff) / 65535.0f - 0.5f; };
+        f.shakeX = h (f.frameIndex * 2u + 1u) * f.g[G_shake] * 0.12f;
+        f.shakeY = h (f.frameIndex * 2u + 7u) * f.g[G_shake] * 0.12f;
+    }
+
+    /// The modulated + smoothed value of target t, normalised 0..1 (for the knobs' outer ring).
+    float displayed (int t) const { return display[(size_t) t].load (std::memory_order_relaxed); }
+
+private:
+    struct Target { juce::RangedAudioParameter* param = nullptr; std::atomic<float>* raw = nullptr; float smoothed = 0.0f; };
+    struct LP { std::atomic<float>* input, * freq, * width, * mode, * range, * attack, * release; };
+    struct Slot { std::atomic<float>* src, * dst, * amt; };
+    std::array<Target, kNumTargets> targets {};
+    std::array<std::atomic<float>, kNumTargets> display {};
+    std::array<std::atomic<float>*, kLayers> segments {}, blend {};
+    std::atomic<float>* moodA = nullptr, * moodB = nullptr, * quality = nullptr;
+    std::array<LP, kListeners> lp {};
+    std::array<Slot, kSlots> slots {};
+    std::array<Listener, kListeners> listeners {};
+    bool bound = false, first = true;
+    uint32_t frameCounter = 0;
+};
+} // namespace maya
