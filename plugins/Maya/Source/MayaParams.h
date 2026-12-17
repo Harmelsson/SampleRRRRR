@@ -5,8 +5,9 @@
 //   * LOOK (global, prefix "G_") and LAYER (prefix "L1_".."L3_") values: continuous, all can be
 //     modulated by the audio listeners (they are the "targets" of the modulation slots);
 //   * a few choices (mirror segments, blend, moods, quality, send);
-//   * the AUDIO side: 4 listeners ("A1_".."A4_": which input, which frequencies, level or hits) and
-//     12 modulation slots ("M1_".."M12_": source -> target, amount).
+//   * the AUDIO side: 4 listeners ("A1_".."A4_": which frequencies, level or hits; WHICH TRACK they hear
+//     is not a parameter but a name kept in the project state, see MayaProcessor::listenerSource) and
+//     16 modulation slots ("M1_".."M16_": source -> target, amount).
 //
 // The target list (what a modulation slot can move) is built from the tables below. Its ORDER IS
 // SAVED IN PROJECTS (a choice is stored as its index): only ever APPEND new entries at the end of
@@ -18,7 +19,7 @@ namespace maya
 constexpr int kLayers = 3;     // back, middle, front
 constexpr int kImages = 4;     // image slots per layer (the IMAGE knob morphs through them)
 constexpr int kListeners = 4;  // audio listeners
-constexpr int kSlots = 12;     // modulation slots
+constexpr int kSlots = 16;     // modulation slots (12 in v0.1/v0.2; M13..M16 appended in v0.3)
 constexpr int kBands = 30;     // analysis bands, 1/3 octave from 25 Hz
 
 /// A continuous parameter: range, default, and the help text shown in the UI.
@@ -69,7 +70,7 @@ juce::StringArray moodChoices();     // colour palettes
 juce::StringArray qualityChoices();  // render resolution
 juce::StringArray sendChoices();     // Off, A..D
 juce::StringArray clockChoices();    // video clock: Free, Song
-juce::StringArray inputChoices();    // This track, Sidechain, Send A..D
+juce::StringArray legacyInputChoices(); // v0.1/v0.2 listener INPUT values (only read from old projects)
 juce::StringArray listenerModeChoices(); // Level, Hits
 juce::StringArray sourceChoices();   // Off, Listener 1..4, Slow wave, Drift
 
@@ -92,6 +93,9 @@ juce::StringArray targetChoices(); // "(none)" first, then every target: choice 
 /// Colour palettes, dark -> bright, 4 stops each (linear RGB 0..1).
 struct Palette { float c[4][3]; };
 const Palette& moodPalette (int mood);
+
+/// Each modulation source has its own colour (side panel cards, knob rings).
+juce::Colour sourceColour (int source);
 
 juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 } // namespace maya

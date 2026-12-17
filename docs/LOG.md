@@ -787,3 +787,35 @@ i can tweak the base conversion itself for each image until i like it ... it's m
 - 62/62 checks (new: adjust maths, ffmpeg decode, budget thinning, frame lookup, media bank frame at 1.5 s, missing file).
   Video demo: fractal clip with KEY Dark behind the light being as a line drawing (CONTOURS 200 %).
 - Not tested: the Media Foundation path at runtime (CI only compiles it), real GPU, FL.
+
+## 2026-12-17 — Maya v0.3.0: Maya Ear, drag-to-knob modulation, plain start (same thread)
+v0.2 (PR #16) merged after a green Windows build. User feedback while testing v0.1 (verbatim-ish):
+- "the listener is listening to everything ... this plugin would be on the master track, and I should be able to just select
+  each track ... the kick would make like a pumping motion, the bass would make dark and light come to action, the hi-hats
+  would maybe put some weird imagery on top"
+- "it's a pop-up menu ... I have to click 3 or 4 times ... put all of these audio modulators on a side view that could be
+  collapsed ... like Faceplant or Serum, where I can just put different audio input to a knob with one drag ... a scrolling
+  view, so if I just scroll with my mouse, I could instantly see what each action changes"
+- "please don't have any basically set modulations inside of the initial preset ... just empty"
+- "As i deleted Maya from the master FL just crashed"
+Done:
+- **Maya Ear** (2nd plugin target in `plugins/Maya/CMakeLists.txt`, bundle copied into Maya's artefacts so CI zips both).
+  **EarBus**: memory-mapped temp file, 32 slots (owner id CAS, audio stamp, heartbeat, "heard" stamp, seqlock name, 30
+  bands). Separate DLLs can't share a global, a mapped file can (also across processes). Ear name = FL track name
+  (updateTrackProperties) unless typed / role button. Maya's SEND now also goes through the bus ("Send A-D").
+- Listener input is now a **name** in the state (not a param; `A<n>_input` removed, old values migrated on load).
+- **Side panel** ModRail: SourceCards (drag handle -> DragAndDropContainer; input menu; spectrum with drag/wheel window;
+  LEVEL/HITS; RNG/ATK/REL bars; route chips: drag/wheel amount, click = go to knob, double/right-click = remove).
+  Knobs: coloured arcs per route, ring drag/wheel = amount, right-click menu. ModRow combos: mouse wheel steps.
+  Mod slots 12 -> 16 (append-only). AUTO-ROUTE by name keywords (kick/bass/hat/snare/vox/lead/pad).
+- Plain defaults (trails/bloom/chroma/vignette/grain/depth/cut/flow/colour 0, neutral listeners, no routes, one picture).
+  Demos/snapshots use `classicScene()` in the tests to recreate v0.1's scene.
+- Crash on removal: not reproducible here (no FL). Hardened: ~MayaEditor detaches the GL context first, then timers,
+  rail, pages; look-and-feel declared first = destroyed last. Lifecycle test: 3x editor+processor with an Ear and a
+  video decoding, plus an AddressSanitizer build of the tests.
+- 89/89 checks (new: bus, Ear naming / pass-through / heard, sends via bus, add/remove routes, AUTO-ROUTE, fresh start,
+  lifecycle).
+- Windows CI crashed in the tests: the Ear bus didn't open on Windows (MemoryMappedFile clips the range to the file size;
+  the Linux code pre-sized the file, Windows didn't) and a test then used a null slot. Fixed: the file is written to full
+  size on every platform before mapping; tests stop instead of crashing if the bus is missing. Tests now print unbuffered
+  and dump a stack on a crash (found it in one CI round).

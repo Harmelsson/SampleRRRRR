@@ -1,4 +1,4 @@
-# Maya — manual (v0.2.0)
+# Maya — manual (v0.3.0)
 
 Maya turns pictures into living light that the music moves. Load an image (a face, a figure, a forest, a
 god), and Maya rebuilds it out of **glowing dots and lines** in 3D space. Untouched, you see the picture's
@@ -17,16 +17,23 @@ small band analysis of the audio (about 1 % of one core) and sets ~40 numbers pe
 not smooth, lower **QUALITY** (LOOK tab) or **DENSITY** on the layers.
 
 ## The window
-- **Picture** (left): the live output, at your screen's refresh rate. Double-click = hide / show the panel.
+- **Picture** (left): the live output, at your screen's refresh rate. Double-click = hide / show the panels.
+- **MODULATORS** (middle, the side panel): the 4 listeners and the 2 slow sources, each with a coloured
+  **handle** (the dot) and the list of knobs it moves. **MOD** (top right) shows / hides it.
 - **Header**: version + build (check that FL loaded the newest one) and the frames per second right now.
-- **Tabs**: LAYER 1 (back), LAYER 2 (middle), LAYER 3 (front), LOOK (the whole picture), AUDIO (listening + modulation).
-- Every knob: drag up / down, **double-click = default**, hover = help text. A **red arc + dot** next to a knob
-  = where the music is pushing it right now (the knob itself shows your setting).
+- **Tabs**: LAYER 1 (back), LAYER 2 (middle), LAYER 3 (front), LOOK (the whole picture), AUDIO (the full routing list).
+- Every knob: drag up / down, **double-click = default**, hover = help text.
+- **Modulation on the knob**: each source that moves a knob draws a **coloured arc** around it (in the source's
+  colour) from the knob's position to as far as that source can push it. The **white dot** = where the music
+  has pushed it right now. **Drag the coloured ring** up / down = how much (Shift = fine; mouse wheel on the
+  ring works too). **Right-click** a knob = what moves it: pick which route the ring edits, invert, remove,
+  or add a source.
 
 ## Layers (LAYER 1 / 2 / 3)
 Three layers are drawn on top of each other: 1 at the back, 3 in front. Each has its own 4 images and its
 own knobs, so a forest at the back can melt into a mirror while a figure in front stays still and only pulses.
-At start: layer 1 = Nebula (background), layer 2 = Light being -> Mandala -> Eye, layer 3 = Tunnel (switched off, LIGHT 0).
+At start Maya is **plain**: one picture (Light being) on layer 1, every other slot empty, every effect knob at
+0 and **nothing modulated**. Load pictures, turn knobs, drag listeners onto knobs.
 
 ### Images and videos
 - **4 slots**, each holds a picture or a **video**. **Click** a slot = select it (its ADJUST panel opens below).
@@ -133,35 +140,51 @@ result (checkerboard = gone, no dots there) and the main picture updates within 
 - **QUALITY**: render resolution: Full, 3/4, 1/2. Lower = much lighter on the graphics card.
 
 ## AUDIO (how the music moves the picture)
-### Listeners (4)
-A listener hears one input in one frequency window and turns it into a 0..1 value. It **levels itself**
-against the recent peak of its window, so quiet and loud tracks both move the picture.
-- **Spectrum strip**: the input's 30 bands live (25 Hz left .. 20 kHz right); the red area = the window
-  this listener hears. The bar on the right = its output right now.
-- **INPUT**: *This track* (the audio going through this Maya), *Sidechain* (a track routed to Maya's
-  sidechain input), or *Send A-D* (another Maya, see below).
-- **MODE**: *Level* follows the loudness in the window. *Hits* reacts only to sudden jumps (kicks, snares, hats).
-- **FREQ** / **WIDTH**: centre and width (octaves; 10 = everything) of the window.
-- **RANGE**: contrast: how many dB below the recent peak count as 0. Small = only the loudest moments move things.
-- **ATTACK** / **RELEASE**: how fast it rises / falls back (Hits: RELEASE = how long one hit lasts).
-Defaults: 1 = kick (55 Hz, hits), 2 = bass (160 Hz, level), 3 = mids (1.5 kHz, level), 4 = hats (9 kHz, hits).
+### Single tracks: MAYA EAR
+A plugin on the master only ever gets the finished mix: FL has already added all tracks together, so no plugin
+can pick the kick back out of it. That's what **MAYA EAR** is for (it comes in the same download, next to
+Maya.vst3). Put a Maya Ear on every track that should move the picture: the kick, the bass, the hats...
+- It passes the sound through untouched and costs almost nothing.
+- Its **name** is what Maya shows. It takes FL's mixer track name by itself if FL passes it on; otherwise type one
+  (Enter) or click a role: **KICK, SNARE, HATS, BASS, LEAD, PAD, VOCAL, FX**. Two Ears with the same name are
+  heard as one (e.g. "Drums" on three drum tracks).
+- The line at the bottom says whether a Maya is open and whether one of its listeners hears this Ear.
+- Maya and the Ears talk through a tiny shared file in Windows' temp folder (no routing, no sidechain).
 
-### Several tracks: SEND
-Put another Maya on the kick track (or bass, vocal...) and set its **SEND TO** to A (B, C, D). In the Maya you
-watch, set a listener's INPUT to *Send A*. No routing needed: all Maya instances in FL talk to each other.
-(Only if FL runs Maya "bridged" / in a separate process the sends can't reach. Not the case normally.)
-Or: route a mixer track to Maya's sidechain input (FL: the mixer track's send arrow to Maya's track as
-sidechain; then in the plugin's wrapper, Processing tab, map the input) and use INPUT = *Sidechain*.
+### MODULATORS (the side panel)
+- **AUTO-ROUTE EARS**: one click: listeners 1-4 go onto the Ears found (kick first, then bass, hats, snare,
+  vocal, lead, pad, others), each with a starting routing for its role: **kick** pumps the picture (layer 2 SIZE,
+  ZOOM, a little FLASH and EXPLODE; HITS), **bass** brings light and dark (EXPOSURE, BLOOM, layer 1 FLOW and
+  LIGHT; LEVEL), **hats** throw layer 3 in on top plus layer 2 GLITCH and CHROMA (HITS), **snare** explodes and
+  shakes, **vocal** swirls and colours, **lead** liquid + rainbow, **pad** trails + journey. It replaces what the
+  listeners moved before (Slow wave / Drift routes stay). Then change anything.
+- **A listener card** (1-4, each its own colour):
+  - **handle** (the coloured dot): drag it onto any knob = that knob now moves with this listener (+30 %
+    to start). Drop it on the same knob again = nothing new (change the amount on the ring).
+  - **input** (button at the top right): *This track* (what Maya sits on), *Sidechain*, or any **Maya Ear** by
+    name. An Ear that is missing right now (track not loaded yet) is kept and heard again when it comes back.
+    Choosing an Ear opens the window to the whole spectrum (its track is already just that sound).
+  - **spectrum**: what it hears (30 bands, 25 Hz left .. 20 kHz right); the tinted part = its window.
+    **Drag left / right** = which frequencies, **up / down** = how wide; **mouse wheel** = width. The bar on the
+    right = its output right now.
+  - **LEVEL / HITS**: *Level* follows the loudness (swells, bass lines). *Hits* only reacts to sudden jumps
+    (kicks, snares, hats): one pulse per hit.
+  - **RNG** (range): contrast, how many dB below the recent peak count as 0. Small = only the loudest moments.
+    **ATK / REL**: how fast it rises / falls back (Hits: REL = how long one hit lasts). Drag sideways, double-click = default.
+  - **route list**: every knob it moves, with the amount. **Drag sideways or scroll** = amount, **click** = show that
+    knob's tab, **double-click or right-click** = remove.
+  - A listener levels itself against its own recent peak, so quiet and loud tracks both move the picture.
+- **SLOW WAVE** (one smooth cycle per 12 s) and **DRIFT** (slow random wandering): no audio, same handle + routes.
 
-### Modulation (12 slots)
-Each row: **source** -> **target**, **amount**. Sources: Listener 1-4, *Slow wave* (one smooth cycle per 12 s),
-*Drift* (slow random wandering). Target: any knob of LOOK or of a layer (menu sorted by Look / Layer 1-3).
-Amount: -100 % .. +100 % of the target's whole range, added to where the knob is (double-click = 0). The
-small bar at the right of the row = how much it pushes right now. Several slots can move the same knob.
-Defaults: kick -> layer 2 EXPLODE (+10 %), FLASH (+12 %), layer 2 SIZE (+10 %); bass -> layer 1 FLOW (+45 %);
-mids -> layer 2 SWIRL (+15 %); hats -> layer 2 GLITCH (+30 %), CHROMA (+30 %); slow wave -> layer 1 HUE (+15 %).
+### AUDIO tab: every route in one list (16 slots)
+Each row: **source** -> **target**, **amount** (-100 % .. +100 % of the target's whole range, added to where the knob
+is; double-click = 0); the bar on the right = how much it pushes right now. **Scroll the mouse wheel over a
+TARGET** = step through every knob, live: the fastest way to see what each one does. Same on SOURCE.
+Below: **SEND TO** (only for a Maya on another track; it then appears as "Send A-D" in the input menus. Maya
+Ear does this job and is much lighter). Old projects (v0.1/v0.2) keep their sends and their routing.
 
 ## Tips
+- First minute: MAYA EAR on kick, bass, hats (click the role buttons), Maya on the master, AUTO-ROUTE EARS, play.
 - Figure out of the dark: layer 2 DARK CUT 70 % -> 5 % over 8 bars, MOOD Blood.
 - Dark to light: automate JOURNEY 0 -> 100 % and IMAGE 1 -> 2 across the breakdown.
 - Psychedelic tunnel: TRAILS 80 %, TUNNEL 40 %, RAINBOW 30 %, a listener on the kick -> EXPLODE.

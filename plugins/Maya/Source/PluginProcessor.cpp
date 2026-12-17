@@ -9,7 +9,37 @@ MayaProcessor::MayaProcessor()
       apvts (*this, nullptr, "MAYA", maya::createLayout())
 {
     sendParam = apvts.getRawParameterValue ("G_send");
+    for (int s = 0; s < maya::kSlots; ++s)
+    {
+        slotSrc[(size_t) s] = apvts.getRawParameterValue (maya::slotId (s, "src"));
+        slotDst[(size_t) s] = apvts.getRawParameterValue (maya::slotId (s, "dst"));
+        slotAmt[(size_t) s] = apvts.getRawParameterValue (maya::slotId (s, "amt"));
+    }
     loadDefaultImages();
+    startTimerHz (4);
+}
+
+MayaProcessor::~MayaProcessor()
+{
+    stopTimer();
+    bus.release (sendOwner);
+}
+
+// Message thread, 4x a second: keeps this instance's SEND slot on the bus (claim / name / heartbeat).
+void MayaProcessor::tickBus()
+{
+    const int send = juce::jlimit (0, 4, (int) sendParam->load());
+    if (send == 0)
+    {
+        if (sendActive.exchange (0) != 0)
+            bus.release (sendOwner);
+        return;
+    }
+    if (bus.claim (sendOwner) < 0)
+        return;
+    if (sendActive.exchange (send) != send)
+        bus.setName (sendOwner, "Send " + maya::sendChoices()[send]);
+    bus.heartbeat (sendOwner);
 }
 
 bool MayaProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -36,8 +66,8 @@ void MayaProcessor::prepareToPlay (double sampleRate, int)
 
 bool MayaProcessor::hasSidechain() const
 {
-    auto* bus = getBus (true, 1);
-    return bus != nullptr && bus->isEnabled() && bus->getNumberOfChannels() > 0;
+    auto* sc = getBus (true, 1);
+    return sc != nullptr && sc->isEnabled() && sc->getNumberOfChannels() > 0;
 }
 
 void MayaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -57,16 +87,15 @@ void MayaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
             sideAnalyzer.process (sc.getReadPointer (0), sc.getNumChannels() > 1 ? sc.getReadPointer (1) : nullptr, n, sideBands);
     }
 
-    // Publish this track to a send slot (A-D) if asked: other Maya instances read it.
-    const int send = (int) sendParam->load();
+    // Publish this track on the Ear bus if SEND is on (the timer claims and names the slot).
     const auto now = maya::nowMs();
-    if (send >= 1 && send <= 4)
-    {
-        auto& slot = maya::gSends[(size_t) send - 1];
-        for (int k = 0; k < maya::kBands; ++k)
-            slot.bands[(size_t) k].store (localBands[(size_t) k].load (std::memory_order_relaxed), std::memory_order_relaxed);
-        slot.stampMs.store (now);
-    }
+    if (sendActive.load() != 0)
+        if (auto* out = bus.bandsFor (sendOwner))
+        {
+            for (int k = 0; k < maya::kBands; ++k)
+                (*out)[(size_t) k].store (localBands[(size_t) k].load (std::memory_order_relaxed), std::memory_order_relaxed);
+            bus.touch (sendOwner, now);
+        }
     lastProcessMs.store (now);
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
@@ -88,40 +117,205 @@ void MayaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
         scrubbed.fetch_add (bad);
 }
 
-void MayaProcessor::readBands (std::array<std::array<float, maya::kBands>, 6>& store, maya::ListenerInputs& in) const
+juce::String MayaProcessor::listenerSource (int l) const
+{
+    const juce::SpinLock::ScopedLockType sl (sourceLock);
+    return sources[(size_t) juce::jlimit (0, maya::kListeners - 1, l)];
+}
+
+void MayaProcessor::setListenerSource (int l, const juce::String& name)
+{
+    const juce::SpinLock::ScopedLockType sl (sourceLock);
+    sources[(size_t) juce::jlimit (0, maya::kListeners - 1, l)] = name;
+}
+
+juce::String MayaProcessor::sourceDisplayName (const juce::String& name)
+{
+    if (name.isEmpty()) return "This track";
+    if (name == kSideInput) return "Sidechain";
+    return name;
+}
+
+void MayaProcessor::readBands (std::array<std::array<float, maya::kBands>, maya::kListeners>& store, maya::ListenerInputs& in)
 {
     const auto now = maya::nowMs();
-    // When the host stops calling processBlock (FL "smart disable"), the bands would freeze: fade them.
+    bus.markViewer();
+    // When the host stops calling processBlock (FL "smart disable"), our own bands would freeze: fade them.
     const bool live = now - lastProcessMs.load() < 300;
-    for (int k = 0; k < maya::kBands; ++k)
+    std::array<juce::String, maya::kListeners> names;
     {
-        store[0][(size_t) k] = live ? localBands[(size_t) k].load (std::memory_order_relaxed) : 0.0f;
-        store[1][(size_t) k] = live ? sideBands[(size_t) k].load (std::memory_order_relaxed) : 0.0f;
+        const juce::SpinLock::ScopedLockType sl (sourceLock);
+        names = sources;
     }
-    in.bands[0] = store[0].data();
-    in.bands[1] = store[1].data();
-    for (int s = 0; s < 4; ++s)
+    for (int a = 0; a < maya::kListeners; ++a)
     {
-        const auto& slot = maya::gSends[(size_t) s];
-        const bool fresh = now - slot.stampMs.load() < 300;
+        auto& dst = store[(size_t) a];
+        const auto& n = names[(size_t) a];
+        if (n.isEmpty() || n == kSideInput)
+        {
+            const auto& src = n.isEmpty() ? localBands : sideBands;
+            for (int k = 0; k < maya::kBands; ++k)
+                dst[(size_t) k] = live ? src[(size_t) k].load (std::memory_order_relaxed) : 0.0f;
+        }
+        else
+        {
+            bus.read (n, dst.data());   // silence if that Ear isn't there (yet)
+        }
         for (int k = 0; k < maya::kBands; ++k)
-            store[(size_t) s + 2][(size_t) k] = fresh ? slot.bands[(size_t) k].load (std::memory_order_relaxed) : 0.0f;
-        in.bands[s + 2] = store[(size_t) s + 2].data();
+            heard[(size_t) a][(size_t) k].store (dst[(size_t) k], std::memory_order_relaxed);
+        in.bands[a] = dst.data();
     }
+}
+
+// ---- Modulation editing -----------------------------------------------------------------------------
+void MayaProcessor::setParam (const juce::String& id, float value)
+{
+    if (auto* p = apvts.getParameter (id))
+    {
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (p->convertTo0to1 (value));
+        p->endChangeGesture();
+    }
+}
+
+int MayaProcessor::slotSource (int s) const { return juce::roundToInt (slotSrc[(size_t) s]->load()); }
+int MayaProcessor::slotTarget (int s) const { return juce::roundToInt (slotDst[(size_t) s]->load()) - 1; }
+float MayaProcessor::slotAmount (int s) const { return slotAmt[(size_t) s]->load(); }
+
+std::vector<int> MayaProcessor::modulationsOf (int target) const
+{
+    std::vector<int> out;
+    for (int s = 0; s < maya::kSlots; ++s)
+        if (slotTarget (s) == target && slotSource (s) != maya::S_Off)
+            out.push_back (s);
+    return out;
+}
+
+int MayaProcessor::addModulation (int source, int target, float amount)
+{
+    int slot = -1;
+    for (int s = 0; s < maya::kSlots && slot < 0; ++s)
+        if (slotSource (s) == source && slotTarget (s) == target)
+            slot = s;
+    // A free slot: no source or no target.
+    for (int s = 0; s < maya::kSlots && slot < 0; ++s)
+        if (slotSource (s) == maya::S_Off || slotTarget (s) < 0)
+            slot = s;
+    if (slot < 0)
+        return -1;
+    setParam (maya::slotId (slot, "src"), (float) source);
+    setParam (maya::slotId (slot, "dst"), (float) (target + 1));
+    setParam (maya::slotId (slot, "amt"), amount);
+    return slot;
+}
+
+void MayaProcessor::setModulationAmount (int s, float amount)
+{
+    setParam (maya::slotId (s, "amt"), juce::jlimit (-1.0f, 1.0f, amount));
+}
+
+void MayaProcessor::removeModulation (int s)
+{
+    setParam (maya::slotId (s, "src"), (float) maya::S_Off);
+    setParam (maya::slotId (s, "dst"), 0.0f);
+    setParam (maya::slotId (s, "amt"), 0.0f);
+}
+
+juce::String MayaProcessor::autoRouteEars()
+{
+    using namespace maya;
+    // Roles by name. Order = priority when there are more Ears than listeners.
+    struct Role { const char* name; juce::StringArray words; };
+    static const Role roles[] = {
+        { "kick",  { "kick", "bd", "bassdrum", "bass drum", "kck" } },
+        { "bass",  { "bass", "sub", "808", "reese" } },
+        { "hats",  { "hat", "hh", "hihat", "ride", "shaker", "cymbal", "perc", "top" } },
+        { "snare", { "snare", "clap", "sd", "rim" } },
+        { "vocal", { "vox", "vocal", "voice", "voc" } },
+        { "lead",  { "lead", "synth", "arp", "pluck", "acid", "303" } },
+        { "pad",   { "pad", "atmo", "drone", "chord", "string" } },
+    };
+    auto roleOf = [&] (const juce::String& n) -> int
+    {
+        const auto low = n.toLowerCase();
+        for (int r = 0; r < (int) std::size (roles); ++r)
+            for (auto& w : roles[r].words)
+            {
+                // 2-letter ones ("bd", "sd", "hh") only as whole words, longer ones anywhere ("Kick 2", "SubBass", "Hats").
+                if (w.length() <= 2 ? juce::StringArray::fromTokens (low, " _-.0123456789", "").contains (w) : low.contains (w))
+                    return r;
+            }
+        return -1;
+    };
+    // "bass drum" must count as kick, not bass: roles are checked in order, kick first.
+    std::vector<std::pair<int, juce::String>> found;   // (role, name)
+    for (auto& e : bus.list())
+        if (! e.name.startsWith ("Send "))
+            found.push_back ({ roleOf (e.name), e.name });
+    if (found.empty())
+        return "No Maya Ear found. Put MAYA EAR on the tracks (kick, bass, hats...) first.";
+    std::stable_sort (found.begin(), found.end(), [] (auto& a, auto& b)
+                      { return (a.first < 0 ? 99 : a.first) < (b.first < 0 ? 99 : b.first); });
+    if (found.size() > (size_t) kListeners)
+        found.resize ((size_t) kListeners);
+
+    // Clear every listener slot (keep Slow wave / Drift routes).
+    for (int s = 0; s < kSlots; ++s)
+        if (const int src = slotSource (s); src >= S_L1 && src <= S_L4)
+            removeModulation (s);
+
+    juce::StringArray done;
+    for (size_t i = 0; i < found.size(); ++i)
+    {
+        const int a = (int) i, src = S_L1 + a, role = found[i].first;
+        setListenerSource (a, found[i].second);
+        // The Ear's track is already just that sound: listen to all of it.
+        setParam (listenerId (a, "freq"), 630.0f);
+        setParam (listenerId (a, "width"), 10.0f);
+        setParam (listenerId (a, "range"), 24.0f);
+        setParam (listenerId (a, "attack"), 2.0f);
+        struct R { int target; float amt; };
+        std::vector<R> routes;
+        int mode = 0;
+        float release = 250.0f;
+        juce::String what;
+        switch (role)
+        {
+            case 0: mode = 1; release = 180.0f; what = "pumps the picture";
+                routes = { { targetIndex (1, L_size), 0.25f }, { G_zoom, 0.12f }, { G_flash, 0.08f }, { targetIndex (1, L_explode), 0.06f } }; break;
+            case 1: mode = 0; release = 350.0f; what = "brings light and dark";
+                routes = { { G_exposure, 0.30f }, { G_bloom, 0.25f }, { targetIndex (0, L_flow), 0.40f }, { targetIndex (0, L_light), 0.30f } }; break;
+            case 2: mode = 1; release = 90.0f; what = "throws the front layer + glitches on top";
+                routes = { { targetIndex (2, L_light), 0.70f }, { targetIndex (1, L_glitch), 0.30f }, { G_chroma, 0.30f } }; break;
+            case 3: mode = 1; release = 150.0f; what = "explodes + shakes";
+                routes = { { targetIndex (1, L_explode), 0.18f }, { G_shake, 0.25f } }; break;
+            case 4: mode = 0; release = 400.0f; what = "swirls + colours";
+                routes = { { targetIndex (1, L_swirl), 0.30f }, { targetIndex (1, L_hue), 0.20f } }; break;
+            case 5: mode = 0; release = 250.0f; what = "liquid + rainbow";
+                routes = { { targetIndex (1, L_liquid), 0.30f }, { G_rainbow, 0.25f } }; break;
+            case 6: mode = 0; release = 800.0f; what = "trails + journey";
+                routes = { { G_trails, 0.25f }, { G_journey, 0.30f } }; break;
+            default: mode = 0; release = 250.0f; what = "swirls";
+                routes = { { targetIndex (1, L_swirl), 0.20f } }; break;
+        }
+        setParam (listenerId (a, "mode"), (float) mode);
+        setParam (listenerId (a, "release"), release);
+        for (auto& r : routes)
+            addModulation (src, r.target, r.amt);
+        done.add (found[i].second + " " + what);
+    }
+    return "Listeners: " + done.joinIntoString (", ") + ".";
 }
 
 // ---- Images -----------------------------------------------------------------------------------------
 void MayaProcessor::loadDefaultImages()
 {
-    // Back: Nebula. Middle: Light being -> Mandala -> Eye -> (empty = scatter). Front: Tunnel (LIGHT 0).
+    // Plain start (user 2026-12-17): one picture on layer 1 so the window shows that it works, every
+    // other slot empty. The built-ins stay one click away in each slot's menu.
     for (int l = 0; l < maya::kLayers; ++l)
         for (int s = 0; s < maya::kImages; ++s)
             media.clear (l, s);
-    media.setStill (0, 0, maya::cachedBuiltin (3));
-    media.setStill (1, 0, maya::cachedBuiltin (2));
-    media.setStill (1, 1, maya::cachedBuiltin (0));
-    media.setStill (1, 2, maya::cachedBuiltin (1));
-    media.setStill (2, 0, maya::cachedBuiltin (4));
+    media.setStill (0, 0, maya::cachedBuiltin (2));
 }
 
 // ---- State ----------------------------------------------------------------------------------------
@@ -132,6 +326,13 @@ void MayaProcessor::getStateInformation (juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     auto xml = state.createXml();
     media.writeState (*xml->createNewChildElement ("IMAGES"));
+    auto* ls = xml->createNewChildElement ("LISTENERS");
+    for (int a = 0; a < maya::kListeners; ++a)
+    {
+        auto* e = ls->createNewChildElement ("L");
+        e->setAttribute ("i", a);
+        e->setAttribute ("src", listenerSource (a));
+    }
     copyXmlToBinary (*xml, destData);
 }
 
@@ -145,6 +346,34 @@ void MayaProcessor::setStateInformation (const void* data, int sizeInBytes)
     {
         imgs = std::make_unique<juce::XmlElement> (*e);
         xml->removeChildElement (e, true);
+    }
+    std::unique_ptr<juce::XmlElement> ls;
+    if (auto* e = xml->getChildByName ("LISTENERS"))
+    {
+        ls = std::make_unique<juce::XmlElement> (*e);
+        xml->removeChildElement (e, true);
+    }
+    // Listener inputs. v0.1/v0.2 projects stored them as a parameter "A<n>_input" (0 this track,
+    // 1 sidechain, 2-5 send A-D): translate those into names.
+    for (int a = 0; a < maya::kListeners; ++a)
+    {
+        juce::String src;
+        if (ls != nullptr)
+        {
+            for (auto* e : ls->getChildIterator())
+                if (e->getIntAttribute ("i", -1) == a)
+                    src = e->getStringAttribute ("src");
+        }
+        else
+        {
+            for (auto* e : xml->getChildIterator())
+                if (e->getStringAttribute ("id") == maya::listenerId (a, "input"))
+                {
+                    const int v = juce::roundToInt (e->getDoubleAttribute ("value"));
+                    src = v == 1 ? juce::String (kSideInput) : v >= 2 && v <= 5 ? "Send " + maya::sendChoices()[v - 1] : juce::String();
+                }
+        }
+        setListenerSource (a, src);
     }
     if (xml->hasTagName (apvts.state.getType()))
         apvts.replaceState (juce::ValueTree::fromXml (*xml));

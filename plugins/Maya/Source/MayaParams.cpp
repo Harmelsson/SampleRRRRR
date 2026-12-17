@@ -5,13 +5,13 @@ namespace maya
 // NOTE: append-only (the target list order is saved in projects, see MayaParams.h).
 static const ContDef kGlobal[G_Count] = {
     { "speed",    "SPEED",    0.0f, 3.0f,  1.0f,  1.0f, "How fast everything that moves on its own moves (flow, spin, orbit, glitch steps). 0 = frozen time." },
-    { "trails",   "TRAILS",   0.0f, 1.0f,  0.45f, -1.f, "Every frame keeps a fading copy of the last one: smears, light trails, liquid smoke. 1 = almost never fades." },
+    { "trails",   "TRAILS",   0.0f, 1.0f,  0.0f, -1.f, "Every frame keeps a fading copy of the last one: smears, light trails, liquid smoke. 1 = almost never fades." },
     { "tunnel",   "TUNNEL",  -1.0f, 1.0f,  0.0f,  -2.f, "The trails zoom: right = they fly towards you (tunnel), left = they fall away into the centre. Needs TRAILS." },
     { "twist",    "TWIST",   -1.0f, 1.0f,  0.0f,  -2.f, "The trails rotate every frame: spirals. Needs TRAILS." },
     { "melt",     "MELT",     0.0f, 1.0f,  0.0f,  -1.f, "The trails ripple like liquid / heat haze: everything that leaves a trail melts. Needs TRAILS." },
     { "rainbow",  "RAINBOW",  0.0f, 1.0f,  0.0f,  -1.f, "The trails shift their colour every frame: rainbow echoes. Needs TRAILS." },
-    { "bloom",    "BLOOM",    0.0f, 1.0f,  0.5f,  -1.f, "Glow around bright things." },
-    { "chroma",   "CHROMA",   0.0f, 1.0f,  0.08f, -1.f, "Red / green / blue drift apart towards the edges (lens / VHS colour split)." },
+    { "bloom",    "BLOOM",    0.0f, 1.0f,  0.0f,  -1.f, "Glow around bright things." },
+    { "chroma",   "CHROMA",   0.0f, 1.0f,  0.0f, -1.f, "Red / green / blue drift apart towards the edges (lens / VHS colour split)." },
     { "flash",    "FLASH",    0.0f, 1.0f,  0.0f,  -1.f, "Lights the whole picture up in the mood's brightest colour. Best driven by a kick listener." },
     { "shake",    "SHAKE",    0.0f, 1.0f,  0.0f,  -1.f, "Camera shake. Best driven by a kick listener." },
     { "orbit",    "ORBIT",   -1.0f, 1.0f,  0.0f,  -2.f, "The camera circles around the scene on its own (speed and direction). Shows the 3D depth." },
@@ -19,8 +19,8 @@ static const ContDef kGlobal[G_Count] = {
     { "zoom",     "ZOOM",     0.3f, 3.0f,  1.0f,  1.0f, "Camera zoom on the whole scene." },
     { "journey",  "JOURNEY",  0.0f, 1.0f,  0.0f,  -1.f, "Blends the colours from MOOD A (0) to MOOD B (1). Automate it across a track: dark -> light." },
     { "exposure", "EXPOSURE", 0.0f, 3.0f,  1.0f,  1.0f, "Overall brightness." },
-    { "vignette", "VIGNETTE", 0.0f, 1.0f,  0.45f, -1.f, "Darkens the corners." },
-    { "grain",    "GRAIN",    0.0f, 1.0f,  0.12f, -1.f, "Film grain / noise over the picture." },
+    { "vignette", "VIGNETTE", 0.0f, 1.0f,  0.0f, -1.f, "Darkens the corners." },
+    { "grain",    "GRAIN",    0.0f, 1.0f,  0.0f, -1.f, "Film grain / noise over the picture." },
 };
 
 static const ContDef kLayer[L_Count] = {
@@ -31,9 +31,9 @@ static const ContDef kLayer[L_Count] = {
     { "mesh",     "MESH",     0.0f, 1.0f,  0.0f,  -1.f, "Adds vertical lines to the scan lines: a wire mesh." },
     { "density",  "DENSITY",  0.0f, 1.0f,  0.55f, -1.f, "How many dots (2 000 .. 131 000) and how fine the lines. Lower = lighter on the computer." },
     { "size",     "SIZE",     0.0f, 1.0f,  0.3f,  -1.f, "Dot size." },
-    { "depth",    "DEPTH",   -1.0f, 1.0f,  0.35f, -2.f, "3D relief: bright parts come towards you (right) or sink in (left)." },
-    { "cut",      "DARK CUT", 0.0f, 1.0f,  0.06f, -1.f, "Hides the dark parts of the image: only the brighter shapes remain. Turn up to let a figure appear out of the dark." },
-    { "flow",     "FLOW",     0.0f, 1.0f,  0.08f, -1.f, "Dots drift on a flowing liquid current." },
+    { "depth",    "DEPTH",   -1.0f, 1.0f,  0.0f, -2.f, "3D relief: bright parts come towards you (right) or sink in (left)." },
+    { "cut",      "DARK CUT", 0.0f, 1.0f,  0.0f, -1.f, "Hides the dark parts of the image: only the brighter shapes remain. Turn up to let a figure appear out of the dark." },
+    { "flow",     "FLOW",     0.0f, 1.0f,  0.0f, -1.f, "Dots drift on a flowing liquid current." },
     { "liquid",   "LIQUID",   0.0f, 1.0f,  0.35f, -1.f, "Size of the current's swirls: left = big slow waves, right = fine turbulent detail." },
     { "swirl",    "SWIRL",   -1.0f, 1.0f,  0.0f,  -2.f, "Twists the image around its centre (more in the middle)." },
     { "wave",     "WAVE",     0.0f, 1.0f,  0.0f,  -1.f, "Ripples run out from the centre through the depth." },
@@ -48,7 +48,7 @@ static const ContDef kLayer[L_Count] = {
     { "tilt",     "TILT",    -1.0f, 1.0f,  0.0f,  -2.f, "Tilts the layer forward / back (up to 90 degrees): shows the depth relief." },
     { "turn",     "TURN",    -1.0f, 1.0f,  0.0f,  -2.f, "Turns the layer left / right (up to 90 degrees)." },
     { "spin",     "SPIN",    -1.0f, 1.0f,  0.0f,  -2.f, "Keeps rotating the layer (speed and direction)." },
-    { "color",    "COLOUR",   0.0f, 1.0f,  0.5f,  -1.f, "0 = the image's own colours, 1 = fully painted with the MOOD colours (by brightness)." },
+    { "color",    "COLOUR",   0.0f, 1.0f,  0.0f,  -1.f, "0 = the image's own colours, 1 = fully painted with the MOOD colours (by brightness)." },
     { "hue",      "HUE",     -1.0f, 1.0f,  0.0f,  -2.f, "Shifts all colours around the colour wheel." },
     { "light",    "LIGHT",    0.0f, 2.0f,  1.0f,  1.0f, "Brightness of the whole layer. 0 = layer off (costs nothing)." },
     // ---- added in v0.2.0 (append only) ----
@@ -58,26 +58,10 @@ static const ContDef kLayer[L_Count] = {
 const ContDef& globalDef (int i) { return kGlobal[i]; }
 const ContDef& layerDef (int i) { return kLayer[i]; }
 
-float layerDefault (int layer, int i)
+float layerDefault (int, int i)
 {
-    // Back layer (1): a big, dim, slowly flowing background, further away.
-    // Front layer (3): off at start (LIGHT 0) so the default scene stays light on the GPU.
-    if (layer == 0)
-    {
-        switch (i)
-        {
-            case L_z: return -1.5f;
-            case L_scale: return 1.9f;
-            case L_light: return 1.0f;
-            case L_flow: return 0.25f;
-            case L_density: return 0.5f;
-            case L_size: return 0.25f;
-            case L_color: return 0.8f;
-            default: break;
-        }
-    }
-    if (layer == 2 && i == L_light)
-        return 0.0f;
+    // User 2026-12-17: the plugin must open in its plain base form (no effect turned up, nothing
+    // modulated), so every layer starts from the same neutral defaults.
     return kLayer[i].def;
 }
 
@@ -122,11 +106,25 @@ bool decodeTarget (int t, int& layer, int& param)
     param = L_CountV1 + t % extra;
     return true;
 }
-juce::StringArray inputChoices() { return { "This track", "Sidechain", "Send A", "Send B", "Send C", "Send D" }; }
+juce::StringArray legacyInputChoices() { return { "This track", "Sidechain", "Send A", "Send B", "Send C", "Send D" }; }
 juce::StringArray listenerModeChoices() { return { "Level", "Hits" }; }
 juce::StringArray sourceChoices()
 {
     return { "Off", "Listener 1", "Listener 2", "Listener 3", "Listener 4", "Slow wave", "Drift" };
+}
+
+juce::Colour sourceColour (int source)
+{
+    switch (source)
+    {
+        case S_L1:    return juce::Colour (0xffff2a3c);   // blood red (the kick, usually)
+        case S_L2:    return juce::Colour (0xffff9a2e);   // amber
+        case S_L3:    return juce::Colour (0xffb45cff);   // violet
+        case S_L4:    return juce::Colour (0xff2ee6d6);   // cyan
+        case S_Wave:  return juce::Colour (0xff7cff5a);   // green
+        case S_Drift: return juce::Colour (0xffe8e2d6);   // bone white
+        default:      return juce::Colour (0xff6b6b6b);
+    }
 }
 
 static juce::String capitalised (const char* label)
@@ -226,15 +224,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         addChoice (layerChoiceId (l, "vclock"), pre + "Video clock", clockChoices(), 0);
     }
 
-    // Listeners: defaults = kick, bass, mids, hats.
-    static const float freq[] = { 55.0f, 160.0f, 1500.0f, 9000.0f };
-    static const float width[] = { 1.0f, 1.3f, 3.0f, 3.0f };
-    static const int mode[] = { 1, 0, 0, 1 };
-    static const float release[] = { 220.0f, 250.0f, 300.0f, 140.0f };
+    // Listeners start neutral: the whole spectrum of their input, LEVEL (user 2026-12-17: base form).
+    static const float freq[] = { 630.0f, 630.0f, 630.0f, 630.0f };
+    static const float width[] = { 10.0f, 10.0f, 10.0f, 10.0f };
+    static const int mode[] = { 0, 0, 0, 0 };
+    static const float release[] = { 250.0f, 250.0f, 250.0f, 250.0f };
     for (int a = 0; a < kListeners; ++a)
     {
         const String pre = "Listener " + String (a + 1) + " ";
-        addChoice (listenerId (a, "input"), pre + "Input", inputChoices(), 0);
+        // (v0.1/v0.2 had a "Listener n Input" choice here; v0.3 keeps the input as a name in the state.)
         NormalisableRange<float> fr (20.0f, 18000.0f);
         fr.setSkewForCentre (600.0f);
         addFloat (listenerId (a, "freq"), pre + "Frequency", fr, freq[a], "Hz");
@@ -245,21 +243,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         addFloat (listenerId (a, "release"), pre + "Release", NormalisableRange<float> (10.0f, 3000.0f, 0.0f, 0.4f), release[a], "ms");
     }
 
-    // Modulation slots: a starting routing so the picture moves with the music out of the box.
+    // Modulation slots: all empty at start (user 2026-12-17: "the initial preset should be just empty").
     struct Init { int src; int target; float amt; };
-    auto L1 = [] (int i) { return targetIndex (0, i); };
-    auto L2 = [] (int i) { return targetIndex (1, i); };
-    const Init init[kSlots] = {
-        { S_L1, L2 (L_explode), 0.10f },
-        { S_L1, G_flash, 0.12f },
-        { S_L2, L1 (L_flow), 0.45f },
-        { S_L3, L2 (L_swirl), 0.15f },
-        { S_L4, L2 (L_glitch), 0.30f },
-        { S_L4, G_chroma, 0.30f },
-        { S_L1, L2 (L_size), 0.10f },
-        { S_Wave, L1 (L_hue), 0.15f },
-        { S_Off, -1, 0.0f }, { S_Off, -1, 0.0f }, { S_Off, -1, 0.0f }, { S_Off, -1, 0.0f },
-    };
+    Init init[kSlots];
+    for (auto& i : init) i = { S_Off, -1, 0.0f };
     for (int s = 0; s < kSlots; ++s)
     {
         const String pre = "Mod " + String (s + 1) + " ";

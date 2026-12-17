@@ -5,12 +5,10 @@
 // 20 kHz) and keeps a fast "energy envelope" per band (instant attack, ~60 ms release, so a kick
 // shorter than one video frame is still seen by the next frame). Published as atomics.
 //
-// SENDS: Maya on any FL mixer track can publish its bands to one of 4 global "send" slots (A-D).
-// All instances of the plugin live in the same DLL inside FL's process, so a plain global is shared
-// between them. The instance that shows the picture reads them = several tracks drive one video with
-// no sidechain routing at all. (A bridged / separate-process plugin would not see the sends.)
+// Other tracks reach Maya through the Ear bus (EarBus.h): MAYA EAR plugins on single tracks publish
+// their bands there by name.
 //
-// RENDER THREAD (Listener): a listener picks one input and a frequency window, turns its energy into
+// RENDER THREAD (Listener): a listener gets one input's bands and a frequency window, turns its energy into
 // a 0..1 value (auto-levelled against its own recent peak, so quiet and loud tracks both move the
 // picture), either as LEVEL or as HITS (onsets only), with attack / release smoothing.
 #include <atomic>
@@ -32,14 +30,6 @@ inline int64_t nowMs()
     return std::chrono::duration_cast<std::chrono::milliseconds> (
                std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-
-/// One global send slot (A-D). Written by the sending instance's audio thread, read by any viewer.
-struct SendSlot
-{
-    BandArray bands {};
-    std::atomic<int64_t> stampMs { 0 };   // last write; a slot not written for 300 ms reads as silence
-};
-inline std::array<SendSlot, 4> gSends {};
 
 class BandAnalyzer
 {
@@ -124,7 +114,6 @@ private:
 
 struct ListenerSettings
 {
-    int input = 0;            // 0 this track, 1 sidechain, 2..5 send A..D
     float freq = 100.0f;      // centre, Hz
     float width = 1.0f;       // octaves
     int mode = 0;             // 0 level, 1 hits
