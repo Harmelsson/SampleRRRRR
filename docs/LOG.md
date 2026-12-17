@@ -738,3 +738,33 @@ voicing per key at 1/96 octave); live SUSTAIN made held notes louder (eigenvalue
 first hammer calibration too dark (pp partial 8 at -64 dB) -> target contact 3.0 -> 2.0 ms base; dynamics only 22 dB ->
 vmin exponent 0.6 + 1.2 x DYNAMICS.
 
+## 2026-12-17 — Maya v0.1.0: NEW audio-reactive image visualizer (thread "Build audio-reactive image visualizer")
+**User (verbatim-ish):** "a visual audio connected plugin ... if I put in an image ... it would get converted instantly into
+something liquidy ... really glitchy psychedelic ... the base of the image would stay pretty much coherent ... I would see
+the contours of it ... sort of a 3D looking shape, maybe built up with dots or connected lines ... could flow out, come into a
+3D space ... dissolve into nothingness, come together again ... multiple images which would transform into each other ...
+different tracks ... modulate the settings in a way that I set ... certain frequencies ... really CPU efficient ... fluid ...
+psytrance and techno, dark red light ... colorful psychedelic and sometimes whitish ... from dark kicks to something light and
+sacred ... layers: a forest in the background, Shiva in the front ... go crazy with glitches." End goal: a full software to
+make videos for tracks. "Just start building."
+**Built:** `plugins/Maya/` (effect, `Prtl` / `Maya`, VST3 + Standalone), audio passes through bit-identical (NaN scrub only,
+like SampleRRRRR). OpenGL 3.2 renderer (all per-dot work in the vertex shader): per image a 131k-dot cloud importance-sampled
+on brightness + edges, stored brightness-rank sorted under a bit-reversal permutation (morph pairs dots by rank; DENSITY = a
+prefix); scan lines + mesh sampled from the image texture. 3 layers x 4 image slots (IMAGE morph, FLY, empty = scatter),
+DEPTH relief, DARK CUT, FLOW/LIQUID, SWIRL, WAVE, EXPLODE, DISSOLVE, GLITCH, MIRROR (instanced kaleidoscope, 2-12 segments),
+transform, colour (10 moods, JOURNEY A->B). Post: feedback trails (max-combined; TUNNEL, TWIST, MELT, RAINBOW), bloom,
+chroma, flash, vignette, grain, quality scale. Audio: 30 third-octave bands per instance (4th-order), 4 listeners (input
+this track / sidechain / send A-D from other Maya instances via a process-wide global; level or hits; auto-levelled),
+12 mod slots (+ slow wave, drift), smoothing 50 ms (IMAGE 120 ms), integrated time/flow/spin/orbit. Images saved in the
+project (PNG if transparent, else JPEG, max 512 px). 5 generated built-ins (Mandala, Eye, Light being, Nebula, Tunnel).
+**Verified (Linux):** 43 checks (bands within 0.3 dB, leakage -91 dB, kick hits 13/14 at 140 BPM, hats stay 0 on a kick
+track, rank order + prefix brightness, transparency, state round trip, bit-identical pass-through, sends, smooth
+modulation; GL via EGL/llvmpipe: shaders link, picture renders, all-off = black, all-90 % no GL error, DISSOLVE 1 = gone).
+Demo video (32 s scripted journey on a synthesised 140 BPM track): project files `maya/maya-v0.1.0-demo.mp4`; screenshot
+`maya/maya-v0.1.0.png`. VST3 compiles. **Not verified:** on a real GPU / Windows / in FL (performance, DPI, focus).
+**Failed on the way:** (1) first demo frames were white blobs: additive trails (x5 brightness) + strong default kick
+explode -> max-combined trails, lower gains, kick routing 30 -> 10 %. (2) JUCE GL window under Xvfb: BadAtom -> EGL
+surfaceless. (3) listener: 2nd-order bands leaked (hats = 1.0 on a kick track); band ripple +2 dB at 100 Hz; hits test
+counted 7/16 (spacing too tight for the release, and a floor that followed the average) -> 4th-order bands, per-band power
+smoothing, hit floor fast-down / slow-up, test at 140 BPM.
+

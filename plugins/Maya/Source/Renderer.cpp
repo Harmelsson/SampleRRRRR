@@ -257,7 +257,7 @@ void main()
 
 const char* kFeedbackFS = R"(
 in vec2 vUV;
-uniform sampler2D uPrev;
+uniform sampler2D uPrev, uLayers;
 uniform float uKeep, uTunnel, uTwist, uMelt, uRainbow, uAspect, uTime;
 out vec4 fragColor;
 void main()
@@ -273,7 +273,10 @@ void main()
     vec3 col = texture (uPrev, uv).rgb;
     float inside = step (0.0, uv.x) * step (uv.x, 1.0) * step (0.0, uv.y) * step (uv.y, 1.0);
     col = max (hueRotate (col, uRainbow * 0.2), vec3 (0.0));
-    fragColor = vec4 (min (col * uKeep * inside, vec3 (64.0)), 1.0);
+    // max(), not +: a still picture keeps its brightness whatever TRAILS is; only what moves leaves
+    // fading copies behind (adding would brighten everything 5x at TRAILS 50 % and blow it out).
+    vec3 now = texture (uLayers, vUV).rgb;
+    fragColor = vec4 (min (max (col * uKeep * inside, now), vec3 (64.0)), 1.0);
 }
 )";
 
@@ -284,11 +287,11 @@ uniform vec2 uTexel;
 out vec4 fragColor;
 void main()
 {
-    // 4 taps (box-filtered downsample), keep what is brighter than 0.55.
+    // 4 taps (box-filtered downsample), keep what is brighter than 0.7.
     vec3 c = texture (uSrc, vUV + uTexel * vec2 (-1.0, -1.0)).rgb + texture (uSrc, vUV + uTexel * vec2 (1.0, -1.0)).rgb
            + texture (uSrc, vUV + uTexel * vec2 (-1.0, 1.0)).rgb + texture (uSrc, vUV + uTexel * vec2 (1.0, 1.0)).rgb;
     c *= 0.25;
-    fragColor = vec4 (max (c - vec3 (0.55), vec3 (0.0)), 1.0);
+    fragColor = vec4 (max (c - vec3 (0.7), vec3 (0.0)), 1.0);
 }
 )";
 
@@ -315,7 +318,7 @@ uniform sampler2D uScene, uBloom;
 uniform float uBloomAmt, uChroma, uFlash, uExposure, uVignette, uGrain, uAspect, uTime;
 uniform vec3 uFlashColor;
 out vec4 fragColor;
-vec3 sampleBoth (vec2 uv) { return texture (uScene, uv).rgb + texture (uBloom, uv).rgb * uBloomAmt * 1.6; }
+vec3 sampleBoth (vec2 uv) { return texture (uScene, uv).rgb + texture (uBloom, uv).rgb * uBloomAmt; }
 float tone (float x) { return x < 0.6 ? x : 0.6 + 0.4 * (1.0 - exp (-(x - 0.6) / 0.4)); }
 void main()
 {
@@ -422,7 +425,7 @@ void Renderer::release()
         if (g.ibo != 0) glDeleteBuffers (1, &g.ibo);
         g = {};
     }
-    for (auto* t : { &scene[0], &scene[1], &bloomA, &bloomB })
+    for (auto* t : { &scene[0], &scene[1], &layerBuf, &bloomA, &bloomB })
     {
         if (t->fbo != 0) glDeleteFramebuffers (1, &t->fbo);
         if (t->tex != 0) glDeleteTextures (1, &t->tex);
@@ -579,7 +582,7 @@ void Renderer::drawLayer (int l, const Frame& f, const float* mvp, const float* 
         const float dens = p[L_density];
         const int count = 2000 + (int) ((float) (kMaxPoints - 2000) * dens * dens);
         // Keep the total light roughly the same when the dot count changes.
-        const float gain = light * dots * 0.55f * std::sqrt (40000.0f / (float) count);
+        const float gain = light * dots * 0.32f * std::sqrt (40000.0f / (float) count);
         glUseProgram (progDots);
         setShapeUniforms (progDots, gain);
         glUniform1f (U (progDots, "uFly"), p[L_fly]);
@@ -626,7 +629,7 @@ void Renderer::drawLayer (int l, const Frame& f, const float* mvp, const float* 
         glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, g.ibo);
         glEnableVertexAttribArray (0);
         glVertexAttribPointer (0, 2, GL_FLOAT, GL_FALSE, 8, (void*) 0);
-        const float lineGain = light * 1.4f * std::sqrt (120.0f / (float) rows);
+        const float lineGain = light * 0.75f * std::sqrt (120.0f / (float) rows);
         if (lines > 0.001f)
         {
             setShapeUniforms (progLines, lineGain * lines);
@@ -655,6 +658,7 @@ void Renderer::render (const Frame& f, const ImageSet& images, int width, int he
     const int w = std::max (16, (int) std::lround ((float) width * rs)), h = std::max (16, (int) std::lround ((float) height * rs));
     ensureTarget (scene[0], w, h);
     ensureTarget (scene[1], w, h);
+    ensureTarget (layerBuf, w, h);
     ensureTarget (bloomA, std::max (4, w / 4), std::max (4, h / 4));
     ensureTarget (bloomB, std::max (4, w / 4), std::max (4, h / 4));
     const float aspect = (float) w / (float) h;
@@ -674,38 +678,14 @@ void Renderer::render (const Frame& f, const ImageSet& images, int width, int he
     glDisable (GL_CULL_FACE);
     glDisable (GL_SCISSOR_TEST);
 
-    // ---- 1. feedback ----
     Target& prev = scene[current];
     Target& cur = scene[1 - current];
-    glBindFramebuffer (GL_FRAMEBUFFER, cur.fbo);
-    glViewport (0, 0, w, h);
-    glDisable (GL_BLEND);
-    const float trails = f.g[G_trails];
-    const float keepPerFrame = 0.985f * (1.0f - std::pow (1.0f - trails, 2.2f));
-    const float keep = trails > 0.001f ? std::pow (keepPerFrame, std::max (0.001f, f.dt) * 60.0f) : 0.0f;
-    if (keep > 0.0f)
-    {
-        glUseProgram (progFeedback);
-        glActiveTexture (GL_TEXTURE0);
-        glBindTexture (GL_TEXTURE_2D, prev.tex);
-        glUniform1i (U (progFeedback, "uPrev"), 0);
-        const float fr = std::max (0.001f, f.dt) * 60.0f; // per-frame amounts scaled to 60 fps
-        glUniform1f (U (progFeedback, "uKeep"), keep);
-        glUniform1f (U (progFeedback, "uTunnel"), f.g[G_tunnel] * fr);
-        glUniform1f (U (progFeedback, "uTwist"), f.g[G_twist] * fr);
-        glUniform1f (U (progFeedback, "uMelt"), f.g[G_melt] * std::sqrt (fr));
-        glUniform1f (U (progFeedback, "uRainbow"), f.g[G_rainbow] * fr);
-        glUniform1f (U (progFeedback, "uAspect"), aspect);
-        glUniform1f (U (progFeedback, "uTime"), (float) std::fmod (f.time, 1000.0));
-        fullscreen();
-    }
-    else
-    {
-        glClearColor (0, 0, 0, 1);
-        glClear (GL_COLOR_BUFFER_BIT);
-    }
 
-    // ---- 2. layers ----
+    // ---- 1. layers (back first) into their own buffer ----
+    glBindFramebuffer (GL_FRAMEBUFFER, layerBuf.fbo);
+    glViewport (0, 0, w, h);
+    glClearColor (0, 0, 0, 0);
+    glClear (GL_COLOR_BUFFER_BIT);
     glEnable (GL_BLEND);
     glEnable (GL_PROGRAM_POINT_SIZE);
     const M4 proj = perspective (kFov, aspect, 0.05f, 60.0f);
@@ -723,6 +703,31 @@ void Renderer::render (const Frame& f, const ImageSet& images, int width, int he
     }
     glDisable (GL_PROGRAM_POINT_SIZE);
     glDisable (GL_BLEND);
+
+    // ---- 2. feedback: last frame (faded, zoomed, twisted, melted, hue-shifted) combined with the layers ----
+    glBindFramebuffer (GL_FRAMEBUFFER, cur.fbo);
+    glViewport (0, 0, w, h);
+    const float trails = f.g[G_trails];
+    const float keepPerFrame = 0.985f * (1.0f - std::pow (1.0f - trails, 2.2f));
+    const float keep = trails > 0.001f ? std::pow (keepPerFrame, std::max (0.001f, f.dt) * 60.0f) : 0.0f;
+    {
+        glUseProgram (progFeedback);
+        glActiveTexture (GL_TEXTURE1);
+        glBindTexture (GL_TEXTURE_2D, layerBuf.tex);
+        glActiveTexture (GL_TEXTURE0);
+        glBindTexture (GL_TEXTURE_2D, prev.tex);
+        glUniform1i (U (progFeedback, "uPrev"), 0);
+        glUniform1i (U (progFeedback, "uLayers"), 1);
+        const float fr = std::max (0.001f, f.dt) * 60.0f; // per-frame amounts scaled to 60 fps
+        glUniform1f (U (progFeedback, "uKeep"), keep);
+        glUniform1f (U (progFeedback, "uTunnel"), f.g[G_tunnel] * fr);
+        glUniform1f (U (progFeedback, "uTwist"), f.g[G_twist] * fr);
+        glUniform1f (U (progFeedback, "uMelt"), f.g[G_melt] * std::sqrt (fr));
+        glUniform1f (U (progFeedback, "uRainbow"), f.g[G_rainbow] * fr);
+        glUniform1f (U (progFeedback, "uAspect"), aspect);
+        glUniform1f (U (progFeedback, "uTime"), (float) std::fmod (f.time, 1000.0));
+        fullscreen();
+    }
 
     // ---- 3. bloom ----
     const float bloom = f.g[G_bloom];

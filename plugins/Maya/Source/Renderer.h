@@ -6,9 +6,11 @@
 // only sets ~40 numbers per layer per frame. Up to 3 layers x 131k dots stay cheap.
 //
 // One frame:
-//   1. FEEDBACK: last frame is copied into the new one, faded (TRAILS), zoomed (TUNNEL), rotated
-//      (TWIST), rippled (MELT), hue-shifted (RAINBOW)  -> liquid trails, tunnels, smoke;
-//   2. the 3 layers are drawn on top (back first): dot cloud, scan lines, mesh (additive "glow" or "solid");
+//   1. the 3 layers are drawn (back first) into their own buffer: dot cloud, scan lines, mesh
+//      (additive "glow" or "solid");
+//   2. FEEDBACK: last frame, faded (TRAILS), zoomed (TUNNEL), rotated (TWIST), rippled (MELT),
+//      hue-shifted (RAINBOW), combined with the layers by max() -> liquid trails, tunnels, smoke
+//      that never brighten a still picture;
 //   3. BLOOM: bright parts, quarter resolution, blurred;
 //   4. COMPOSITE to the screen: colour split (CHROMA), flash, exposure, soft tone curve, vignette, grain.
 // The scene buffers are half-float, so stacked glowing dots never clip before the tone curve.
@@ -63,7 +65,7 @@ private:
     unsigned int vao = 0;
     std::array<std::array<GpuImage, kImages>, kLayers> gpu {};
     std::array<Grid, kLayers> grids {};
-    Target scene[2], bloomA, bloomB;
+    Target scene[2], layerBuf, bloomA, bloomB;
     int current = 0;
     bool ready = false;
 };

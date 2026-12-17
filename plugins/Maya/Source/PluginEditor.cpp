@@ -103,7 +103,7 @@ public:
 
     void paintOverChildren (juce::Graphics& g) override
     {
-        if (targetIndex < 0)
+        if (targetIndex < 0 || ed.view.fps() <= 0.0f) // no frame rendered yet = nothing modulated to show
             return;
         const float v = ed.view.displayed (targetIndex);
         const float base = param != nullptr ? param->getValue() : v;
@@ -150,14 +150,14 @@ public:
     void resized() override
     {
         auto b = getLocalBounds().reduced (3, 0);
-        b.removeFromBottom (14);
-        box.setBounds (b.withSizeKeepingCentre (b.getWidth(), 24));
+        b.removeFromBottom (16);
+        box.setBounds (b.removeFromBottom (24));
     }
     void paint (juce::Graphics& g) override
     {
         g.setColour (theme::text());
         g.setFont (theme::sans (10.5f).withExtraKerningFactor (0.1f));
-        g.drawText (label, getLocalBounds().removeFromBottom (14), juce::Justification::centred);
+        g.drawText (label, getLocalBounds().removeFromBottom (15), juce::Justification::centred);
     }
     juce::ComboBox box;
 
@@ -677,6 +677,7 @@ MayaEditor::MayaEditor (MayaProcessor& p)
     for (int i = 0; i < 5; ++i)
     {
         auto* b = tabButtons.add (new juce::TextButton (names[i]));
+        b->setComponentID ("tab" + juce::String (i));
         b->setClickingTogglesState (false);
         b->onClick = [this, i] { showTab (i); };
         addAndMakeVisible (b);

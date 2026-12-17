@@ -66,7 +66,7 @@ float layerDefault (int layer, int i)
         {
             case L_z: return -1.5f;
             case L_scale: return 1.9f;
-            case L_light: return 0.55f;
+            case L_light: return 1.0f;
             case L_flow: return 0.25f;
             case L_density: return 0.5f;
             case L_size: return 0.25f;
@@ -167,8 +167,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
 {
     using namespace juce;
     AudioProcessorValueTreeState::ParameterLayout layout;
-    auto addFloat = [&] (const String& id, const String& name, NormalisableRange<float> r, float def)
-    { layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, r, def)); };
+    // Value text: "40 %" for 0..1 / -1..1 knobs, units where they have one, else 2 decimals.
+    auto addFloat = [&] (const String& id, const String& name, NormalisableRange<float> r, float def, String unit = {})
+    {
+        const bool unitless = unit.isEmpty();
+        const bool percent = unitless && r.start >= -1.0f && r.end <= 1.0f;
+        auto toText = [percent, unit] (float v, int)
+        {
+            if (percent) return String (juce::roundToInt (v * 100.0f)) + " %";
+            if (unit == "Hz") return v >= 1000.0f ? String (v / 1000.0f, 2) + " kHz" : String (juce::roundToInt (v)) + " Hz";
+            if (unit.isNotEmpty()) return String (v, v < 10.0f ? 1 : 0) + " " + unit;
+            return String (v, 2);
+        };
+        layout.add (std::make_unique<AudioParameterFloat> (ParameterID { id, 1 }, name, r, def,
+                                                           AudioParameterFloatAttributes().withStringFromValueFunction (toText)));
+    };
     auto addChoice = [&] (const String& id, const String& name, const StringArray& c, int def)
     { layout.add (std::make_unique<AudioParameterChoice> (ParameterID { id, 1 }, name, c, def)); };
 
@@ -199,25 +212,25 @@ juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         addChoice (listenerId (a, "input"), pre + "Input", inputChoices(), 0);
         NormalisableRange<float> fr (20.0f, 18000.0f);
         fr.setSkewForCentre (600.0f);
-        addFloat (listenerId (a, "freq"), pre + "Frequency", fr, freq[a]);
-        addFloat (listenerId (a, "width"), pre + "Width", NormalisableRange<float> (0.33f, 10.0f, 0.0f, 0.5f), width[a]);
+        addFloat (listenerId (a, "freq"), pre + "Frequency", fr, freq[a], "Hz");
+        addFloat (listenerId (a, "width"), pre + "Width", NormalisableRange<float> (0.33f, 10.0f, 0.0f, 0.5f), width[a], "oct");
         addChoice (listenerId (a, "mode"), pre + "Mode", listenerModeChoices(), mode[a]);
-        addFloat (listenerId (a, "range"), pre + "Range", NormalisableRange<float> (6.0f, 48.0f), 24.0f);
-        addFloat (listenerId (a, "attack"), pre + "Attack", NormalisableRange<float> (0.0f, 500.0f, 0.0f, 0.4f), 5.0f);
-        addFloat (listenerId (a, "release"), pre + "Release", NormalisableRange<float> (10.0f, 3000.0f, 0.0f, 0.4f), release[a]);
+        addFloat (listenerId (a, "range"), pre + "Range", NormalisableRange<float> (6.0f, 48.0f), 24.0f, "dB");
+        addFloat (listenerId (a, "attack"), pre + "Attack", NormalisableRange<float> (0.0f, 500.0f, 0.0f, 0.4f), 5.0f, "ms");
+        addFloat (listenerId (a, "release"), pre + "Release", NormalisableRange<float> (10.0f, 3000.0f, 0.0f, 0.4f), release[a], "ms");
     }
 
     // Modulation slots: a starting routing so the picture moves with the music out of the box.
     struct Init { int src; int target; float amt; };
     const int L2 = G_Count + 1 * L_Count, L1 = G_Count;
     const Init init[kSlots] = {
-        { S_L1, L2 + L_explode, 0.30f },
-        { S_L1, G_flash, 0.22f },
+        { S_L1, L2 + L_explode, 0.10f },
+        { S_L1, G_flash, 0.12f },
         { S_L2, L1 + L_flow, 0.45f },
         { S_L3, L2 + L_swirl, 0.15f },
         { S_L4, L2 + L_glitch, 0.30f },
         { S_L4, G_chroma, 0.30f },
-        { S_L1, L2 + L_size, 0.15f },
+        { S_L1, L2 + L_size, 0.10f },
         { S_Wave, L1 + L_hue, 0.15f },
         { S_Off, -1, 0.0f }, { S_Off, -1, 0.0f }, { S_Off, -1, 0.0f }, { S_Off, -1, 0.0f },
     };

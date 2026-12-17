@@ -4,7 +4,7 @@
 //   MayaTests --gl                         + renderer checks (needs OpenGL 3.2: xvfb-run on Linux)
 //   MayaTests --demo in.wav out.rgb W H    render a scripted demo video (raw RGB frames, 30 fps,
 //                                          bottom-up rows) driven by the audio file; see tests/make_demo.sh
-//   MayaTests --snapshot out.png           the editor as a PNG (xvfb-run)
+//   MayaTests --snapshot out.png [tab]     the editor as a PNG (tab 0-4; Linux, EGL for the picture)
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_opengl/juce_opengl.h>
@@ -448,7 +448,8 @@ static const Key kScript[] = {
     { 0.0f, "G_journey", 0.0f }, { 0.0f, "L2_cut", 0.75f }, { 7.0f, "L2_cut", 0.06f },
     { 0.0f, "L2_lines", 0.8f }, { 0.0f, "L2_dots", 0.7f }, { 0.0f, "L2_depth", 0.6f },
     { 0.0f, "L2_tilt", 0.25f }, { 7.5f, "L2_tilt", -0.1f },
-    { 0.0f, "L1_light", 0.35f }, { 0.0f, "G_trails", 0.55f },
+    { 0.0f, "L1_light", 0.6f }, { 0.0f, "G_trails", 0.55f },
+    { 0.0f, "L2_color", 0.9f }, { 14.0f, "L2_color", 0.9f }, { 18.0f, "L2_color", 0.5f },
     // 8-16 s: hats arrive: glitch + kaleidoscope + tunnel.
     { 8.0f, "L2_mirror", 0.0f }, { 11.0f, "L2_mirror", 0.85f }, { 15.0f, "L2_mirror", 0.85f }, { 16.5f, "L2_mirror", 0.0f },
     { 8.0f, "G_tunnel", 0.0f }, { 10.0f, "G_tunnel", 0.5f }, { 15.5f, "G_tunnel", 0.5f }, { 16.5f, "G_tunnel", 0.0f },
@@ -459,11 +460,16 @@ static const Key kScript[] = {
     { 16.0f, "L2_dissolve", 0.0f }, { 18.0f, "L2_dissolve", 0.5f }, { 21.0f, "L2_dissolve", 0.0f },
     { 16.0f, "G_orbit", 0.0f }, { 18.0f, "G_orbit", 0.35f }, { 23.5f, "G_orbit", 0.0f },
     { 16.0f, "G_rainbow", 0.0f }, { 22.0f, "G_rainbow", 0.25f },
-    { 16.0f, "L1_light", 0.35f }, { 22.0f, "L1_light", 0.8f },
+    { 16.0f, "L1_light", 0.6f }, { 22.0f, "L1_light", 1.2f },
     // 24-32 s: drop in the light: morph to the eye, wave, then everything dissolves at the end.
     { 24.0f, "L2_image", 1.0f }, { 26.0f, "L2_image", 2.0f },
     { 24.0f, "L2_wave", 0.0f }, { 25.0f, "L2_wave", 0.4f },
     { 24.0f, "G_twist", 0.0f }, { 26.0f, "G_twist", 0.3f },
+    // The front layer (tunnel, scan lines) opens behind the eye at the drop, the eye mirrors once.
+    { 0.0f, "L3_lines", 1.0f }, { 0.0f, "L3_dots", 0.3f }, { 0.0f, "L3_z", -2.5f }, { 0.0f, "L3_scale", 2.6f },
+    { 0.0f, "L3_depth", -0.8f }, { 0.0f, "L3_spin", 0.15f },
+    { 24.0f, "L3_light", 0.0f }, { 25.0f, "L3_light", 0.9f }, { 30.0f, "L3_light", 0.9f }, { 32.0f, "L3_light", 0.0f },
+    { 26.5f, "L2_mirror", 0.0f }, { 27.5f, "L2_mirror", 0.8f }, { 28.8f, "L2_mirror", 0.8f }, { 29.5f, "L2_mirror", 0.0f },
     { 29.5f, "L2_dissolve", 0.0f }, { 32.0f, "L2_dissolve", 1.0f },
     { 29.5f, "L1_dissolve", 0.0f }, { 32.0f, "L1_dissolve", 1.0f },
 };
@@ -546,22 +552,58 @@ static int renderDemo (const juce::File& wav, const juce::File& out, int W, int 
     return 0;
 }
 
-static int snapshot (const juce::File& out)
+// The editor as a PNG: the panel via a component snapshot, the picture area filled with a frame from
+// the real renderer (head-less EGL; the GL view itself can't be captured without a window).
+static int snapshot (const juce::File& out, int layerTab)
 {
     MayaProcessor p;
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
-    juce::DocumentWindow win ("Maya", juce::Colours::black, 0);
-    win.setContentNonOwned (ed.get(), true);
-    win.setVisible (true);
-    juce::MessageManager::getInstance()->runDispatchLoopUntil (2500);
-    // The GL picture is not part of a component snapshot: grab the window's real pixels instead
-    // is not portable, so the PNG shows the panel (and the picture area as rendered by the peer, if any).
+    auto* me = dynamic_cast<MayaEditor*> (ed.get());
+    if (layerTab >= 0)
+        if (auto* tabs = me->findChildWithID ("tab" + juce::String (layerTab)))
+            if (auto* b = dynamic_cast<juce::Button*> (tabs)) b->triggerClick();
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+    const auto area = me->view.getBounds();
+
+    GLHarness gl;
+    if (gl.open())
+    {
+        VisualState vs;
+        vs.bind (p.apvts);
+        Frame f;
+        const float silence[kBands] {};
+        ListenerInputs in; in.bands[0] = silence;
+        Renderer r;
+        Offscreen off;
+        std::vector<uint8_t> px;
+        if (r.init())
+        {
+            off.create (area.getWidth(), area.getHeight());
+            for (int i = 0; i < 90; ++i)
+            {
+                vs.update (1.0f / 30.0f, in, f);
+                r.render (f, p.getImages(), off.w, off.h, off.fbo);
+            }
+            px = off.read();
+            juce::Image pic (juce::Image::RGB, off.w, off.h, false);
+            for (int y = 0; y < off.h; ++y)
+                for (int x = 0; x < off.w; ++x)
+                {
+                    const auto* c = &px[(size_t) (((off.h - 1 - y) * off.w + x) * 3)];
+                    pic.setPixelAt (x, y, juce::Colour (c[0], c[1], c[2]));
+                }
+            juce::Graphics g (img);
+            g.drawImageAt (pic, area.getX(), area.getY());
+            r.release();
+            off.destroy();
+        }
+        gl.close();
+    }
     juce::FileOutputStream fos (out);
     fos.setPosition (0);
     fos.truncate();
     juce::PNGImageFormat().writeImageToStream (img, fos);
-    win.setVisible (false);
     return 0;
 }
 
@@ -574,7 +616,7 @@ int main (int argc, char** argv)
     if (args[0] == "--demo" && args.size() >= 5)
         return renderDemo (juce::File (args[1]), juce::File (args[2]), args[3].getIntValue(), args[4].getIntValue());
     if (args[0] == "--snapshot" && args.size() >= 2)
-        return snapshot (juce::File (args[1]));
+        return snapshot (juce::File (args[1]), args.size() >= 3 ? args[2].getIntValue() : -1);
 
     testParams();
     testAnalyzer();
