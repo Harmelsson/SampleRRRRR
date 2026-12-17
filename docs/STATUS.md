@@ -1,26 +1,30 @@
 # Status
 
-_Last updated: 2026-12-17 (Maya v0.2.0: videos + per-slot ADJUST conversion)_
+_Last updated: 2026-12-17 (Maya v0.3.0: MAYA EAR per track, drag-to-knob modulation, plain start)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
 
-## Maya v0.2.0 (audio-reactive image + video visualizer, OpenGL) — waiting for the user's eyes
-`plugins/Maya/` (effect, `Prtl` / `Maya`). **Manual: `plugins/Maya/MANUAL.md`.** Audio passes through untouched; images
-become GPU dot clouds / scan lines / mesh in 3D (3 layers x 4 slots, morph, flow, swirl, explode, dissolve, glitch,
-kaleidoscope, trails, moods + JOURNEY); 4 listeners (this track / sidechain / sends from other Maya instances) -> 12 mod slots.
-User on v0.1: "magnificent". **v0.2:** slots take **videos** (Media Foundation on Windows, pre-decoded to 384 px, every frame
--> its own 65k dot cloud on a worker thread; VID SPEED + VID CLOCK Free/Song per layer) and every slot has an **ADJUST**
-panel (exposure, contrast, black/white levels, midtones, saturation, contours, edge fade, KEY dark/light/background colour,
-invert, preview). 62 headless checks (video via ffmpeg on Linux; the Windows decoder is only compiled by CI, never run yet).
-Demos: project files `maya/maya-v0.1.0-demo.mp4`, `maya/maya-v0.2.0-video-demo.mp4`.
-### What to look for (Maya v0.2.0)
-1. Load a video (mp4 first): does it load (progress bar), play smoothly, loop? Error text instead? Which format/codec?
-2. VID CLOCK Song: does it follow FL's play position (same frames each time you play from the same spot)?
-3. A picture with an unwanted background: KEY + KEY AMOUNT + BLACK: can you make it disappear? Which knob helped most?
-4. CONTOURS 200 % (line drawing) vs 0 % (filled): useful? Missing a conversion knob?
-5. CPU/GPU with a video on 2 layers; memory with long videos (each is held at most ~240 MB).
+## Maya v0.3.0 (audio-reactive image + video visualizer, OpenGL) — waiting for the user's eyes
+`plugins/Maya/` (effect, `Prtl` / `Maya`) + **MAYA EAR** (`Prtl` / `MyEr`, `plugins/Maya/Ear/`, same zip).
+**Manual: `plugins/Maya/MANUAL.md`.** Images/videos -> GPU dot clouds / lines / mesh in 3D (3 layers x 4 slots, per-slot
+ADJUST conversion, morph, flow, glitch, kaleidoscope, trails, moods); 4 listeners -> 16 mod slots.
+User on v0.1: "magnificent". v0.2 (merged): videos + ADJUST. **v0.3** (user feedback 2026-12-17):
+- **Maya Ear** on single tracks publishes its bands by name on a shared-memory bus (temp file, `EarBus.h`); Maya on the
+  master lists them per listener (input menu) + **AUTO-ROUTE EARS** (kick pumps, bass light/dark, hats front layer + glitch).
+- **MODULATORS side panel** (MOD button): listener cards with drag handles -> drop on any knob; coloured rings on knobs,
+  drag ring = amount, right-click = routes; AUDIO tab = 16-row list, mouse wheel over TARGET flips through knobs live.
+- **Plain start**: no routes, effects at 0, one picture. Old projects keep their settings (listener INPUT migrated).
+- "FL crashed when I deleted Maya" (v0.1): editor now stops the GL thread first, LnF destroyed last; open/close cycles
+  tested (incl. under AddressSanitizer). Cause not proven: tell me if it still happens.
+89 headless checks (GL ones via EGL). Windows video decoding (Media Foundation) still only compiled by CI, never run.
+### What to look for (Maya v0.3.0)
+1. Maya Ear on kick / bass / hats tracks (click KICK / BASS / HATS), Maya on master: do the names show up (AUTO-ROUTE)?
+   Does the Ear's bottom line turn green ("Maya is listening")? Does the Ear take FL's track name by itself?
+2. Drag a listener's dot onto knobs; drag the coloured ring; right-click a knob. Fast enough now? Anything still clumsy?
+3. AUDIO tab: scroll over a TARGET: useful? Delete Maya from the master again: still a crash?
+4. Videos (v0.2): mp4 loads and plays? VID CLOCK Song follows FL? ADJUST/KEY removes backgrounds?
 
 ## Elegy v0.1.0 (NEW: modern concert grand + lush hall, microtonal) — waiting for the user's ears
 `plugins/Elegy/` (instrument, `Prtl` / `Elgy`). **Manual: `plugins/Elegy/MANUAL.md`; research: `plugins/Elegy/README.md`.**

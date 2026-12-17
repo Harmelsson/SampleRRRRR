@@ -108,9 +108,11 @@ User idea from a Paint sketch: spectrum around a circle, change the sound by cha
 ## Visuals (audio in -> picture)
 | # | Name | What it does | Weird | Risk | Status |
 |---|---|---|---|---|---|
-| V1 | **Maya** | Audio-reactive image visualizer (user 2026-12-17: "images converted into something liquidy, glitchy, psychedelic", layers, morphs, audio drives the settings; end goal = full software to make videos for tracks). Images -> GPU dot clouds (importance-sampled on brightness + edges) + scan lines / mesh; 3 layers x 4 images (morph between them, empty = scatter into nothing); depth relief, flow, swirl, wave, explode, dissolve, glitch, kaleidoscope; feedback trails (tunnel, twist, melt, rainbow); moods + JOURNEY; 4 listeners (any input incl. sends from other Maya instances) -> 12 mod slots. | 🔴 | med | **testing** — v0.2.0 (videos + per-slot ADJUST: exposure, levels, key out background, contours) |
+| V1 | **Maya** | Audio-reactive image visualizer (user 2026-12-17: "images converted into something liquidy, glitchy, psychedelic", layers, morphs, audio drives the settings; end goal = full software to make videos for tracks). Images -> GPU dot clouds (importance-sampled on brightness + edges) + scan lines / mesh; 3 layers x 4 images (morph between them, empty = scatter into nothing); depth relief, flow, swirl, wave, explode, dissolve, glitch, kaleidoscope; feedback trails (tunnel, twist, melt, rainbow); moods + JOURNEY; 4 listeners (any input incl. sends from other Maya instances) -> 12 mod slots. | 🔴 | med | **testing** — v0.3.0 (Maya Ear per track, drag-to-knob modulation, plain start; v0.2 videos + ADJUST) |
 
 ### Maya — next ideas
+- Shipped v0.3: Maya Ear (per-track listening by name), MODULATORS side panel with drag-to-knob, AUTO-ROUTE by role.
+  Next: per-route curve / smoothing, envelope-follower shapes, MIDI notes from FL as sources, presets/scenes.
 - Shipped v0.2: video slots (VID SPEED, VID CLOCK Song), per-slot conversion ADJUST. Next for video: optical-flow dot
   motion between frames, frame blending, keyframe-able ADJUST (now not automatable: it's per picture, not a knob).
 - **Video export** synced to the song (render offline at the song's tempo / from FL's playback, to mp4): the user's end goal.

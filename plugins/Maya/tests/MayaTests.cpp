@@ -4,11 +4,12 @@
 //   MayaTests --gl                         + renderer checks (needs OpenGL 3.2: xvfb-run on Linux)
 //   MayaTests --demo in.wav out.rgb W H [video]  render a scripted demo video (with a video: the v0.2 video demo) (raw RGB frames, 30 fps,
 //                                          bottom-up rows) driven by the audio file; see tests/make_demo.sh
-//   MayaTests --snapshot out.png [tab]     the editor as a PNG (tab 0-4; Linux, EGL for the picture)
+//   MayaTests --snapshot out.png [tab] [plain|classic|ears]  the editor as a PNG (tab 0-4; Linux, EGL for the picture)
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_opengl/juce_opengl.h>
 #include "PluginEditor.h"
+#include "EarProcessor.h"
 #include "PluginProcessor.h"
 #include "Renderer.h"
 #include "VisualState.h"
@@ -206,15 +207,18 @@ static void testStateAndAudio()
     check (a.media.waitUntilIdle (5000), "media worker finishes the default pictures + a new one");
     juce::MemoryBlock mb;
     a.getStateInformation (mb);
+    a.setListenerSource (2, "Kick");
+    a.getStateInformation (mb);
     MayaProcessor b;
-    b.media.clear (1, 0);
+    b.media.clear (0, 0);
     b.setStateInformation (mb.getData(), (int) mb.getSize());
     b.media.waitUntilIdle (5000);
     const auto img = b.getImage (2, 3);
     check (img != nullptr && img->name == "orb.png" && img->width == 64, "loaded image survives save / load (name, size)");
     const auto ra = b.media.getAdjust (2, 3);
     check (ra.key == 1 && std::abs (ra.exposure - 0.5f) < 1e-4f && std::abs (ra.fade - 0.3f) < 1e-4f, "its ADJUST settings survive save / load");
-    check (b.getImage (1, 0) != nullptr && b.getImage (1, 0)->builtin == 2, "built-in slot restored by index");
+    check (b.getImage (0, 0) != nullptr && b.getImage (0, 0)->builtin == 2, "built-in slot restored by index");
+    check (b.listenerSource (2) == "Kick" && b.listenerSource (0).isEmpty(), "listener inputs (by name) survive save / load");
     check (b.getImage (1, 3) == nullptr, "empty slot stays empty");
     check (std::abs (b.apvts.getRawParameterValue ("L2_explode")->load() - 0.7f) < 1e-4f
            && std::abs (b.apvts.getRawParameterValue ("M3_amt")->load() + 0.5f) < 1e-4f, "parameters survive save / load");
@@ -237,25 +241,183 @@ static void testStateAndAudio()
         for (int i = 0; i < 512; ++i) same = same && juce::exactlyEqual (buf.getSample (ch, i), ref.getSample (ch, i));
     check (same, "audio passes through bit-identical (incl. peaks above 0 dBFS); Inf -> silence");
 
-    // Sends: an instance on another track sends to B, the viewer reads it.
-    MayaProcessor sender, viewer;
-    sender.prepareToPlay (48000.0, 480);
-    viewer.prepareToPlay (48000.0, 480);
-    setParam (sender, "G_send", 2.0f); // B
+    // Old projects: v0.2 stored the listener input as a parameter (A<n>_input, 3 = Send B).
+    {
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        if (auto* ls = xml->getChildByName ("LISTENERS")) xml->removeChildElement (ls, true);
+        auto* prm = xml->createNewChildElement ("PARAM");
+        prm->setAttribute ("id", "A2_input");
+        prm->setAttribute ("value", 3.0);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        MayaProcessor c;
+        c.setStateInformation (old.getData(), (int) old.getSize());
+        check (c.listenerSource (1) == "Send B" && c.listenerSource (0).isEmpty(), "v0.2 project: listener INPUT Send B becomes the input named \"Send B\"");
+    }
+}
+
+static void feedTone (juce::AudioProcessor& p, float hz, int blocks = 50)
+{
     juce::AudioBuffer<float> tone (2, 480);
-    for (int blk = 0; blk < 50; ++blk)
+    juce::MidiBuffer midi;
+    static int64_t phase = 0;
+    for (int blk = 0; blk < blocks; ++blk)
     {
         for (int i = 0; i < 480; ++i)
         {
-            const float v = 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * 60.0 * (blk * 480 + i) / 48000.0);
+            const float v = 0.5f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * (double) phase++ / 48000.0);
             tone.setSample (0, i, v); tone.setSample (1, i, v);
         }
-        sender.processBlock (tone, midi);
+        p.processBlock (tone, midi);
     }
-    std::array<std::array<float, kBands>, 6> store {};
-    ListenerInputs in;
-    viewer.readBands (store, in);
-    check (toDb (in.bands[3][4]) > -12.0f && toDb (in.bands[2][4]) < -100.0f, "send B carries the other track's 63 Hz band (" + juce::String (toDb (in.bands[3][4]), 1) + " dB), send A silent");
+}
+
+static bool hasEar (MayaProcessor& p, const juce::String& n)
+{
+    for (auto& e : p.availableEars()) if (e.name == n) return true;
+    return false;
+}
+
+static void testEars()
+{
+    // The bus itself, on its own file (two objects = two plugins / DLLs mapping the same pages).
+    const auto file = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("MayaEarBus-test.bin");
+    file.deleteFile();
+    {
+        EarBus one (file), two (file);
+        check (one.isOpen() && two.isOpen(), "Ear bus: two mappings of one file open");
+        const auto idA = EarBus::newOwnerId(), idB = EarBus::newOwnerId();
+        const int sa = one.claim (idA), sb = one.claim (idB);
+        check (sa >= 0 && sb >= 0 && sa != sb && one.claim (idA) == sa, "claim: own slot each, claiming again keeps it");
+        one.setName (idA, "Drums"); one.setName (idB, "Drums");
+        one.heartbeat (idA); one.heartbeat (idB);
+        (*one.bandsFor (idA))[5].store (0.25f); (*one.bandsFor (idB))[5].store (0.5f);
+        one.touch (idA, nowMs()); one.touch (idB, nowMs());
+        float bands[kBands];
+        const bool got = two.read ("drums", bands);
+        check (got && std::abs (bands[5] - 0.75f) < 1e-6f, "the other mapping reads them; two Ears with one name add up (case-insensitive)");
+        const auto l = two.list();
+        check (l.size() == 1 && l[0].name == "Drums" && l[0].live, "list: one entry per name, live");
+        check (one.isHeard (idA), "the writer sees that a Maya read it (\"heard\")");
+        one.release (idA);
+        check (two.read ("Drums", bands) && std::abs (bands[5] - 0.5f) < 1e-6f, "released slot no longer counts");
+        int claimed = 0;
+        std::vector<uint64_t> ids;
+        for (int i = 0; i < kBusSlots + 3; ++i) { ids.push_back (EarBus::newOwnerId()); if (one.claim (ids.back()) >= 0) { one.heartbeat (ids.back()); ++claimed; } }
+        check (claimed == kBusSlots - 1, "bus full: " + juce::String (claimed) + " more Ears fit (32 slots), the rest fail cleanly");
+    }
+    file.deleteFile();
+
+    // Real plugins on the default bus: an Ear on the "kick track", Maya on the "master".
+    MayaProcessor maya;
+    maya.prepareToPlay (48000.0, 480);
+    {
+        EarProcessor ear;
+        ear.prepareToPlay (48000.0, 480);
+        check (ear.isOnBus(), "Maya Ear claims a place on the bus");
+        juce::AudioProcessor::TrackProperties tp;
+        tp.name = juce::String ("Kick 909");
+        ear.updateTrackProperties (tp);
+        ear.tick();
+        check (ear.getEarName() == "Kick 909" && hasEar (maya, "Kick 909"), "Ear takes FL's track name; Maya lists it");
+        ear.setEarName ("Kick", true);
+        tp.name = juce::String ("Insert 5");
+        ear.updateTrackProperties (tp);
+        check (ear.getEarName() == "Kick" && hasEar (maya, "Kick") && ! hasEar (maya, "Kick 909"), "a typed name wins over the track name");
+
+        // Pass-through of the Ear.
+        juce::AudioBuffer<float> buf (2, 256), ref;
+        juce::Random r (3);
+        for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < 256; ++i) buf.setSample (ch, i, r.nextFloat() * 2.0f - 1.0f);
+        ref.makeCopyOf (buf);
+        juce::MidiBuffer midi;
+        ear.processBlock (buf, midi);
+        bool same = true;
+        for (int ch = 0; ch < 2; ++ch) for (int i = 0; i < 256; ++i) same = same && juce::exactlyEqual (buf.getSample (ch, i), ref.getSample (ch, i));
+        check (same, "Maya Ear passes audio through bit-identical");
+
+        feedTone (ear, 60.0f);
+        maya.setListenerSource (0, "Kick");
+        std::array<std::array<float, kBands>, kListeners> store {};
+        ListenerInputs in;
+        maya.readBands (store, in);
+        check (toDb (in.bands[0][4]) > -12.0f, "listener 1 (input Kick) hears the Ear's 63 Hz band (" + juce::String (toDb (in.bands[0][4]), 1) + " dB)");
+        check (toDb (in.bands[1][4]) < -100.0f, "listener 2 (this track, silent) hears nothing of it");
+        check (ear.isHeard(), "the Ear shows that Maya is listening");
+
+        // Maya's own SEND (Maya on another track) uses the same bus, as "Send B".
+        MayaProcessor sender;
+        sender.prepareToPlay (48000.0, 480);
+        setParam (sender, "G_send", 2.0f);
+        sender.tickBus();
+        feedTone (sender, 1000.0f);
+        maya.setListenerSource (1, "Send B");
+        maya.readBands (store, in);
+        check (toDb (in.bands[1][16]) > -12.0f && hasEar (maya, "Send B"), "a Maya with SEND TO B is heard as \"Send B\"");
+
+        // Modulation editing (what drag-and-drop does).
+        const int s1 = maya.addModulation (S_L1, targetIndex (1, L_size), 0.3f);
+        const int s2 = maya.addModulation (S_L1, targetIndex (1, L_size), 0.5f);
+        check (s1 >= 0 && s1 == s2 && std::abs (maya.slotAmount (s1) - 0.5f) < 1e-4f, "dropping the same source on the same knob again changes the amount, no second slot");
+        const int s3 = maya.addModulation (S_L2, targetIndex (1, L_size), -0.2f);
+        check (maya.modulationsOf (targetIndex (1, L_size)).size() == 2 && s3 != s1, "two sources on one knob");
+        maya.removeModulation (s1);
+        check (maya.modulationsOf (targetIndex (1, L_size)).size() == 1, "remove one route");
+
+        // AUTO-ROUTE by role.
+        EarProcessor bass, hats;
+        bass.setEarName ("Sub Bass", true);
+        hats.setEarName ("HiHats", true);
+        feedTone (bass, 50.0f, 5);
+        feedTone (hats, 9000.0f, 5);
+        const auto msg = maya.autoRouteEars();
+        check (maya.listenerSource (0) == "Kick" && maya.listenerSource (1) == "Sub Bass" && maya.listenerSource (2) == "HiHats",
+               "AUTO-ROUTE: listeners 1-3 = Kick, Sub Bass, HiHats (" + msg + ")");
+        check ((int) maya.apvts.getRawParameterValue ("A1_mode")->load() == 1 && (int) maya.apvts.getRawParameterValue ("A2_mode")->load() == 0,
+               "kick listens for HITS, bass follows the LEVEL");
+        check (! maya.modulationsOf (targetIndex (1, L_size)).empty() && ! maya.modulationsOf (targetIndex (2, L_light)).empty()
+               && ! maya.modulationsOf (G_exposure).empty(), "kick pumps (L2 size), bass brings light (exposure), hats bring the front layer");
+    }
+    // The Ears are gone (plugins removed): they drop out of the list.
+    check (! hasEar (maya, "Kick") && ! hasEar (maya, "Sub Bass"), "removed Ears disappear from Maya's list");
+}
+
+static void testFreshStart()
+{
+    MayaProcessor p;
+    bool none = true;
+    for (int s = 0; s < kSlots; ++s) none = none && p.slotSource (s) == S_Off && p.slotTarget (s) < 0;
+    check (none, "a fresh Maya has no modulation routes");
+    bool neutral = true;
+    for (int l = 0; l < kLayers; ++l)
+        for (int i : { L_flow, L_swirl, L_wave, L_explode, L_dissolve, L_glitch, L_mirror, L_depth, L_cut, L_color, L_spin })
+            neutral = neutral && std::abs (p.apvts.getRawParameterValue (layerId (l, i))->load()) < 1e-6f;
+    for (int i : { G_trails, G_tunnel, G_twist, G_melt, G_rainbow, G_bloom, G_chroma, G_flash, G_shake, G_orbit, G_vignette, G_grain })
+        neutral = neutral && std::abs (p.apvts.getRawParameterValue (globalId (i))->load()) < 1e-6f;
+    check (neutral, "a fresh Maya: every effect knob at its plain position");
+    p.media.waitUntilIdle (5000);
+    int pics = 0;
+    for (int l = 0; l < kLayers; ++l) for (int s = 0; s < kImages; ++s) pics += p.getImage (l, s) != nullptr ? 1 : 0;
+    check (pics == 1 && p.getImage (0, 0) != nullptr, "a fresh Maya: one picture (layer 1), every other slot empty");
+}
+
+static void testEditorLifecycle()
+{
+    // Open and close the window while things are happening (FL crashed when Maya was removed, v0.1).
+    for (int round = 0; round < 3; ++round)
+    {
+        auto p = std::make_unique<MayaProcessor>();
+        p->prepareToPlay (48000.0, 480);
+        EarProcessor ear;
+        ear.setEarName ("Kick", true);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (p->createEditor());
+        ed->setSize (1440, 860);
+        p->media.loadVideo (1, 0, juce::File (juce::String (MAYA_TEST_DATA) + "/red_blue_2s.mp4"));   // decoding while we close
+        feedTone (*p, 60.0f, 5);
+        ed.reset();
+        p.reset();
+    }
+    check (true, "editor + processor created and destroyed 3x (with an Ear and a video loading) without a crash");
 }
 
 static float meanAlpha (const ImageData& d, int x0, int y0, int x1, int y1)
@@ -527,6 +689,7 @@ static void testRenderer()
             setParam (p, layerId (l, i), p.apvts.getParameter (layerId (l, i))->convertFrom0to1 (0.9f));
     for (int i : { G_trails, G_tunnel, G_twist, G_melt, G_rainbow, G_bloom, G_chroma, G_flash, G_shake, G_orbit })
         setParam (p, globalId (i), p.apvts.getParameter (globalId (i))->convertFrom0to1 (0.9f));
+    setParam (p, "G_vignette", 0.45f);   // (FLASH 90 % is a near-white frame by design; the corners must still be darker)
     const double wild = renderFrames (20);
     gl.run ([&] { err = glGetError(); });
     check (err == GL_NO_ERROR && wild > 1.0 && wild < 250.0, "everything at 90 %: renders, no GL error (mean " + juce::String (wild, 1) + ")");
@@ -539,6 +702,42 @@ static void testRenderer()
 
     gl.run ([&] { r.release(); off.destroy(); });
     gl.close();
+}
+
+// v0.1's starting scene (images, layer 1 look, listener windows, routing). v0.3 starts plain (user's
+// wish), so the demos set this up themselves to stay comparable.
+static void classicScene (MayaProcessor& p)
+{
+    p.media.setStill (0, 0, cachedBuiltin (3));
+    p.media.setStill (1, 0, cachedBuiltin (2));
+    p.media.setStill (1, 1, cachedBuiltin (0));
+    p.media.setStill (1, 2, cachedBuiltin (1));
+    p.media.setStill (2, 0, cachedBuiltin (4));
+    setParam (p, "L1_z", -1.5f); setParam (p, "L1_scale", 1.9f); setParam (p, "L1_flow", 0.25f);
+    setParam (p, "L1_density", 0.5f); setParam (p, "L1_size", 0.25f); setParam (p, "L1_color", 0.8f);
+    setParam (p, "L3_light", 0.0f);
+    for (int l = 0; l < kLayers; ++l)
+    {
+        if (l > 0) { setParam (p, layerId (l, L_flow), 0.08f); setParam (p, layerId (l, L_color), 0.5f); }
+        setParam (p, layerId (l, L_depth), 0.35f); setParam (p, layerId (l, L_cut), 0.06f);
+    }
+    setParam (p, "G_trails", 0.45f); setParam (p, "G_bloom", 0.5f); setParam (p, "G_chroma", 0.08f);
+    setParam (p, "G_vignette", 0.45f); setParam (p, "G_grain", 0.12f);
+    const float freq[] = { 55.0f, 160.0f, 1500.0f, 9000.0f }, width[] = { 1.0f, 1.3f, 3.0f, 3.0f }, rel[] = { 220.0f, 250.0f, 300.0f, 140.0f };
+    const int mode[] = { 1, 0, 0, 1 };
+    for (int a = 0; a < kListeners; ++a)
+    {
+        setParam (p, listenerId (a, "freq"), freq[a]); setParam (p, listenerId (a, "width"), width[a]);
+        setParam (p, listenerId (a, "mode"), (float) mode[a]); setParam (p, listenerId (a, "release"), rel[a]);
+    }
+    p.addModulation (S_L1, targetIndex (1, L_explode), 0.10f);
+    p.addModulation (S_L1, G_flash, 0.12f);
+    p.addModulation (S_L2, targetIndex (0, L_flow), 0.45f);
+    p.addModulation (S_L3, targetIndex (1, L_swirl), 0.15f);
+    p.addModulation (S_L4, targetIndex (1, L_glitch), 0.30f);
+    p.addModulation (S_L4, G_chroma, 0.30f);
+    p.addModulation (S_L1, targetIndex (1, L_size), 0.10f);
+    p.addModulation (S_Wave, targetIndex (0, L_hue), 0.15f);
 }
 
 // ---- Demo video ---------------------------------------------------------------------------------------
@@ -632,6 +831,7 @@ static int renderDemo (const juce::File& wav, const juce::File& out, int W, int 
     GLHarness gl;
     if (! gl.open()) { std::cerr << "no GL\n"; return 1; }
     MayaProcessor p;
+    classicScene (p);
     if (video.existsAsFile())
     {
         Adjust key;
@@ -691,9 +891,30 @@ static int renderDemo (const juce::File& wav, const juce::File& out, int W, int 
 
 // The editor as a PNG: the panel via a component snapshot, the picture area filled with a frame from
 // the real renderer (head-less EGL; the GL view itself can't be captured without a window).
-static int snapshot (const juce::File& out, int layerTab)
+static int snapshot (const juce::File& out, int layerTab, const juce::String& scene)
 {
     MayaProcessor p;
+    // "ears": three Maya Ears (kick, bass, hats tracks) + AUTO-ROUTE, like a real session.
+    std::vector<std::unique_ptr<EarProcessor>> ears;
+    if (scene == "ears" || scene == "classic")
+    {
+        classicScene (p);
+        for (int s = 0; s < kSlots; ++s) p.removeModulation (s);
+    }
+    if (scene == "ears")
+    {
+        for (auto n : { "Kick", "Bass", "Hats" })
+        {
+            ears.push_back (std::make_unique<EarProcessor>());
+            ears.back()->setEarName (n, true);
+            ears.back()->prepareToPlay (48000.0, 480);
+            feedTone (*ears.back(), juce::String (n) == "Kick" ? 55.0f : juce::String (n) == "Bass" ? 110.0f : 9000.0f, 10);
+        }
+        p.autoRouteEars();
+        std::array<std::array<float, kBands>, kListeners> st {};
+        ListenerInputs li;
+        p.readBands (st, li);
+    }
     p.media.waitUntilIdle (5000);
     std::unique_ptr<juce::AudioProcessorEditor> ed (p.createEditor());
     auto* me = dynamic_cast<MayaEditor*> (ed.get());
@@ -767,7 +988,7 @@ int main (int argc, char** argv)
         return 0;
     }
     if (args[0] == "--snapshot" && args.size() >= 2)
-        return snapshot (juce::File (args[1]), args.size() >= 3 ? args[2].getIntValue() : -1);
+        return snapshot (juce::File (args[1]), args.size() >= 3 ? args[2].getIntValue() : -1, args[3]);
 
     testParams();
     testAnalyzer();
@@ -777,6 +998,9 @@ int main (int argc, char** argv)
     testAdjust();
     testVideo();
     testVisualState();
+    testEars();
+    testFreshStart();
+    testEditorLifecycle();
     if (args.contains ("--gl"))
         testRenderer();
     std::cout << "\n" << (checks - failures) << " / " << checks << " checks passed\n";

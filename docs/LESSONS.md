@@ -275,6 +275,14 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - **Media Foundation: ask the source reader for RGB32 with `MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING`**, read via
   IMF2DBuffer::Lock2D (pitch can be negative = bottom-up), fall back to Lock + MFGetStrideForBitmapInfoHeader. Link
   mfplat / mfreadwrite / mfuuid / ole32 with `#pragma comment`. Linux tests use the ffmpeg CLI instead (same interface).
+- **Two plugins (two DLLs) don't share globals**: a `static`/`inline` global is per DLL. Maya <-> Maya Ear use a
+  memory-mapped temp file (juce::MemoryMappedFile, readWrite; on Linux ftruncate first or the mapping faults). Put only
+  lock-free atomics / plain bytes in it; version the file name when the layout changes.
+- **A plugin on the master can't separate tracks** (FL sums them first). Per-track analysis needs a plugin on each track.
+- **A 2nd plugin in a plugin folder**: CI zips `<Name>_artefacts/Release/VST3/*.vst3`; copy the extra bundle there in a
+  POST_BUILD step (`$<TARGET_BUNDLE_DIR>` doesn't work for VST3 on Windows/Linux: use `<target>_artefacts/$<CONFIG>/VST3/`).
+- **OpenGL editor teardown**: detach the context in the *editor's* destructor before anything else (a child's own
+  destructor is too late), and keep the look-and-feel alive until every child is gone (declare it first).
 - **Settings that are not host parameters** (per-slot ADJUST) live in the state XML next to the images; new modulatable
   params get *appended* target indices so old projects' mod slots keep pointing at the same knob.
 

@@ -9,6 +9,7 @@ namespace
 const juce::Colour kAccent { 0xffff2a3c };   // Maya's one accent: blood red (user's dark-red techno direction)
 constexpr int kPanelW = 430;
 constexpr int kHeaderH = 34;
+constexpr int kRailW = 244;
 
 // ---- Look and feel: ArtHar-dark knobs, the modulated value as a red dot on the ring. ---------------
 class MayaLnf : public juce::LookAndFeel_V4
@@ -64,16 +65,43 @@ public:
 };
 
 
-// ---- A knob with caption, value and the live (modulated) value as a red dot. ---------------------
-class Knob : public juce::Component
+// ---- A knob with caption and value. Modulation lives ON the knob (like Serum / Vital):
+//   * drop a source (dragged from the side panel) on it = route that source here;
+//   * a coloured arc per routed source, in the source's colour, shows how far it can push the knob;
+//     drag that outer ring up / down = change the amount (of the last-touched route);
+//   * right-click = menu: every route with its amount, remove, invert;
+//   * the white dot on the ring = where the music has pushed the knob right now.
+juce::String sourceName (MayaProcessor& p, int src)
+{
+    if (src >= S_L1 && src <= S_L4)
+    {
+        const auto n = MayaProcessor::sourceDisplayName (p.listenerSource (src - S_L1));
+        return "Listener " + juce::String (src - S_L1 + 1) + " (" + n + ")";
+    }
+    return sourceChoices()[src];
+}
+
+juce::String shortTargetName (int t)
+{
+    int l, i;
+    if (decodeTarget (t, l, i))
+        return "L" + juce::String (l + 1) + " " + juce::String (layerDef (i).label);
+    return juce::String (globalDef (i).label);
+}
+
+juce::String percent (float a) { return (a >= 0 ? "+" : "") + juce::String (juce::roundToInt (a * 100.0f)) + " %"; }
+
+class Knob : public juce::Component, public juce::DragAndDropTarget
 {
 public:
     Knob (MayaEditor& e, const juce::String& paramId, const juce::String& caption, const juce::String& tip, int target)
-        : ed (e), label (caption), targetIndex (target)
+        : ed (e), label (caption), targetIndex (target), slider (*this)
     {
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        slider.setTooltip (tip);
+        slider.setTooltip (target >= 0 ? tip + "\n\nDrag a listener (side panel) onto this knob to let the music move it. "
+                                              "Then drag the coloured outer ring to set how much. Right-click = its routes."
+                                        : tip);
         slider.setMouseDragSensitivity (180);
         addAndMakeVisible (slider);
         att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (e.proc.apvts, paramId, slider);
@@ -86,7 +114,8 @@ public:
     {
         auto b = getLocalBounds();
         b.removeFromBottom (28);
-        slider.setBounds (b.withSizeKeepingCentre (std::min (b.getWidth(), b.getHeight()), std::min (b.getWidth(), b.getHeight())));
+        const int side = std::min (b.getWidth(), b.getHeight()) - 10;   // room for the modulation rings
+        slider.setBounds (b.withSizeKeepingCentre (side, side).translated (0, 3));
     }
 
     void paint (juce::Graphics& g) override
@@ -103,35 +132,179 @@ public:
 
     void paintOverChildren (juce::Graphics& g) override
     {
-        if (targetIndex < 0 || ed.view.fps() <= 0.0f) // no frame rendered yet = nothing modulated to show
-            return;
-        const float v = ed.view.displayed (targetIndex);
-        const float base = param != nullptr ? param->getValue() : v;
-        if (std::abs (v - base) < 0.004f)
+        if (targetIndex < 0)
             return;
         const auto rp = slider.getRotaryParameters();
         const auto sb = slider.getBounds().toFloat().reduced (3.0f);
         const float r = std::min (sb.getWidth(), sb.getHeight()) * 0.5f - 2.0f;
         const auto c = sb.getCentre();
-        const float a = rp.startAngleRadians + v * (rp.endAngleRadians - rp.startAngleRadians);
-        const float ab = rp.startAngleRadians + base * (rp.endAngleRadians - rp.startAngleRadians);
-        juce::Path arc;
-        arc.addCentredArc (c.x, c.y, r + 3.5f, r + 3.5f, 0.0f, std::min (a, ab), std::max (a, ab), true);
-        g.setColour (kAccent.withAlpha (0.7f));
-        g.strokePath (arc, juce::PathStrokeType (2.0f));
-        g.setColour (kAccent);
-        g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ c.x + (r + 3.5f) * std::sin (a), c.y - (r + 3.5f) * std::cos (a) }));
+        auto angle = [&] (float v) { return rp.startAngleRadians + juce::jlimit (0.0f, 1.0f, v) * (rp.endAngleRadians - rp.startAngleRadians); };
+        const float base = param != nullptr ? param->getValue() : 0.0f;
+
+        if (dragHover >= 0)
+        {
+            g.setColour (sourceColour (dragHover).withAlpha (0.9f));
+            g.drawEllipse (juce::Rectangle<float> (2 * (r + 6.0f), 2 * (r + 6.0f)).withCentre (c), 2.0f);
+        }
+        // One arc per route: from the knob's value to value + amount (what the source can add at full).
+        const auto mods = ed.proc.modulationsOf (targetIndex);
+        float ringR = r + 4.0f;
+        for (int s : mods)
+        {
+            const float amt = ed.proc.slotAmount (s);
+            juce::Path arc;
+            const float a0 = angle (base), a1 = angle (base + amt);
+            arc.addCentredArc (c.x, c.y, ringR, ringR, 0.0f, std::min (a0, a1), std::max (a0, a1) + 0.001f, true);
+            const bool active = s == activeSlot;
+            g.setColour (sourceColour (ed.proc.slotSource (s)).withAlpha (active || mods.size() == 1 ? 1.0f : 0.65f));
+            g.strokePath (arc, juce::PathStrokeType (active ? 3.0f : 2.2f));
+            ringR += 3.2f;
+        }
+        // Live value (after the music) as a white dot on the knob's own ring.
+        if (! mods.empty() && ed.view.fps() > 0.0f)
+        {
+            const float v = ed.view.displayed (targetIndex);
+            const float a = angle (v);
+            g.setColour (juce::Colours::white);
+            g.fillEllipse (juce::Rectangle<float> (5.0f, 5.0f).withCentre ({ c.x + (r - 2.0f) * std::sin (a), c.y - (r - 2.0f) * std::cos (a) }));
+        }
     }
 
     void refresh() { if (targetIndex >= 0) repaint(); }
 
+    // ---- The outer ring (only when routed): drag = amount of the active route. ----
+    bool inRing (juce::Point<int> p) const
+    {
+        if (targetIndex < 0 || ed.proc.modulationsOf (targetIndex).empty())
+            return false;
+        const auto sb = slider.getBounds().toFloat();
+        const float r = std::min (sb.getWidth(), sb.getHeight()) * 0.5f;
+        const float d = p.toFloat().getDistanceFrom (sb.getCentre());
+        return d > r * 0.72f && d < r + 16.0f;
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) { showMenu(); return; }
+        ringDrag = inRing (e.getPosition()) ? pickActive() : -1;
+        if (ringDrag >= 0) startAmount = ed.proc.slotAmount (ringDrag);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (ringDrag < 0) return;
+        const float fine = e.mods.isShiftDown() ? 0.2f : 1.0f;
+        ed.proc.setModulationAmount (ringDrag, startAmount - (float) e.getDistanceFromDragStartY() / 150.0f * fine);
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent&) override { ringDrag = -1; }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        if (inRing (e.getPosition()))
+            if (const int s = pickActive(); s >= 0)
+            {
+                ed.proc.setModulationAmount (s, ed.proc.slotAmount (s) + (w.deltaY > 0 ? 0.02f : -0.02f));
+                repaint();
+                return;
+            }
+        Component::mouseWheelMove (e, w);
+    }
+
+    void showMenu()
+    {
+        if (targetIndex < 0) return;
+        juce::PopupMenu m;
+        m.addSectionHeader (label + ": what moves it");
+        const auto mods = ed.proc.modulationsOf (targetIndex);
+        if (mods.empty())
+            m.addItem (-1, "Nothing yet: drag a listener from the side panel onto this knob", false);
+        for (int s : mods)
+        {
+            juce::PopupMenu sub;
+            sub.addItem (1000 + s, "Make it the one the ring edits", true, s == activeSlot);
+            sub.addItem (2000 + s, "Invert (" + percent (-ed.proc.slotAmount (s)) + ")");
+            sub.addItem (3000 + s, "Remove");
+            m.addSubMenu (sourceName (ed.proc, ed.proc.slotSource (s)) + "   " + percent (ed.proc.slotAmount (s)), sub);
+        }
+        m.addSeparator();
+        juce::PopupMenu add;
+        for (int src = S_L1; src < S_Count; ++src)
+            add.addItem (4000 + src, sourceName (ed.proc, src));
+        m.addSubMenu ("Add a source", add);
+        juce::Component::SafePointer<Knob> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int r)
+        {
+            if (safe == nullptr || r <= 0) return;
+            auto& k = *safe;
+            if (r >= 4000) k.route (r - 4000);
+            else if (r >= 3000) k.ed.proc.removeModulation (r - 3000);
+            else if (r >= 2000) k.ed.proc.setModulationAmount (r - 2000, -k.ed.proc.slotAmount (r - 2000));
+            else if (r >= 1000) k.activeSlot = r - 1000;
+            k.repaint();
+        });
+    }
+
+    // ---- Drop target for sources dragged from the side panel ("src:<n>"). ----
+    static int sourceFromDrag (const SourceDetails& d)
+    {
+        const auto s = d.description.toString();
+        return s.startsWith ("src:") ? s.substring (4).getIntValue() : -1;
+    }
+    bool isInterestedInDragSource (const SourceDetails& d) override { return targetIndex >= 0 && sourceFromDrag (d) > S_Off; }
+    void itemDragEnter (const SourceDetails& d) override { dragHover = sourceFromDrag (d); repaint(); }
+    void itemDragExit (const SourceDetails&) override { dragHover = -1; repaint(); }
+    void itemDropped (const SourceDetails& d) override
+    {
+        dragHover = -1;
+        route (sourceFromDrag (d));
+    }
+
+    void route (int src)
+    {
+        // Start at +30 % (or -30 % when the knob is already near its top, so the music can be seen).
+        const float base = param != nullptr ? param->getValue() : 0.0f;
+        const int s = ed.proc.addModulation (src, targetIndex, base > 0.75f ? -0.3f : 0.3f);
+        if (s < 0)
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Maya",
+                                                    "All " + juce::String (kSlots) + " modulation slots are in use. Remove one (right-click a knob, "
+                                                    "or the AUDIO tab) and try again.");
+        else
+            activeSlot = s;
+        repaint();
+    }
+
+    int target() const { return targetIndex; }
+
 private:
+    struct KSlider : juce::Slider
+    {
+        explicit KSlider (Knob& k) : owner (k) {}
+        // The ring around the knob belongs to the Knob (amount drag), the middle to the slider.
+        bool hitTest (int x, int y) override { return ! owner.inRing (juce::Point<int> (x, y) + getPosition()) && Slider::hitTest (x, y); }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu()) { owner.showMenu(); return; }
+            Slider::mouseDown (e);
+        }
+        Knob& owner;
+    };
+
+    int pickActive()
+    {
+        const auto mods = ed.proc.modulationsOf (targetIndex);
+        if (mods.empty()) return -1;
+        if (std::find (mods.begin(), mods.end(), activeSlot) == mods.end())
+            activeSlot = mods.front();
+        return activeSlot;
+    }
+
     MayaEditor& ed;
     juce::String label;
     int targetIndex;
-    juce::Slider slider;
+    KSlider slider;
     juce::RangedAudioParameter* param = nullptr;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
+    int dragHover = -1, ringDrag = -1, activeSlot = -1;
+    float startAmount = 0.0f;
 };
 
 // ---- A choice (combo box) with a caption. ---------------------------------------------------------
@@ -663,60 +836,481 @@ private:
     std::atomic<float>* a, * b;
 };
 
-// ---- Listener: live spectrum of its input with the frequency window, and the output meter. ---------
-class ListenerScope : public juce::Component
+// ---- Listener scope: the spectrum this listener hears, its frequency window, and its output meter.
+// Drag inside = move the window (left / right = frequency, up / down = width); wheel = width.
+class ListenerScope : public juce::Component, public juce::SettableTooltipClient
 {
 public:
     ListenerScope (MayaEditor& e, int l) : ed (e), index (l)
     {
-        input = e.proc.apvts.getRawParameterValue (listenerId (l, "input"));
-        freq = e.proc.apvts.getRawParameterValue (listenerId (l, "freq"));
-        width = e.proc.apvts.getRawParameterValue (listenerId (l, "width"));
+        freqP = e.proc.apvts.getParameter (listenerId (l, "freq"));
+        widthP = e.proc.apvts.getParameter (listenerId (l, "width"));
+        setTooltip ("What this listener hears (30 bands). The bright part is its window: drag left / right = which frequencies, "
+                    "up / down = how wide; mouse wheel = width. The bar on the right = its output (what it sends to the knobs).");
     }
     void paint (juce::Graphics& g) override
     {
-        auto b = getLocalBounds().reduced (6, 2);
-        auto meter = b.removeFromRight (16);
-        b.removeFromRight (6);
+        auto b = getLocalBounds().reduced (0, 1);
+        auto meter = b.removeFromRight (10);
+        b.removeFromRight (4);
         g.setColour (juce::Colours::black);
         g.fillRect (b);
-        const int in = juce::jlimit (0, 5, (int) input->load());
         const float bw = (float) b.getWidth() / (float) kBands;
-        // Window.
-        const float f = freq->load(), w = width->load();
+        const float f = freqP->convertFrom0to1 (freqP->getValue()), w = widthP->convertFrom0to1 (widthP->getValue());
         auto xOf = [&] (float hz) { return (float) b.getX() + (std::log2 (hz / 25.0f) * 3.0f + 0.5f) * bw; };
         const float x0 = juce::jlimit ((float) b.getX(), (float) b.getRight(), xOf (f * std::pow (2.0f, -w * 0.5f)));
         const float x1 = juce::jlimit ((float) b.getX(), (float) b.getRight(), xOf (f * std::pow (2.0f, w * 0.5f)));
-        g.setColour (kAccent.withAlpha (0.18f));
+        const auto col = sourceColour (S_L1 + index);
+        g.setColour (col.withAlpha (0.16f));
         g.fillRect (juce::Rectangle<float> (x0, (float) b.getY(), std::max (2.0f, x1 - x0), (float) b.getHeight()));
         for (int k = 0; k < kBands; ++k)
         {
-            const float db = 10.0f * std::log10 (ed.view.band (in, k) + 1e-10f);
+            const float db = 10.0f * std::log10 (ed.proc.listenerBand (index, k) + 1e-10f);
             const float h = juce::jlimit (0.0f, 1.0f, (db + 70.0f) / 70.0f) * (float) b.getHeight();
             const float x = (float) b.getX() + (float) k * bw;
             const bool inWin = x + bw * 0.5f >= x0 && x + bw * 0.5f <= x1;
-            g.setColour (inWin ? theme::text() : theme::dim().withAlpha (0.6f));
-            g.fillRect (juce::Rectangle<float> (x + 1.0f, (float) b.getBottom() - h, bw - 2.0f, h));
+            g.setColour (inWin ? theme::text() : theme::dim().withAlpha (0.5f));
+            g.fillRect (juce::Rectangle<float> (x + 0.5f, (float) b.getBottom() - h, std::max (1.0f, bw - 1.0f), h));
         }
         g.setColour (theme::frame());
         g.drawRect (b);
-        // Output meter.
         const float v = ed.view.listenerValue (index);
         g.setColour (juce::Colours::black);
         g.fillRect (meter);
-        g.setColour (kAccent);
+        g.setColour (col);
         g.fillRect (meter.withTop (meter.getBottom() - (int) std::lround (v * (float) meter.getHeight())));
         g.setColour (theme::frame());
         g.drawRect (meter);
+    }
+    void mouseDown (const juce::MouseEvent&) override
+    {
+        startF = freqP->getValue(); startW = widthP->getValue();
+        freqP->beginChangeGesture(); widthP->beginChangeGesture();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        const float span = (float) std::max (40, getWidth() - 14);
+        // Frequency moves on a log scale: the whole width of the scope = 25 Hz .. 20 kHz.
+        const float hz0 = freqP->convertFrom0to1 (startF);
+        const float hz = hz0 * std::pow (2.0f, (float) e.getDistanceFromDragStartX() / span * 9.7f);
+        freqP->setValueNotifyingHost (freqP->convertTo0to1 (juce::jlimit (20.0f, 18000.0f, hz)));
+        widthP->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, startW - (float) e.getDistanceFromDragStartY() / 120.0f));
+    }
+    void mouseUp (const juce::MouseEvent&) override { freqP->endChangeGesture(); widthP->endChangeGesture(); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    {
+        widthP->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, widthP->getValue() + (w.deltaY > 0 ? 0.04f : -0.04f)));
     }
 
 private:
     MayaEditor& ed;
     int index;
-    std::atomic<float>* input, * freq, * width;
+    juce::RangedAudioParameter* freqP, * widthP;
+    float startF = 0, startW = 0;
 };
 
-// ---- One modulation slot row: source, target, amount, live bar. ------------------------------------
+// ---- A route chip in the side panel: "-> L2 SIZE  +25 %". Drag sideways / wheel = amount,
+// click = show that knob's tab, right-click or double-click = remove.
+class RouteChip : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    RouteChip (MayaEditor& e, int s) : ed (e), slot (s)
+    {
+        setTooltip ("Drag left / right or scroll = how much. Click = show the knob. Double-click or right-click = remove.");
+    }
+    void paint (juce::Graphics& g) override
+    {
+        const int src = ed.proc.slotSource (slot), t = ed.proc.slotTarget (slot);
+        if (src == S_Off || t < 0) return;
+        const float amt = ed.proc.slotAmount (slot);
+        auto b = getLocalBounds().toFloat().reduced (0.5f, 1.0f);
+        g.setColour (theme::boxFill());
+        g.fillRoundedRectangle (b, 3.0f);
+        // Amount as a bar from the middle.
+        const auto col = sourceColour (src);
+        auto bar = b.reduced (2.0f).removeFromBottom (3.0f);
+        const float mid = bar.getCentreX(), half = bar.getWidth() * 0.5f;
+        g.setColour (col.withAlpha (0.85f));
+        g.fillRect (juce::Rectangle<float> (std::min (mid, mid + amt * half), bar.getY(), std::abs (amt * half) + 1.0f, bar.getHeight()));
+        g.setColour (theme::text());
+        g.setFont (theme::sans (11.0f));
+        auto tb = b.reduced (6.0f, 0.0f).withTrimmedBottom (3.0f);
+        g.drawText (juce::String::fromUTF8 ("\xe2\x86\x92 ") + shortTargetName (t), tb, juce::Justification::centredLeft);
+        g.setColour (theme::dim());
+        g.setFont (theme::mono (10.5f));
+        g.drawText (percent (amt), tb, juce::Justification::centredRight);
+    }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) { ed.proc.removeModulation (slot); return; }
+        start = ed.proc.slotAmount (slot);
+        moved = false;
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (std::abs (e.getDistanceFromDragStartX()) > 2) moved = true;
+        const float fine = e.mods.isShiftDown() ? 0.2f : 1.0f;
+        ed.proc.setModulationAmount (slot, start + (float) e.getDistanceFromDragStartX() / 160.0f * fine);
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! moved && ! e.mods.isPopupMenu() && e.getNumberOfClicks() == 1)
+            ed.showTargetTab (ed.proc.slotTarget (slot));
+    }
+    void mouseDoubleClick (const juce::MouseEvent&) override { ed.proc.removeModulation (slot); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    {
+        ed.proc.setModulationAmount (slot, ed.proc.slotAmount (slot) + (w.deltaY > 0 ? 0.02f : -0.02f));
+        repaint();
+    }
+
+private:
+    MayaEditor& ed;
+
+public:
+    const int slot;
+
+private:
+    float start = 0;
+    bool moved = false;
+};
+
+// ---- A source card in the side panel: a draggable handle (drop it on any knob), what it listens to,
+// and the list of knobs it moves. Listeners 1-4 have their input + window; Slow wave / Drift don't.
+class SourceCard : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    SourceCard (MayaEditor& e, int source) : ed (e), src (source)
+    {
+        if (isListener())
+        {
+            const int a = src - S_L1;
+            input.setTooltip ("Which audio this listener hears: this track, the sidechain, or a MAYA EAR on another track (by its name).");
+            input.onClick = [this] { showInputMenu(); };
+            addAndMakeVisible (input);
+            scope = std::make_unique<ListenerScope> (e, a);
+            addAndMakeVisible (*scope);
+            for (int m = 0; m < 2; ++m)
+            {
+                auto& b = modeButtons[(size_t) m];
+                b.setButtonText (m == 0 ? "LEVEL" : "HITS");
+                b.setClickingTogglesState (false);
+                b.setTooltip (m == 0 ? "LEVEL: follows the loudness (smooth: swells, bass lines)."
+                                     : "HITS: only sudden jumps (kicks, snares, hats): a pulse per hit.");
+                b.onClick = [this, m] { setParam (listenerId (src - S_L1, "mode"), (float) m); };
+                addAndMakeVisible (b);
+            }
+            static const char* keys[] = { "range", "attack", "release" };
+            static const char* shortNames[] = { "RNG", "ATK", "REL" };
+            static const char* tips[] = { "RANGE: contrast. How many dB below the recent peak count as 0. Small = only the loudest moments move things.",
+                                          "ATTACK: how fast it rises (ms).", "RELEASE: how fast it falls back (ms). HITS: how long one hit lasts." };
+            for (int i = 0; i < 3; ++i)
+            {
+                auto& sl = mini[(size_t) i];
+                sl.setSliderStyle (juce::Slider::LinearBar);
+                sl.setTextBoxStyle (juce::Slider::TextBoxLeft, true, 60, 20);   // LinearBar: the text sits on the bar
+                sl.setTooltip (tips[i]);
+                sl.setColour (juce::Slider::trackColourId, theme::frame());
+                sl.setColour (juce::Slider::textBoxTextColourId, theme::text());
+                sl.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+                addAndMakeVisible (sl);
+                miniAtt[(size_t) i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (e.proc.apvts, listenerId (a, keys[i]), sl);
+                if (auto* p = e.proc.apvts.getParameter (listenerId (a, keys[i])))
+                {
+                    sl.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
+                    const juce::String nm (shortNames[i]);
+                    sl.textFromValueFunction = [p, nm] (double v) { return nm + " " + p->getText (p->convertTo0to1 ((float) v), 12); };
+                    sl.updateText();
+                }
+            }
+            modeP = e.proc.apvts.getRawParameterValue (listenerId (a, "mode"));
+        }
+        setTooltip ("Drag the coloured handle onto any knob: the music moves that knob.");
+    }
+
+    bool isListener() const { return src >= S_L1 && src <= S_L4; }
+
+    /// Height for the current routes.
+    int wantedHeight() const
+    {
+        const int routes = (int) chips.size();
+        return 26 + (isListener() ? 44 + 24 + 22 : 0) + std::max (1, routes) * 20 + 8;
+    }
+
+    /// Rebuilds the route chips if the routing changed. Returns true if the height changed.
+    bool sync()
+    {
+        std::vector<int> want;
+        for (int s = 0; s < kSlots; ++s)
+            if (ed.proc.slotSource (s) == src && ed.proc.slotTarget (s) >= 0)
+                want.push_back (s);
+        std::vector<int> have;
+        for (auto* c : chips) have.push_back (c->slot);
+        if (want != have)
+        {
+            chips.clear();
+            for (int s : want)
+                addAndMakeVisible (chips.add (new RouteChip (ed, s)));
+            resized();
+            return true;
+        }
+        for (auto* c : chips) c->repaint();
+        if (isListener())
+        {
+            const int m = juce::roundToInt (modeP->load());
+            for (int i = 0; i < 2; ++i) modeButtons[(size_t) i].setToggleState (i == m, juce::dontSendNotification);
+            input.setButtonText (MayaProcessor::sourceDisplayName (ed.proc.listenerSource (src - S_L1)));
+            scope->repaint();
+        }
+        repaint (handleArea());
+        return false;
+    }
+
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (6, 4);
+        auto top = b.removeFromTop (22);
+        top.removeFromLeft (26 + 84);
+        if (isListener())
+            input.setBounds (top);
+        b.removeFromTop (4);
+        if (isListener())
+        {
+            scope->setBounds (b.removeFromTop (40));
+            b.removeFromTop (4);
+            auto row = b.removeFromTop (20);
+            modeButtons[0].setBounds (row.removeFromLeft (row.getWidth() / 2).reduced (0, 0).withTrimmedRight (1));
+            modeButtons[1].setBounds (row.withTrimmedLeft (1));
+            b.removeFromTop (2);
+            row = b.removeFromTop (20);
+            const int mw = row.getWidth() / 3;
+            for (auto& m : mini) m.setBounds (row.removeFromLeft (mw).reduced (1, 0));
+            b.removeFromTop (4);
+        }
+        for (auto* c : chips)
+            c->setBounds (b.removeFromTop (20));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const auto col = sourceColour (src);
+        auto b = getLocalBounds().toFloat().reduced (1.0f);
+        g.setColour (juce::Colour (0xff101010));
+        g.fillRoundedRectangle (b, 4.0f);
+        g.setColour (col.withAlpha (0.35f));
+        g.drawRoundedRectangle (b, 4.0f, 1.0f);
+        // Handle: a glowing dot (pulses with the source).
+        auto h = handleArea().toFloat();
+        const float v = ed.view.sourceValue (src);
+        g.setColour (col.withAlpha (0.25f + 0.75f * v));
+        g.fillEllipse (h.withSizeKeepingCentre (16.0f, 16.0f));
+        g.setColour (col);
+        g.drawEllipse (h.withSizeKeepingCentre (18.0f, 18.0f), 1.4f);
+        g.setColour (theme::text());
+        g.setFont (theme::sans (11.5f, true).withExtraKerningFactor (0.1f));
+        const auto title = isListener() ? "LISTENER " + juce::String (src - S_L1 + 1) : sourceChoices()[src].toUpperCase();
+        g.drawText (title, juce::Rectangle<int> (6 + 26, 4, 84, 22), juce::Justification::centredLeft);
+        if (chips.isEmpty())
+        {
+            g.setColour (theme::dim());
+            g.setFont (theme::sans (11.0f));
+            auto r = getLocalBounds().reduced (8, 4).removeFromBottom (22);
+            g.drawText (juce::String::fromUTF8 ("drag \xe2\x97\x8f onto a knob"), r, juce::Justification::centredLeft);
+        }
+        if (! isListener())
+        {
+            g.setColour (theme::dim());
+            g.setFont (theme::sans (10.5f));
+            g.drawText (src == S_Wave ? "slow sine, 12 s" : "random drift", juce::Rectangle<int> (6 + 26 + 84, 4, getWidth() - 120, 22), juce::Justification::centredRight);
+        }
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override { dragging = handleArea().expanded (4).contains (e.getPosition()); }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! dragging || e.getDistanceFromDragStart() < 4) return;
+        if (auto* c = juce::DragAndDropContainer::findParentDragContainerFor (this))
+            if (! c->isDragAndDropActive())
+            {
+                juce::Image img (juce::Image::ARGB, 120, 24, true);
+                {
+                    juce::Graphics g (img);
+                    g.setColour (sourceColour (src));
+                    g.fillEllipse (2.0f, 4.0f, 16.0f, 16.0f);
+                    g.setColour (juce::Colours::white);
+                    g.setFont (theme::sans (12.0f, true));
+                    g.drawText (isListener() ? "Listener " + juce::String (src - S_L1 + 1) : sourceChoices()[src], 22, 0, 98, 24, juce::Justification::centredLeft);
+                }
+                c->startDragging ("src:" + juce::String (src), this, juce::ScaledImage (img), true);
+            }
+    }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        setMouseCursor (handleArea().expanded (4).contains (e.getPosition()) ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
+    }
+
+private:
+    juce::Rectangle<int> handleArea() const { return { 6, 4, 22, 22 }; }
+
+    void setParam (const juce::String& id, float v)
+    {
+        if (auto* p = ed.proc.apvts.getParameter (id))
+            p->setValueNotifyingHost (p->convertTo0to1 (v));
+    }
+
+    void showInputMenu()
+    {
+        const int a = src - S_L1;
+        const auto cur = ed.proc.listenerSource (a);
+        juce::PopupMenu m;
+        m.addItem (1, "This track (what Maya sits on)", true, cur.isEmpty());
+        m.addItem (2, "Sidechain input", true, cur == MayaProcessor::kSideInput);
+        m.addSectionHeader ("MAYA EARS on other tracks");
+        const auto ears = ed.proc.availableEars();
+        bool curFound = cur.isEmpty() || cur == MayaProcessor::kSideInput;
+        for (size_t i = 0; i < ears.size(); ++i)
+        {
+            m.addItem (100 + (int) i, ears[i].name + (ears[i].live ? "" : "   (silent)"), true, ears[i].name == cur);
+            curFound = curFound || ears[i].name == cur;
+        }
+        if (ears.empty())
+            m.addItem (-1, "none found: put MAYA EAR on a track", false);
+        if (! curFound)
+            m.addItem (3, cur + "   (not found now)", true, true);
+        juce::Component::SafePointer<SourceCard> safe (this);
+        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&input), [safe, ears, a] (int r)
+        {
+            if (safe == nullptr || r <= 0 || r == 3) return;
+            auto& c = *safe;
+            if (r == 1) c.ed.proc.setListenerSource (a, {});
+            else if (r == 2) c.ed.proc.setListenerSource (a, MayaProcessor::kSideInput);
+            else if (r >= 100 && (size_t) (r - 100) < ears.size())
+            {
+                c.ed.proc.setListenerSource (a, ears[(size_t) (r - 100)].name);
+                // An Ear's track is already just that sound: open the window to everything.
+                c.setParam (listenerId (a, "freq"), 630.0f);
+                c.setParam (listenerId (a, "width"), 10.0f);
+            }
+            c.sync();
+        });
+    }
+
+    MayaEditor& ed;
+    int src;
+    juce::TextButton input;
+    std::unique_ptr<ListenerScope> scope;
+    std::array<juce::TextButton, 2> modeButtons;
+    std::array<juce::Slider, 3> mini;
+    std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 3> miniAtt;
+    std::atomic<float>* modeP = nullptr;
+    juce::OwnedArray<RouteChip> chips;
+    bool dragging = false;
+};
+
+// ---- The side panel ("MODULATORS"): Ears found + auto-route, then one card per source. -------------
+class ModRail : public juce::Component
+{
+public:
+    explicit ModRail (MayaEditor& e) : ed (e)
+    {
+        for (int s = S_L1; s < S_Count; ++s)
+            content.addAndMakeVisible (cards.add (new SourceCard (e, s)));
+        auto_.setButtonText ("AUTO-ROUTE EARS");
+        auto_.setTooltip ("One click: listeners 1-4 onto the Maya Ears found (by name: kick, bass, hats, snare, vocal...), each with "
+                          "a starting routing for its role (kick pumps, bass brings light and dark, hats throw the front layer and "
+                          "glitches on top). Replaces the listeners' current routes.");
+        auto_.onClick = [this] { status = ed.proc.autoRouteEars(); sync (true); };
+        content.addAndMakeVisible (auto_);
+        viewport.setViewedComponent (&content, false);
+        viewport.setScrollBarsShown (true, false);
+        viewport.setScrollBarThickness (6);
+        addAndMakeVisible (viewport);
+    }
+
+    void sync (bool force = false)
+    {
+        bool changed = force;
+        for (auto* c : cards) changed = c->sync() || changed;
+        const auto ears = ed.proc.availableEars();
+        juce::StringArray names;
+        for (auto& e : ears) names.add (e.name);
+        if (names != earNames) { earNames = names; changed = true; }
+        if (changed) layoutContent();
+        content.repaint (0, 0, content.getWidth(), 64);
+    }
+
+    void resized() override
+    {
+        viewport.setBounds (getLocalBounds().withTrimmedTop (kHeaderH));
+        layoutContent();
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colour (0xff0b0b0b));
+        g.setColour (theme::frame());
+        g.drawVerticalLine (0, 0.0f, (float) getHeight());
+        g.setColour (theme::text());
+        g.setFont (theme::sans (12.5f, true).withExtraKerningFactor (0.3f));
+        g.drawText ("MODULATORS", getLocalBounds().removeFromTop (kHeaderH).reduced (10, 0), juce::Justification::centredLeft);
+    }
+
+    void layoutContent()
+    {
+        const int w = std::max (100, viewport.getWidth() - 8);
+        int y = 4;
+        earsLine = { 6, y, w - 12, 30 };
+        y += 32;
+        auto_.setBounds (6, y, w - 12, 22);
+        y += 26;
+        statusArea = { 6, y, w - 12, status.isEmpty() ? 0 : 42 };
+        y += statusArea.getHeight() + 4;
+        for (auto* c : cards)
+        {
+            c->setBounds (2, y, w - 4, c->wantedHeight());
+            y += c->getHeight() + 6;
+        }
+        content.setSize (w, y + 8);
+        content.earsLine = earsLine;
+        content.statusArea = statusArea;
+        content.text = earNames.isEmpty() ? juce::String ("No MAYA EAR found yet. Put MAYA EAR on the tracks that should move the picture (kick, bass, hats...).")
+                                          : "Ears: " + earNames.joinIntoString (juce::String::fromUTF8 (" \xc2\xb7 "));
+        content.status = status;
+        content.repaint();
+    }
+
+private:
+    struct Content : juce::Component
+    {
+        void paint (juce::Graphics& g) override
+        {
+            g.setColour (text.startsWith ("No ") ? theme::dim() : theme::text());
+            g.setFont (theme::sans (11.0f));
+            g.drawFittedText (text, earsLine, juce::Justification::centredLeft, 2, 1.0f);
+            if (status.isNotEmpty())
+            {
+                g.setColour (theme::dim());
+                g.drawFittedText (status, statusArea, juce::Justification::topLeft, 3, 1.0f);
+            }
+        }
+        juce::Rectangle<int> earsLine, statusArea;
+        juce::String text, status;
+    };
+
+    MayaEditor& ed;
+    juce::Viewport viewport;
+    Content content;
+    juce::OwnedArray<SourceCard> cards;
+    juce::TextButton auto_;
+    juce::StringArray earNames;
+    juce::String status;
+    juce::Rectangle<int> earsLine, statusArea;
+};
+
+// ---- One modulation slot row (AUDIO tab): source, target, amount, live bar.
+// Mouse wheel over SOURCE or TARGET = step through the choices: scroll through the targets and watch
+// what each one does, live.
 class ModRow : public juce::Component
 {
 public:
@@ -724,7 +1318,8 @@ public:
     {
         auto& ap = e.proc.apvts;
         src.addItemList (sourceChoices(), 1);
-        src.setTooltip ("What moves it: a listener (audio), a slow wave (12 s) or a random drift.");
+        src.setTooltip ("What moves it: a listener (audio), a slow wave (12 s) or a random drift. Mouse wheel = next / previous.");
+        src.setScrollWheelEnabled (true);
         addAndMakeVisible (src);
         srcAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (ap, slotId (s, "src"), src);
 
@@ -742,7 +1337,8 @@ public:
         menu->addSubMenu ("Look", look);
         for (int l = 0; l < kLayers; ++l)
             menu->addSubMenu ("Layer " + juce::String (l + 1), layers[l]);
-        dst.setTooltip ("What it moves: any knob of LOOK or of a layer.");
+        dst.setTooltip ("What it moves: any knob of LOOK or of a layer. Mouse wheel = flip through every knob and watch each one live.");
+        dst.setScrollWheelEnabled (true);
         addAndMakeVisible (dst);
         dstAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (ap, slotId (s, "dst"), dst);
 
@@ -752,8 +1348,6 @@ public:
         amt.setTooltip ("How much (-100 % .. +100 % of the target's whole range). Double-click = 0.");
         addAndMakeVisible (amt);
         amtAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (ap, slotId (s, "amt"), amt);
-        srcParam = ap.getRawParameterValue (slotId (s, "src"));
-        amtParam = ap.getRawParameterValue (slotId (s, "amt"));
     }
     void resized() override
     {
@@ -768,17 +1362,16 @@ public:
     }
     void paint (juce::Graphics& g) override
     {
-        g.setColour (theme::dim());
+        const int s = ed.proc.slotSource (slot);
+        g.setColour (s > S_Off ? sourceColour (s) : theme::dim());
         g.setFont (theme::mono (10.5f));
         g.drawText (juce::String (slot + 1), getLocalBounds().removeFromLeft (18), juce::Justification::centred);
-        // Live amount of this slot (source x amount).
-        const int s = (int) srcParam->load();
-        const float v = s > 0 && s < S_Count ? ed.view.sourceValue (s) * amtParam->load() : 0.0f;
+        const float v = s > 0 && s < S_Count ? ed.view.sourceValue (s) * ed.proc.slotAmount (slot) : 0.0f;
         auto bar = getLocalBounds().removeFromRight (6).reduced (0, 3);
         g.setColour (juce::Colours::black);
         g.fillRect (bar);
         const int h = (int) std::lround (std::abs (v) * (float) bar.getHeight());
-        g.setColour (v >= 0 ? kAccent : theme::text());
+        g.setColour (s > S_Off ? sourceColour (s) : kAccent);
         g.fillRect (bar.withTop (bar.getBottom() - h));
     }
 
@@ -787,7 +1380,6 @@ private:
     int slot;
     juce::ComboBox src, dst;
     juce::Slider amt;
-    std::atomic<float>* srcParam, * amtParam;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> srcAtt, dstAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amtAtt;
 };
@@ -862,37 +1454,18 @@ Page* buildLookPage (MayaEditor& e)
 
 Page* buildAudioPage (MayaEditor& e)
 {
+    // Listeners live in the side panel (MODULATORS); this tab = the full routing list + SEND.
     auto* p = new Page();
-    p->addHeader ("Send");
-    p->addCell (new Choice (e, "G_send", "SEND TO", "Put Maya on another mixer track (e.g. the kick) and send it to A-D: the Maya that shows the picture "
-                                                    "can then listen to that track (listener INPUT = Send A-D). No routing needed."));
-    p->addWide (new HelpText ("Several tracks: put Maya on the kick, bass, vocal... tracks, set SEND TO A, B, C... there, "
-                              "and in the Maya you watch set a listener's INPUT to that send. Or route a track to this one's sidechain."), 40);
-    for (int a = 0; a < kListeners; ++a)
-    {
-        p->addHeader ("Listener " + juce::String (a + 1), a == 0 ? "kick" : a == 1 ? "bass" : a == 2 ? "mids" : "hats");
-        p->addWide (new ListenerScope (e, a), 46);
-        p->addCell (new Choice (e, listenerId (a, "input"), "INPUT", "Which audio this listener hears: this track, the sidechain input, or a send (A-D) from another Maya."));
-        p->addCell (new Choice (e, listenerId (a, "mode"), "MODE", "Level = follows the loudness in its window. Hits = only reacts to sudden jumps (kicks, snares, hats)."));
-        static const char* tips[] = {
-            "Centre of the frequency window it listens to.",
-            "Width of the window in octaves (10 = everything).",
-            "Contrast: how many dB below the recent peak count as 0. Small = only the loudest moments move things.",
-            "How fast it rises (ms).",
-            "How fast it falls back (ms). Hits: how long one hit lasts."
-        };
-        static const char* keys[] = { "freq", "width", "range", "attack", "release" };
-        static const char* caps[] = { "FREQ", "WIDTH", "RANGE", "ATTACK", "RELEASE" };
-        for (int i = 0; i < 5; ++i)
-        {
-            auto* k = new Knob (e, listenerId (a, keys[i]), caps[i], tips[i], -1);
-            p->knobs.push_back (k);
-            p->addCell (k);
-        }
-    }
     p->addHeader ("Modulation", "source -> target, amount");
+    p->addWide (new HelpText ("Quickest: drag a coloured handle from the side panel onto any knob. Here: every route in one list. "
+                              "Scroll the mouse wheel over a TARGET to flip through all knobs and watch each one live."), 32);
     for (int s = 0; s < kSlots; ++s)
         p->addWide (new ModRow (e, s), 28);
+    p->addHeader ("Send", "Maya on another track");
+    p->addCell (new Choice (e, "G_send", "SEND TO", "Only for a Maya on another track: publishes that track as 'Send A-D' so the Maya you watch can "
+                                                    "listen to it. MAYA EAR does the same job and is much lighter."));
+    p->addWide (new HelpText ("Single tracks: put MAYA EAR (comes in the same download) on the kick, bass, hats... tracks. They appear by name in "
+                              "each listener's input menu in the side panel, or press AUTO-ROUTE EARS."), 40);
     return p;
 }
 } // namespace
@@ -908,7 +1481,13 @@ VisualView::VisualView (MayaProcessor& p) : proc (p)
     context.attachTo (*this);
 }
 
-VisualView::~VisualView() { context.detach(); }
+VisualView::~VisualView() { shutdownGL(); }
+
+void VisualView::shutdownGL()
+{
+    if (context.isAttached())
+        context.detach();
+}
 
 void VisualView::newOpenGLContextCreated()
 {
@@ -935,9 +1514,6 @@ void VisualView::renderOpenGL()
 
     maya::ListenerInputs in;
     proc.readBands (bandStore, in);
-    for (size_t i = 0; i < 6; ++i)
-        for (size_t k = 0; k < (size_t) kBands; ++k)
-            bands[i][k].store (bandStore[i][k], std::memory_order_relaxed);
     state.update (dt, in, frame, proc.songSeconds());
     for (int l = 0; l < kLayers; ++l)
         proc.media.setPlayback (l, frame.videoTime[l], frame.visibleMask[l]);
@@ -976,6 +1552,17 @@ MayaEditor::MayaEditor (MayaProcessor& p)
         vp->setScrollBarThickness (8);
         addChildComponent (vp);
     }
+    {
+        auto r = std::make_unique<ModRail> (*this);
+        auto* raw = r.get();
+        railSync = [raw] { raw->sync(); };
+        rail = std::move (r);
+        addAndMakeVisible (*rail);
+    }
+    railButton.setTooltip ("Show / hide the MODULATORS side panel (listeners: drag one onto any knob).");
+    railButton.setClickingTogglesState (false);
+    railButton.onClick = [this] { toggleRail(); };
+    addAndMakeVisible (railButton);
     hideButton.setTooltip ("Hide the panel: picture only (double-click the picture does the same).");
     hideButton.onClick = [this] { togglePanel(); };
     showButton.setTooltip ("Show the panel.");
@@ -983,17 +1570,24 @@ MayaEditor::MayaEditor (MayaProcessor& p)
     addAndMakeVisible (hideButton);
     addChildComponent (showButton);
 
-    constrainer.setMinimumSize (760, 480);
+    constrainer.setMinimumSize (980, 520);
     setConstrainer (&constrainer);
     setResizable (true, true);
-    setSize (1320, 820);
-    showTab (1);
+    setSize (1440, 860);
+    showTab (0);
     startTimerHz (30);
 }
 
 MayaEditor::~MayaEditor()
 {
+    // Order matters (FL crashed when Maya was removed, v0.1): GL thread first, then our timers, then
+    // the parts (while the look-and-feel still exists), then the look-and-feel itself (a member).
+    view.shutdownGL();
     stopTimer();
+    railSync = nullptr;
+    rail.reset();
+    viewports.clear();
+    pages.clear();
     setLookAndFeel (nullptr);
 }
 
@@ -1008,11 +1602,28 @@ void MayaEditor::showTab (int index)
     resized();
 }
 
+void MayaEditor::toggleRail()
+{
+    railVisible = ! railVisible;
+    rail->setVisible (panelVisible && railVisible);
+    railButton.setToggleState (railVisible, juce::dontSendNotification);
+    resized();
+    repaint();
+}
+
+void MayaEditor::showTargetTab (int t)
+{
+    int l, i;
+    showTab (decodeTarget (t, l, i) ? l : 3);
+}
+
 void MayaEditor::togglePanel()
 {
     panelVisible = ! panelVisible;
     for (auto* b : tabButtons) b->setVisible (panelVisible);
     hideButton.setVisible (panelVisible);
+    railButton.setVisible (panelVisible);
+    rail->setVisible (panelVisible && railVisible);
     showButton.setVisible (! panelVisible);
     showTab (currentTab);
     repaint();
@@ -1036,7 +1647,7 @@ void MayaEditor::paint (juce::Graphics& g)
     const juce::String info = err.isNotEmpty() ? "GL error (see manual)"
                                                : juce::String ("v") + kVersion + theme::dot() + "build " + PVST_BUILD_NUMBER
                                                      + theme::dot() + juce::String (juce::roundToInt (view.fps())) + " fps";
-    g.drawText (info, head.reduced (12, 0).withTrimmedLeft (80).withTrimmedRight (60), juce::Justification::centredLeft);
+    g.drawText (info, head.reduced (12, 0).withTrimmedLeft (80).withTrimmedRight (110), juce::Justification::centredLeft);
 }
 
 void MayaEditor::resized()
@@ -1045,8 +1656,12 @@ void MayaEditor::resized()
     if (panelVisible)
     {
         auto panel = b.removeFromRight (kPanelW);
+        if (railVisible)
+            rail->setBounds (b.removeFromRight (kRailW));
         auto head = panel.removeFromTop (kHeaderH);
         hideButton.setBounds (head.removeFromRight (56).reduced (6, 6));
+        railButton.setBounds (head.removeFromRight (50).reduced (4, 6));
+        railButton.setToggleState (railVisible, juce::dontSendNotification);
         auto tabs = panel.removeFromTop (30).reduced (6, 3);
         const int tw = tabs.getWidth() / tabButtons.size();
         for (auto* t : tabButtons)
@@ -1071,6 +1686,8 @@ void MayaEditor::timerCallback()
 {
     if (! panelVisible)
         return;
+    if (railVisible && railSync)
+        railSync();
     auto* page = static_cast<Page*> (pages[currentTab]);
     for (auto* k : page->knobs)
         k->refresh();

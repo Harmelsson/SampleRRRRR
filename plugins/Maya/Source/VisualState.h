@@ -1,7 +1,7 @@
 #pragma once
 // Maya — what the picture should look like RIGHT NOW (computed once per video frame, render thread).
 //
-// Reads every parameter, runs the 4 listeners, applies the 12 modulation slots (in the parameters'
+// Reads every parameter, runs the 4 listeners, applies the 16 modulation slots (in the parameters'
 // normalised 0..1 space, so +100 % on any target = its whole range), smooths every value (~50 ms, so
 // automation steps and audio jumps never make the picture jump), and integrates the things that
 // "run" (time, flow, spin, orbit), so turning a speed knob changes the speed, never the position.
@@ -32,10 +32,11 @@ struct Frame
     uint32_t frameIndex = 0;
 };
 
-/// Up to 6 band arrays: this track, sidechain, send A..D (null = silent).
+/// What each listener hears right now: 30 band energies per listener (null = silence). The processor
+/// resolves each listener's input (this track / sidechain / an Ear by name) into these.
 struct ListenerInputs
 {
-    const float* bands[6] {};
+    const float* bands[kListeners] {};
 };
 
 class VisualState
@@ -61,7 +62,6 @@ public:
         for (int a = 0; a < kListeners; ++a)
         {
             auto& p = lp[(size_t) a];
-            p.input = apvts.getRawParameterValue (listenerId (a, "input"));
             p.freq = apvts.getRawParameterValue (listenerId (a, "freq"));
             p.width = apvts.getRawParameterValue (listenerId (a, "width"));
             p.mode = apvts.getRawParameterValue (listenerId (a, "mode"));
@@ -92,14 +92,13 @@ public:
         {
             const auto& p = lp[(size_t) a];
             ListenerSettings s;
-            s.input = std::clamp ((int) p.input->load(), 0, 5);
             s.freq = p.freq->load();
             s.width = p.width->load();
             s.mode = (int) p.mode->load();
             s.range = p.range->load();
             s.attackMs = p.attack->load();
             s.releaseMs = p.release->load();
-            const float* b = in.bands[s.input] != nullptr ? in.bands[s.input] : silent;
+            const float* b = in.bands[a] != nullptr ? in.bands[a] : silent;
             f.listener[a] = listeners[(size_t) a].update (b, s, dt);
         }
 
@@ -198,7 +197,7 @@ public:
 
 private:
     struct Target { juce::RangedAudioParameter* param = nullptr; std::atomic<float>* raw = nullptr; float smoothed = 0.0f; };
-    struct LP { std::atomic<float>* input, * freq, * width, * mode, * range, * attack, * release; };
+    struct LP { std::atomic<float>* freq, * width, * mode, * range, * attack, * release; };
     struct Slot { std::atomic<float>* src, * dst, * amt; };
     std::array<Target, kNumTargets> targets {};
     std::array<std::atomic<float>, kNumTargets> display {};
