@@ -1,4 +1,4 @@
-# Maya — manual (v0.4.0)
+# Maya — manual (v0.4.1)
 
 Maya turns pictures into living light that the music moves. Load an image (a face, a figure, a forest, a
 god), and Maya rebuilds it out of **glowing dots and lines** in 3D space. Untouched, you see the picture's
@@ -30,7 +30,10 @@ not smooth, lower **QUALITY** (LOOK tab) or **DENSITY** on the layers.
   colour) from the knob's position to as far as that source can push it. The **white dot** = where the music
   has pushed it right now. **Drag the coloured ring** up / down = how much (Shift = fine; mouse wheel on the
   ring works too). **Right-click** a knob = what moves it: pick which route the ring edits, invert, remove,
-  or add a source.
+  or add a source; below that, **FL's own menu for the knob** (Create automation clip, Link to controller...),
+  so no "Multilink to controllers" is needed.
+- **Right-click** on any menu (MORPH, MOOD, ...), a listener's window (frequency / width), LEVEL / HITS, RNG / ATK /
+  REL, and the AUDIO tab's source / target / amount = FL's menu for that setting. (Maya Ear has nothing to automate.)
 
 ## Layers (LAYER 1 / 2 / 3)
 Three layers are drawn on top of each other: 1 at the back, 3 in front. Each has its own 4 images and its

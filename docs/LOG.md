@@ -864,3 +864,11 @@ plugins that you made."
   shows the host's items, the knob doesn't move and no gesture opens, left-drag still works, no host = nothing.
   Popups can't open on a headless X server (BadAtom), so menus go to `menuHookForTests()` in tests.
 - All 9 test executables pass on Linux. FL itself not tested (needs the user).
+
+## 2026-12-17 — Maya v0.4.1: right-click = FL's automation menu
+User: "is it possible to have each knob and setting that is automatable to be just activated with right click? Without
+needing to click on 'Multilink to controllers' in FL?" (all plugins; the shared helper `shared/ui/HostMenu.h` came from
+the right-click thread, PR #19). Maya: knobs call `pvst::showParamMenu` with their routing menu as the own items; choice
+boxes, LEVEL/HITS, RNG/ATK/REL, AUDIO-tab src/dst/amt use `WithHostMenu`; the listener scope shows a Frequency / Width
+submenu (`showMultiParamMenu`) and no longer starts a drag gesture on right-click. Maya Ear has no parameters.
+Check (fake host): a right-click on every control reaches all 192 of 192 parameters; routing items stay; no host = none.

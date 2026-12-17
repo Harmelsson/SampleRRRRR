@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "ui/HostMenu.h"
 #include "ui/Theme.h"
 
 using namespace maya;
@@ -252,9 +253,12 @@ public:
         Component::mouseWheelMove (e, w);
     }
 
+    // Right-click: Maya's own routing items, then the host's items for this parameter (FL: "Create
+    // automation clip", "Link to controller..."), so nothing needs "Multilink to controllers" any more.
     void showMenu()
     {
-        if (targetIndex < 0) return;
+        juce::Component::SafePointer<Knob> safe (this);
+        if (targetIndex < 0) { pvst::showParamMenu (*this, param); return; }
         juce::PopupMenu m;
         m.addSectionHeader (label + ": what moves it");
         const auto mods = ed.proc.modulationsOf (targetIndex);
@@ -273,8 +277,7 @@ public:
         for (int src = S_L1; src < S_Count; ++src)
             add.addItem (4000 + src, sourceName (ed.proc, src));
         m.addSubMenu ("Add a source", add);
-        juce::Component::SafePointer<Knob> safe (this);
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int r)
+        pvst::showParamMenu (*this, param, std::move (m), [safe] (int r)
         {
             if (safe == nullptr || r <= 0) return;
             auto& k = *safe;
@@ -363,6 +366,7 @@ public:
         box.setTooltip (tip);
         addAndMakeVisible (box);
         att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (e.proc.apvts, paramId, box);
+        box.setHostParam (e.proc.apvts.getParameter (paramId));
     }
     void resized() override
     {
@@ -376,7 +380,7 @@ public:
         g.setFont (theme::sans (10.5f).withExtraKerningFactor (0.1f));
         g.drawText (label, getLocalBounds().removeFromBottom (15), juce::Justification::centred);
     }
-    juce::ComboBox box;
+    pvst::HostComboBox box;   // right-click = the host's automation menu
 
 private:
     juce::String label;
@@ -943,13 +947,21 @@ public:
         g.setColour (theme::frame());
         g.drawRect (meter);
     }
-    void mouseDown (const juce::MouseEvent&) override
+    void mouseDown (const juce::MouseEvent& e) override
     {
+        // Right-click: the host's menus for the window's two parameters (frequency, width).
+        dragging = ! e.mods.isPopupMenu();
+        if (! dragging)
+        {
+            pvst::showMultiParamMenu (*this, { { "Frequency", freqP }, { "Width", widthP } });
+            return;
+        }
         startF = freqP->getValue(); startW = widthP->getValue();
         freqP->beginChangeGesture(); widthP->beginChangeGesture();
     }
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (! dragging) return;
         const float span = (float) std::max (40, getWidth() - 14);
         // Frequency moves on a log scale: the whole width of the scope = 25 Hz .. 20 kHz.
         const float hz0 = freqP->convertFrom0to1 (startF);
@@ -957,7 +969,11 @@ public:
         freqP->setValueNotifyingHost (freqP->convertTo0to1 (juce::jlimit (20.0f, 18000.0f, hz)));
         widthP->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, startW - (float) e.getDistanceFromDragStartY() / 120.0f));
     }
-    void mouseUp (const juce::MouseEvent&) override { freqP->endChangeGesture(); widthP->endChangeGesture(); }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (dragging) { freqP->endChangeGesture(); widthP->endChangeGesture(); }
+        dragging = false;
+    }
     void mouseEnter (const juce::MouseEvent&) override { entered = WheelGate::now(); }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
@@ -971,6 +987,7 @@ private:
     juce::RangedAudioParameter* freqP, * widthP;
     float startF = 0, startW = 0;
     double entered = 0.0;
+    bool dragging = false;
 };
 
 // ---- A route chip in the side panel: "-> L2 SIZE  +25 %". Drag sideways / wheel = amount,
@@ -1066,6 +1083,7 @@ public:
                 b.setTooltip (m == 0 ? "LEVEL: follows the loudness (smooth: swells, bass lines)."
                                      : "HITS: only sudden jumps (kicks, snares, hats): a pulse per hit.");
                 b.onClick = [this, m] { setParam (listenerId (src - S_L1, "mode"), (float) m); };
+                b.setHostParam (e.proc.apvts.getParameter (listenerId (a, "mode")));
                 addAndMakeVisible (b);
             }
             static const char* keys[] = { "range", "attack", "release" };
@@ -1084,6 +1102,7 @@ public:
                 sl.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
                 addAndMakeVisible (sl);
                 miniAtt[(size_t) i] = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (e.proc.apvts, listenerId (a, keys[i]), sl);
+                sl.setHostParam (e.proc.apvts.getParameter (listenerId (a, keys[i])));
                 if (auto* p = e.proc.apvts.getParameter (listenerId (a, keys[i])))
                 {
                     sl.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
@@ -1268,8 +1287,8 @@ private:
     int src;
     juce::TextButton input;
     std::unique_ptr<ListenerScope> scope;
-    std::array<juce::TextButton, 2> modeButtons;
-    std::array<juce::Slider, 3> mini;
+    std::array<pvst::HostTextButton, 2> modeButtons;   // right-click = host menu for the listener's MODE
+    std::array<pvst::HostSlider, 3> mini;
     std::array<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>, 3> miniAtt;
     std::atomic<float>* modeP = nullptr;
     juce::OwnedArray<RouteChip> chips;
@@ -1415,6 +1434,9 @@ public:
         amt.setTooltip ("How much (-100 % .. +100 % of the target's whole range). Double-click = 0.");
         addAndMakeVisible (amt);
         amtAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (ap, slotId (s, "amt"), amt);
+        src.setHostParam (ap.getParameter (slotId (s, "src")));
+        dst.setHostParam (ap.getParameter (slotId (s, "dst")));
+        amt.setHostParam (ap.getParameter (slotId (s, "amt")));
     }
     void resized() override
     {
@@ -1445,8 +1467,8 @@ public:
 private:
     MayaEditor& ed;
     int slot;
-    GatedCombo src, dst;
-    juce::Slider amt;
+    pvst::WithHostMenu<GatedCombo> src, dst;   // right-click = host menu (automate a route's source / target)
+    pvst::HostSlider amt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> srcAtt, dstAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amtAtt;
 };
