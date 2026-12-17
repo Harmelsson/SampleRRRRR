@@ -286,6 +286,8 @@ static void testEars()
     {
         EarBus one (file), two (file);
         check (one.isOpen() && two.isOpen(), "Ear bus: two mappings of one file open");
+        if (! one.isOpen() || ! two.isOpen())
+            return;
         const auto idA = EarBus::newOwnerId(), idB = EarBus::newOwnerId();
         const int sa = one.claim (idA), sb = one.claim (idB);
         check (sa >= 0 && sb >= 0 && sa != sb && one.claim (idA) == sa, "claim: own slot each, claiming again keeps it");
@@ -315,6 +317,8 @@ static void testEars()
         EarProcessor ear;
         ear.prepareToPlay (48000.0, 480);
         check (ear.isOnBus(), "Maya Ear claims a place on the bus");
+        if (! ear.isOnBus())
+            return;
         juce::AudioProcessor::TrackProperties tp;
         tp.name = juce::String ("Kick 909");
         ear.updateTrackProperties (tp);

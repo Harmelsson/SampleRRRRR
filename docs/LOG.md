@@ -815,3 +815,7 @@ Done:
   video decoding, plus an AddressSanitizer build of the tests.
 - 89/89 checks (new: bus, Ear naming / pass-through / heard, sends via bus, add/remove routes, AUTO-ROUTE, fresh start,
   lifecycle).
+- Windows CI crashed in the tests: the Ear bus didn't open on Windows (MemoryMappedFile clips the range to the file size;
+  the Linux code pre-sized the file, Windows didn't) and a test then used a null slot. Fixed: the file is written to full
+  size on every platform before mapping; tests stop instead of crashing if the bus is missing. Tests now print unbuffered
+  and dump a stack on a crash (found it in one CI round).

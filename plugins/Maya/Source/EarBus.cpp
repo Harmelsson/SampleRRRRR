@@ -2,10 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <random>
-#if ! defined(_WIN32)
- #include <unistd.h>
- #include <fcntl.h>
-#endif
+#include <vector>
 
 namespace maya
 {
@@ -26,18 +23,22 @@ EarBus::EarBus (const juce::File& fileIn)
 {
     const auto file = fileIn == juce::File() ? defaultFile() : fileIn;
     const auto size = (int64_t) sizeof (BusShared);
-#if ! defined(_WIN32)
-    // POSIX: a mapping past the end of the file faults, so make the file long enough first.
-    // (Windows grows the file itself when the mapping is created.)
+    // The file must already be long enough: juce::MemoryMappedFile clips the range to the file's
+    // current size (an empty new file = nothing mapped; this broke the bus on Windows in v0.3's
+    // first build), and on POSIX a mapping past the end faults. A short file is nobody's yet, so
+    // it is simply (re)written with zeros (all-zero = a valid, empty bus).
+    if (file.getSize() < size)
     {
-        const int fd = ::open (file.getFullPathName().toRawUTF8(), O_CREAT | O_RDWR, 0644);
-        if (fd < 0)
+        juce::FileOutputStream os (file);
+        if (! os.openedOk())
             return;
-        if (::lseek (fd, 0, SEEK_END) < size)
-            if (::ftruncate (fd, size) != 0) { ::close (fd); return; }
-        ::close (fd);
+        os.setPosition (0);
+        std::vector<char> zeros ((size_t) size, 0);
+        os.write (zeros.data(), zeros.size());
+        os.flush();
     }
-#endif
+    if (file.getSize() < size)
+        return;
     map = std::make_unique<juce::MemoryMappedFile> (file, juce::Range<juce::int64> (0, (juce::int64) size), juce::MemoryMappedFile::readWrite, false);
     if (map->getData() == nullptr || (int64_t) map->getSize() < size)
     {
