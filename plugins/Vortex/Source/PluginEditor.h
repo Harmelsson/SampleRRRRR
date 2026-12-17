@@ -4,6 +4,7 @@
 // is over. Deliberately plain (user: "no crazy UI, just the simplest thing, see if it even works").
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
+#include "ui/HostMenu.h"
 
 namespace vortex
 {

@@ -1,9 +1,11 @@
-# SampleRRRRR manual (v0.2.0)
+# SampleRRRRR manual (v0.2.1)
 
 Every control, what it does and how it works under the hood. Written so it can be walked through in a
 voice tutorial. Short version: **put it on a mixer track, play, then drag the bit you liked into the playlist.**
 
 ---
+
+**Right-click = FL Studio automation** (new 2026-12-17): right-click the length mode / length / snap controls (the waveform keeps its own right-click menu) and FL's own menu for that parameter opens: *Create automation clip*, *Link to controller...*, *Edit events* and so on, without going through "Multilink to controllers". Where the control already had its own right-click items (remove a modulator...), those come first and FL's items follow under the "FL Studio" header. Works in the VST3 version (other DAWs that offer a parameter menu show theirs); without one, right-click does what it did before.
 
 ## What it is
 
@@ -67,7 +69,7 @@ see. Going from 5 min down to 30 s and back up loses nothing. (Marc asked this i
 
 - **Left:** `REC` (red) or `FROZEN` (blue), the window length (with the tempo in Beats mode) and the time
   signature. After a drag-out it shows the file name for a few seconds.
-- **Right:** a reminder of the mouse actions, and under it the version label `v0.2.0 · build N · abc1234`.
+- **Right:** a reminder of the mouse actions, and under it the version label `v0.2.1 · build N · abc1234`.
   **N must match the build number in `BUILD.txt`** of the zip you installed; otherwise FL is still using an old copy.
 
 ---

@@ -1,10 +1,12 @@
-# Vortex — manual (v0.4.0)
+# Vortex — manual (v0.4.1)
 
 An audio effect. Your sound's spectrum is drawn around a circle, and you change the sound by changing
 the picture: move the circle's center, drop black holes that suck frequencies in and white holes that push
 them away, link them with wormholes, let everything orbit, make every hit explode, stir a whirlpool.
 A play-around experiment (user's idea 2026-12-15, from a Paint sketch): keep what sounds good, kill the rest.
 All controls at their defaults = Vortex changes nothing (bit-exact apart from an inaudible DC filter).
+
+**Right-click = FL Studio automation** (new 2026-12-17): right-click any knob, or a hole / the center in the circle (then pick which of its parameters: pitch, channel, mass / force, spin) and FL's own menu for that parameter opens: *Create automation clip*, *Link to controller...*, *Edit events* and so on, without going through "Multilink to controllers". Where the control already had its own right-click items (remove a modulator...), those come first and FL's items follow under the "FL Studio" header. Works in the VST3 version (other DAWs that offer a parameter menu show theirs); without one, right-click does what it did before.
 
 ## The field (the circle)
 

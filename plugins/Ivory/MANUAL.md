@@ -1,4 +1,4 @@
-# Ivory — manual (v0.3.0)
+# Ivory — manual (v0.3.1)
 
 Ivory is a piano synth that tries to sound like a real, living piano: **no two notes are ever exactly the same**,
 and it can be tuned to **any tuning** (equal divisions, Scala files, .tun files, or any frequency typed onto any key).
@@ -9,8 +9,10 @@ while notes ring and you hear the ringing notes change.
 **sostenuto CC66** (keeps only the keys held at that moment undamped), **soft pedal / una corda CC67** (softer,
 darker, longer aftersound), **pitch wheel** (range = BEND), CC120 / 123 all notes off.
 
-The window shows `v0.3.0 · build N · hash` top right (to check FL loaded the newest build), plus how many notes
+The window shows `v0.3.1 · build N · hash` top right (to check FL loaded the newest build), plus how many notes
 are ringing and the pedal position. Hover anything: the help line at the bottom explains it.
+
+**Right-click = FL Studio automation** (new 2026-12-17): right-click any knob, number bar or parameter box (piano type, tuning mode, layout) and FL's own menu for that parameter opens: *Create automation clip*, *Link to controller...*, *Edit events* and so on, without going through "Multilink to controllers". Where the control already had its own right-click items (remove a modulator...), those come first and FL's items follow under the "FL Studio" header. Works in the VST3 version (other DAWs that offer a parameter menu show theirs); without one, right-click does what it did before.
 
 ## PIANO TYPE + PRESETS (top bar)
 **PIANO TYPE** picks the instrument. Each one has its own string / bar physics, hammer, damping, noises and its own

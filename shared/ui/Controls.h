@@ -9,10 +9,13 @@
 //   - Scroll wheel over a digit: one step of that digit per notch.
 //   - Small arrows on the right: +-arrowStep.
 //   - Double-click: type an exact value. Middle-click (or Alt+click): back to default.
+//   - Right-click: remove a modulator (if any) + the host's menu for the parameter (FL: automation clip, link to
+//     controller). Every control in this file does the host part (shared/ui/HostMenu.h).
 // SegmentedToggle — ArtHar's "Seed | Hand" style two-way switch for a bool parameter.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <vector>
 #include "ui/Theme.h"
+#include "ui/HostMenu.h"
 
 namespace pvst
 {
@@ -282,11 +285,10 @@ public:
     {
         if (e.mods.isPopupMenu())
         {
-            if (shownMask == 0) return;
             juce::PopupMenu menu;
             for (int m = 0; m < 16; ++m) if (shownMask & (1u << m)) menu.addItem (m + 1, "Remove modulator " + juce::String (m + 1));
             juce::Component::SafePointer<ScrubBox> safe (this);
-            menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [safe] (int r) {
+            showParamMenu (*this, &param, std::move (menu), [safe] (int r) {
                 if (safe != nullptr && r > 0 && safe->handler != nullptr) safe->handler->modRemoveFrom (safe->param, r);
             });
             return;
@@ -489,6 +491,7 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu() && showParamMenu (*this, &param)) return; // host menu
         const bool clickedOn = e.position.x > (float) getWidth() * 0.5f;
         attachment.setValueAsCompleteGesture (clickedOn ? 1.0f : 0.0f);
     }
@@ -540,6 +543,7 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (e.mods.isMiddleButtonDown() || e.mods.isAltDown()) { attachment.setValueAsCompleteGesture (param.convertFrom0to1 (param.getDefaultValue())); return; }
+        if (e.mods.isPopupMenu() && showParamMenu (*this, &param)) return; // host menu
         const int n = names.size();
         const int i = juce::jlimit (0, n - 1, (int) (e.position.x * (float) n / (float) juce::jmax (1, getWidth())));
         attachment.setValueAsCompleteGesture ((float) (param.getNormalisableRange().start + (float) i));
@@ -594,6 +598,7 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (e.mods.isMiddleButtonDown() || e.mods.isAltDown()) { attachment.setValueAsCompleteGesture (param.convertFrom0to1 (param.getDefaultValue())); return; }
+        if (e.mods.isPopupMenu() && showParamMenu (*this, &param)) return; // host menu
         juce::PopupMenu m;
         for (int i = 0; i < names.size(); ++i) m.addItem (i + 1, names[i], true, i == index());
         juce::Component::SafePointer<ChoiceBox> safe (this);
@@ -721,6 +726,12 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu()) // host menu: the HZ/BPM switch, or the beat division in BPM mode
+        {
+            if (toggleArea().contains (e.getPosition())) showParamMenu (*this, &sync);
+            else if (isBpm() && mainArea().contains (e.getPosition())) showParamMenu (*this, &beat);
+            return;
+        }
         if (toggleArea().contains (e.getPosition()))
         {
             syncAttachment.setValueAsCompleteGesture (e.position.x > (float) toggleArea().getCentreX() ? 1.0f : 0.0f);

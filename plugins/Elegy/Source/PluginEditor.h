@@ -10,6 +10,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "ui/Controls.h"
+#include "ui/HostMenu.h"
 
 namespace elegy
 {
@@ -105,7 +106,9 @@ private:
     elegy::KnobLook look;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::vector<std::unique_ptr<Field>> fields;
-    juce::ComboBox modeBox, modelBox, micBox, presetBox, layoutBox;
+    // Parameter boxes: right-click = the host's menu for that parameter (FL: automation clip, link to controller).
+    pvst::HostComboBox modeBox, modelBox, micBox, layoutBox;
+    juce::ComboBox presetBox;
     std::unique_ptr<juce::ParameterAttachment> modeAttachment;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modelAttachment, micAttachment, layoutAttachment;
     pvst::FlatButton prevPreset { "<" }, nextPreset { ">" }, savePresetBtn { "SAVE" };

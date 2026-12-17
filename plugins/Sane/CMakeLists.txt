@@ -4,7 +4,7 @@ juce_add_plugin(Sane
     PLUGIN_MANUFACTURER_CODE Prtl      # shared by Seed and Sane; never change after release
     PLUGIN_CODE Sane                   # unique per plugin, never change after release
     PRODUCT_NAME "Sane"
-    VERSION 0.3.0
+    VERSION 0.3.1
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE

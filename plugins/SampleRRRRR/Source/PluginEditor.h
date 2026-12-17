@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "WaveformView.h"
+#include "ui/HostMenu.h"
 
 class SampleRRRRREditor : public juce::AudioProcessorEditor,
                           private juce::Timer
@@ -26,8 +27,9 @@ private:
     juce::TooltipWindow tooltips { this, 500 };
     WaveformView waveform;
 
-    juce::ComboBox modeBox, snapBox;
-    juce::Slider secondsSlider, beatsSlider;
+    // Right-click on these = the host's menu for their parameter (FL: automation clip, link to controller).
+    pvst::HostComboBox modeBox, snapBox;
+    pvst::HostSlider secondsSlider, beatsSlider;
     juce::TextButton freezeButton { "Freeze" }, clearButton { "Clear" }, zoomOutButton { "Zoom out" }, clipsButton { "Saved clips" };
     juce::Label lengthLabel { {}, "Length" }, snapLabel { {}, "Snap" }, statusLabel, hintLabel;
 

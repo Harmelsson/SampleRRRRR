@@ -13,7 +13,7 @@ namespace ParamIDs
 
 // Shown in the window together with the CI build number, so the user can check that FL Studio
 // loaded the newest build. Bump on every change (and VERSION in CMakeLists.txt with it).
-inline constexpr const char* kVersion = "0.2.0";
+inline constexpr const char* kVersion = "0.2.1";
 
 enum class SnapMode { off = 0, bar, beat, halfBeat, step };
 

@@ -5,7 +5,7 @@ juce_add_plugin(Beef
     PLUGIN_MANUFACTURER_CODE Prtl      # shared with Seed, Sane and Strand; never change after release
     PLUGIN_CODE Beef                   # unique per plugin, never change after release
     PRODUCT_NAME "Beef"
-    VERSION 0.1.0
+    VERSION 0.1.1
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE

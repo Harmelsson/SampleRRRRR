@@ -296,3 +296,12 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   knobs turns them. Gate it: a control takes the wheel only after the pointer rested on it (~350 ms) and the page has
   not scrolled in the last ~450 ms; otherwise pass the event up to the Viewport.
 
+
+## Host parameter menu (right-click automation, 2026-12-17)
+- JUCE: `editor.getHostContext()->getContextMenuForParameter (p)` (VST3 only; null in standalone / VST2 / tests).
+  `getEquivalentPopupMenu()` items carry actions with item ID -1: in a merged menu only treat IDs > 0 as your own.
+- A plain `juce::Slider` treats right-click as a DRAG (beginGesture) unless its popup menu is enabled: intercept
+  right-clicks before the Slider sees them (pvst::WithHostMenu), or FL gets a gesture that may never end.
+- A headless X server (xvfb) can't open PopupMenu windows (X error BadAtom, process dies): capture menus in tests.
+- `for (auto* c : { &a, &b })` stops compiling when a and b become different types (HostComboBox vs ComboBox): spell
+  out `std::initializer_list<juce::ComboBox*>`.

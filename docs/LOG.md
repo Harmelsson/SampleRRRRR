@@ -845,3 +845,22 @@ Done:
 - 107/107 checks (new: pre-v0.4 project migration, target blocks unchanged + round trip, spatial path + pairing, every border shape, Torn ragged,
   shape/rough saved, MORPH TIME pace, every morph style renders + all 15 pairs differ). Demo `--morphdemo`
   (project files `maya/maya-v0.4.0-morph-styles.mp4`), snapshot scene `borders`.
+## 2026-12-17 — Right-click = host (FL) automation menu in all plugins (thread "Add right-click automation")
+User (verbatim-ish): "is it possible to have each knob and setting that is automatable to be just activated with right
+click? Without needing to click on 'Multilink to controllers' in FL? If its possible, i'd like that change on all other
+plugins that you made."
+- New `shared/ui/HostMenu.h`: `showParamMenu` (own items + host items under a host-name header), `showMultiParamMenu`
+  (one host submenu per parameter), `WithHostMenu<Base>` mixin (`HostSlider`, `HostComboBox`, ...: right-click is
+  swallowed down/drag/up so a Slider never starts a right-button drag = no stray automation gesture in FL).
+  Uses JUCE's `getContextMenuForParameter()->getEquivalentPopupMenu()` (like JUCE's DSPModulePluginDemo), native menu
+  only if the host gives no items. FabFilter's VST3s show FL's menu this way, so FL implements IComponentHandler3.
+- Wired: Beef/Vortex/Elegy/Ivory/SampleRRRRR knobs + parameter combos (HostSlider/HostComboBox); Vortex holes + center
+  (submenus pitch/channel/mass/force/spin); shared Controls.h (ScrubBox keeps "Remove modulator", toggles, choices,
+  RateControl), EnvelopeView corners, Seed EQ nodes (band on/off item + submenus; no host = old toggle) and pick boxes;
+  Sane knobs/bars (link menu + host), chips, exciter handles, EQ nodes, strike pad, pitch-drop handles.
+- Not wired: Maya (Maya thread does it in v0.4 with the same helper, to avoid file conflicts); non-parameter things
+  (tuning key strips, partial pictures, calculator plots: their right-click keeps its own meaning).
+- Test: BeefTests `testHostMenu` with a fake host context: right-click asks the host for that knob's parameter, the menu
+  shows the host's items, the knob doesn't move and no gesture opens, left-drag still works, no host = nothing.
+  Popups can't open on a headless X server (BadAtom), so menus go to `menuHookForTests()` in tests.
+- All 9 test executables pass on Linux. FL itself not tested (needs the user).

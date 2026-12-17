@@ -29,6 +29,10 @@ SampleRRRRREditor::SampleRRRRREditor (SampleRRRRRProcessor& p)
     snapAttachment = std::make_unique<ComboAttachment> (p.params, ParamIDs::snap, snapBox);
     secondsAttachment = std::make_unique<SliderAttachment> (p.params, ParamIDs::seconds, secondsSlider);
     beatsAttachment = std::make_unique<SliderAttachment> (p.params, ParamIDs::beats, beatsSlider);
+    modeBox.setHostParam (p.params.getParameter (ParamIDs::lengthMode));
+    snapBox.setHostParam (p.params.getParameter (ParamIDs::snap));
+    secondsSlider.setHostParam (p.params.getParameter (ParamIDs::seconds));
+    beatsSlider.setHostParam (p.params.getParameter (ParamIDs::beats));
 
     freezeButton.setClickingTogglesState (true);
     freezeButton.setToggleState (p.isFrozen(), juce::dontSendNotification);

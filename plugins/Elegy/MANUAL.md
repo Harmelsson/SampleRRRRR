@@ -1,4 +1,4 @@
-# Elegy — manual (v0.1.0)
+# Elegy — manual (v0.1.1)
 
 Elegy is a **modern concert grand in a lush hall**, built for beautiful, emotional, "make someone cry" playing.
 It is Ivory's sibling: Ivory is the old, crackly, characterful upright-world piano; Elegy is the clean, deep,
@@ -10,8 +10,10 @@ to **anything** (equal divisions, Scala, .tun, historical, or any frequency type
 that moment undamped), **soft pedal / una corda CC67** (the hammers shift so they hit 2 of 3 strings with less-used
 felt: softer, darker, with a longer singing aftersound), **pitch wheel** (range = BEND), CC120 / 123 all notes off.
 
-The window shows `v0.1.0 · build N · hash` top right (to check FL loaded the newest build), plus how many notes
+The window shows `v0.1.1 · build N · hash` top right (to check FL loaded the newest build), plus how many notes
 are ringing and the pedal position. Hover anything: the help line at the bottom explains it.
+
+**Right-click = FL Studio automation** (new 2026-12-17): right-click any knob, number bar or parameter box (piano, mics, tuning mode, layout) and FL's own menu for that parameter opens: *Create automation clip*, *Link to controller...*, *Edit events* and so on, without going through "Multilink to controllers". Where the control already had its own right-click items (remove a modulator...), those come first and FL's items follow under the "FL Studio" header. Works in the VST3 version (other DAWs that offer a parameter menu show theirs); without one, right-click does what it did before.
 
 ## Top bar
 **GRAND** picks the instrument's character. All four are the same physical engine with different string, hammer and

@@ -1,4 +1,4 @@
-# Sane — manual (v0.3.0)
+# Sane — manual (v0.3.1)
 
 Every control in Sane, in the order you see them on screen (top left to bottom right). Written to be read aloud
 in a tutorial: each control says **what it does**, **what you hear**, and a **tip** where one helps.
@@ -6,14 +6,16 @@ in a tutorial: each control says **what it does**, **what you hear**, and a **ti
 General handling (everywhere):
 - **Drag** a knob up/down (or a bar left/right). **Middle-click** or **double-click** = back to its default.
 - **Hover** anything for a short description.
-- **Right-click** a knob = list of the modulation on it (remove one or all).
+- **Right-click** a knob = list of the modulation on it (remove one or all) + FL's automation items (see below).
 - Every change is heard **live**, also on notes that are already ringing.
-- The version (`v0.3.0`) and build id are in the header, so you can check FL loaded the new build.
+- The version (`v0.3.1`) and build id are in the header, so you can check FL loaded the new build.
 - **INIT** (header): a neutral starting patch: locked noise, no modulation, no slots, flat EQs, plain membrane,
   no randomness. Start here when you want to hear what one control does on its own.
 - **− / +** (header, right): window size.
 
 ---
+
+**Right-click = FL Studio automation** (new 2026-12-17): right-click any knob, bar or chip row, and the handles in the pictures (exciter, EQ nodes, strike pad, pitch-drop) and FL's own menu for that parameter opens: *Create automation clip*, *Link to controller...*, *Edit events* and so on, without going through "Multilink to controllers". Where the control already had its own right-click items (remove a modulator...), those come first and FL's items follow under the "FL Studio" header. Works in the VST3 version (other DAWs that offer a parameter menu show theirs); without one, right-click does what it did before.
 
 ## 1. How Sane makes sound (30-second version)
 

@@ -220,6 +220,7 @@ public:
     {
         drag = -1;
         for (int k = 2; k >= 0; --k) if (handle (k).expanded (5.0f).contains (e.position)) { drag = k; break; }
+        if (e.mods.isPopupMenu()) { if (drag >= 0) pvst::showParamMenu (*this, &param (drag)); drag = -1; return; } // host menu
         if (drag >= 0) param (drag).beginChangeGesture();
     }
     void mouseDrag (const juce::MouseEvent& e) override
@@ -396,6 +397,13 @@ public:
         drag = nodeAt (e.position);
         if (drag < 0) return;
         select (drag);
+        if (e.mods.isPopupMenu()) // host menu (automation clip / link to controller) for the node's frequency, gain, Q
+        {
+            pvst::showMultiParamMenu (*this, { { "Frequency", &proc.param (idOf (drag + 1, 'f')) }, { "Gain", &proc.param (idOf (drag + 1, 'g')) },
+                                               { "Q (wheel)", &proc.param (idOf (drag + 1, 'q')) } });
+            drag = -1;
+            return;
+        }
         proc.param (idOf (drag + 1, 'f')).beginChangeGesture();
         proc.param (idOf (drag + 1, 'g')).beginChangeGesture();
     }
@@ -517,9 +525,16 @@ public:
         g.drawText ("rim", r.getWidth() - 30, r.getHeight() - 15, 24, 12, juce::Justification::right, false);
     }
 
-    void mouseDown (const juce::MouseEvent& e) override { proc.param (ids::stBase).beginChangeGesture(); mouseDrag (e); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu() && pvst::showParamMenu (*this, &proc.param (ids::stBase))) { rightClick = true; return; } // host menu
+        rightClick = false;
+        proc.param (ids::stBase).beginChangeGesture(); mouseDrag (e);
+    }
+    bool rightClick = false;
     void mouseDrag (const juce::MouseEvent& e) override
     {
+        if (rightClick) return;
         const auto c = getLocalBounds().getCentre().toFloat();
         const float R = std::min (getWidth(), getHeight()) * 0.5f - 10.0f;
         const auto d = e.position - c;
@@ -528,7 +543,7 @@ public:
         p.setValueNotifyingHost (p.convertTo0to1 (juce::jlimit (0.0f, 0.96f, d.getDistanceFromOrigin() / R)));
         repaint();
     }
-    void mouseUp (const juce::MouseEvent&) override { proc.param (ids::stBase).endChangeGesture(); }
+    void mouseUp (const juce::MouseEvent&) override { if (! rightClick) proc.param (ids::stBase).endChangeGesture(); rightClick = false; }
 
 private:
     void timerCallback() override
@@ -1094,6 +1109,7 @@ public:
         if (amtHandle().expanded (6).contains (e.position)) drag = 0;
         else if (tauHandle().expanded (6).contains (e.position)) drag = 1;
         else if (lenHandle().expanded (6).contains (e.position) || std::abs (e.position.x - lenX()) < 6) drag = 2;
+        if (e.mods.isPopupMenu()) { if (drag >= 0) pvst::showParamMenu (*this, &param()); drag = -1; return; } // host menu
         if (drag >= 0) param().beginChangeGesture();
     }
     void mouseDrag (const juce::MouseEvent& e) override

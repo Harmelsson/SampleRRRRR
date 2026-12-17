@@ -5,7 +5,7 @@ juce_add_plugin(SampleRRRRR
     PRODUCT_NAME "SampleRRRRR"
     PLUGIN_MANUFACTURER_CODE Hrml      # never change after release: FL projects find the plugin by it
     PLUGIN_CODE SmpR                   # unique per plugin, never change after release
-    VERSION 0.2.0                      # keep in sync with kVersion in Source/PluginProcessor.h
+    VERSION 0.2.1                      # keep in sync with kVersion in Source/PluginProcessor.h
     FORMATS VST3
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE

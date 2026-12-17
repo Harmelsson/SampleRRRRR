@@ -11,6 +11,7 @@
 #include <iostream>
 #include <random>
 #include "PluginProcessor.h"
+#include "ui/HostMenu.h"
 
 using namespace beef;
 using Sig = std::vector<float>;
@@ -519,6 +520,119 @@ static void testState()
         check (std::abs (a.p->value (id) - b.value (id)) < 0.06f, juce::String ("state round trip: ") + id);
 }
 
+
+// ---- right-click = the host's parameter menu (shared/ui/HostMenu.h, 2026-12-17) ----------------------------
+// A fake host stands in for FL (which hands out its menu via VST3 IComponentHandler3). Checks: right-click on a knob
+// asks the host for THAT knob's parameter and shows a menu; the right-click never moves the knob or opens an
+// automation gesture (that would make FL think the knob is being held); without a host it does what it did before;
+// a normal left-drag still works afterwards.
+namespace hostmenu_test
+{
+struct FakeMenu : juce::HostProvidedContextMenu
+{
+    explicit FakeMenu (int& c) : calls (c) {}
+    juce::PopupMenu getEquivalentPopupMenu() const override
+    {
+        ++calls;
+        juce::PopupMenu m;
+        m.addItem ("Create automation clip", [] {});
+        m.addItem ("Link to controller...", [] {});
+        return m;
+    }
+    void showNativeMenu (juce::Point<int>) const override {}
+    int& calls;
+};
+struct FakeHost : juce::AudioProcessorEditorHostContext
+{
+    std::unique_ptr<juce::HostProvidedContextMenu> getContextMenuForParameter (const juce::AudioProcessorParameter* p) const override
+    {
+        asked = p;
+        return std::make_unique<FakeMenu> (menus);
+    }
+    mutable const juce::AudioProcessorParameter* asked = nullptr;
+    mutable int menus = 0;
+};
+struct GestureCount : juce::AudioProcessorParameter::Listener
+{
+    void parameterValueChanged (int, float) override {}
+    void parameterGestureChanged (int, bool starting) override { if (starting) ++begun; }
+    int begun = 0;
+};
+static juce::MouseEvent mouse (juce::Component& c, juce::Point<float> pos, juce::ModifierKeys mods, bool dragged = false)
+{
+    const auto now = juce::Time::getCurrentTime();
+    return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), pos, mods, juce::MouseInputSource::defaultPressure,
+                             0.0f, 0.0f, 0.0f, 0.0f, &c, &c, now, c.getLocalBounds().getCentre().toFloat(), now, 1, dragged);
+}
+}
+
+static void testHostMenu()
+{
+    using namespace hostmenu_test;
+    BeefProcessor proc;
+    std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+    std::vector<pvst::HostSlider*> knobs;
+    for (auto* c : ed->getChildren()) if (auto* s = dynamic_cast<pvst::HostSlider*> (c)) knobs.push_back (s);
+    check (knobs.size() == 7, "host menu: all 7 knobs are HostSliders (" + juce::String ((int) knobs.size()) + ")");
+    if (knobs.empty()) return;
+    auto& k = *knobs[0];
+    auto* prm = const_cast<juce::AudioProcessorParameter*> (k.getHostParam());
+    check (prm != nullptr, "host menu: knob knows its parameter");
+    if (prm == nullptr) return;
+    GestureCount gestures;
+    prm->addListener (&gestures);
+    // Menus are captured instead of shown (no popup windows on a headless X server). Count their items.
+    std::vector<juce::StringArray> shown;
+    pvst::menuHookForTests() = [&shown] (const juce::PopupMenu& m) {
+        juce::StringArray items;
+        for (juce::PopupMenu::MenuItemIterator it (m); it.next();) items.add (it.getItem().text);
+        shown.push_back (items);
+    };
+    const auto centre = k.getLocalBounds().getCentre().toFloat();
+    const juce::ModifierKeys right (juce::ModifierKeys::rightButtonModifier), left (juce::ModifierKeys::leftButtonModifier);
+
+    // 1. With a host: right-click (+ a wiggle while held) shows the host's menu for this parameter, knob untouched.
+    FakeHost host;
+    ed->setHostContext (&host);
+    const float before = prm->getValue();
+    k.mouseDown (mouse (k, centre, right));
+    k.mouseDrag (mouse (k, centre.translated (0, -60), right, true));
+    k.mouseUp (mouse (k, centre.translated (0, -60), {}, true));
+    check (host.menus == 1 && host.asked == prm, "host menu: right-click asks the host for the knob's own parameter");
+    check (shown.size() == 1 && shown[0].size() == 2 && shown[0][0] == "Create automation clip", "host menu: the host's items are shown");
+    check (juce::exactlyEqual (prm->getValue(), before), "host menu: right-click (and dragging while held) doesn't move the knob");
+    check (gestures.begun == 0, "host menu: right-click opens no automation gesture");
+
+    // 2. Left-drag still turns the knob (one gesture).
+    k.mouseDown (mouse (k, centre, left));
+    k.mouseDrag (mouse (k, centre.translated (0, -60), left, true));
+    k.mouseUp (mouse (k, centre.translated (0, -60), {}, true));
+    check (prm->getValue() > before + 0.01f && gestures.begun == 1, "host menu: left-drag still turns the knob");
+
+    // 3. Without a host (standalone / VST2 / tests) right-click asks nobody and shows nothing.
+    ed->setHostContext (nullptr);
+    k.mouseDown (mouse (k, centre, right));
+    k.mouseUp (mouse (k, centre, {}));
+    check (host.menus == 1 && shown.size() == 1, "host menu: no host = no menu");
+
+    // 4. Own items + host items: own result IDs reach the callback, host items keep their own actions (ID -1).
+    ed->setHostContext (&host);
+    juce::PopupMenu own;
+    own.addItem (7, "Remove modulator 7");
+    check (pvst::showParamMenu (k, prm, std::move (own), [] (int) {}) && host.menus == 2 && shown.size() == 2
+               && shown[1].size() == 5 && shown[1][0] == "Remove modulator 7" && shown[1][4] == "Link to controller...",
+           "host menu: own items first, then a header + the host's items (" + shown.back().joinIntoString (" | ") + ")");
+
+    // 5. Several parameters (a Vortex hole, an EQ node): one host submenu each.
+    shown.clear();
+    check (pvst::showMultiParamMenu (k, { { "Pitch", prm }, { "Mass", prm } }) && shown.size() == 1 && shown[0].size() == 3
+               && shown[0][1] == "Pitch" && shown[0][2] == "Mass",
+           "host menu: multi-parameter menu = header + one submenu per parameter (" + (shown.empty() ? juce::String() : shown[0].joinIntoString (" | ")) + ")");
+    pvst::menuHookForTests() = nullptr;
+    prm->removeListener (&gestures);
+    ed->setHostContext (nullptr);
+}
+
 static void bench()
 {
     Setting s; s.beef = 100; s.sub = 100; s.growl = 100; s.melt = 100;
@@ -601,6 +715,7 @@ int main (int argc, char** argv)
     testSampleRatesAndMono();
     testState();
     testSafetyAndLevels();
+    testHostMenu();
 
     if (args.contains ("--wav"))
     {

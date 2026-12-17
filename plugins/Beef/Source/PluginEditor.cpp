@@ -102,7 +102,10 @@ void BeefEditor::addKnob (const char* id, const char* title, const char* help, b
     k->title = title;
     k->help = help;
     k->big = big;
-    k->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+    // HostSlider: right-click opens FL's menu for this parameter (automation clip, link to controller...).
+    auto hs = std::make_unique<pvst::HostSlider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+    hs->setHostParam (proc.apvts.getParameter (id));
+    k->slider = std::move (hs);
     k->slider->setLookAndFeel (&look);
     k->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 90, 20);
     k->slider->setMouseDragSensitivity (big ? 260 : 200);

@@ -114,6 +114,21 @@ void FieldView::mouseMove (const juce::MouseEvent& e)
 
 void FieldView::mouseDown (const juce::MouseEvent& e)
 {
+    // Right-click on a hole / the center: FL's menu (automation clip, link to controller) for each of its parameters.
+    if (e.mods.isPopupMenu())
+    {
+        dragging = -1;
+        const int t = hitTarget (e.position);
+        auto prm = [this] (const juce::String& id) { return (const juce::AudioProcessorParameter*) proc.apvts.getParameter (id); };
+        std::vector<std::pair<juce::String, const juce::AudioProcessorParameter*>> ps;
+        if (t == 3) ps = { { "Center left / right", prm (ids::cx) }, { "Center up / down", prm (ids::cy) } };
+        else if (t >= 4) ps = { { "Pitch (left / right)", prm (ids::white (t - 4, "x")) }, { "Channel (up / down)", prm (ids::white (t - 4, "y")) },
+                                { "Force", prm (ids::white (t - 4, "force")) } };
+        else if (t >= 0) ps = { { "Pitch (left / right)", prm (ids::hole (t, "x")) }, { "Channel (up / down)", prm (ids::hole (t, "y")) },
+                                { "Mass", prm (ids::hole (t, "mass")) }, { "Spin", prm (ids::hole (t, "spin")) } };
+        if (! ps.empty()) pvst::showMultiParamMenu (*this, ps);
+        return;
+    }
     dragging = e.mods.isLeftButtonDown() ? hitTarget (e.position) : -1;
     gesture (dragging, true);
 }
@@ -593,7 +608,10 @@ void VortexEditor::addKnob (const juce::String& id, const juce::String& title, c
     k->id = id;
     k->title = title;
     k->help = help;
-    k->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+    // HostSlider: right-click opens FL's menu for this parameter (automation clip, link to controller...).
+    auto hs = std::make_unique<pvst::HostSlider> (juce::Slider::RotaryVerticalDrag, juce::Slider::TextBoxBelow);
+    hs->setHostParam (proc.apvts.getParameter (id));
+    k->slider = std::move (hs);
     k->slider->setLookAndFeel (&look);
     k->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 90, 18);
     k->slider->setMouseDragSensitivity (220);

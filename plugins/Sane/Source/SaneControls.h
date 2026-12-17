@@ -10,6 +10,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "SaneLook.h"
 #include "SaneParams.h"
+#include "ui/HostMenu.h"
 
 namespace sane::ui
 {
@@ -31,10 +32,12 @@ inline int modSourceFromDrag (const juce::var& desc)
     return s.startsWith (kModDragPrefix) ? s.fromFirstOccurrenceOf (kModDragPrefix, false, false).getIntValue() : -1;
 }
 
-/// The right-click menu of a modulated control: remove one link or all of them.
-inline void showLinkMenu (juce::Component& c, ModHost* host, const juce::String& paramId)
+/// The right-click menu of a control: remove one modulation link or all of them, then (v0.3.1) the host's own
+/// items for the parameter (FL: create automation clip, link to controller...; see shared/ui/HostMenu.h).
+inline void showLinkMenu (juce::Component& c, ModHost* host, juce::RangedAudioParameter& param)
 {
-    if (host == nullptr) return;
+    const auto paramId = param.getParameterID();
+    if (host == nullptr) { pvst::showParamMenu (c, &param); return; }
     const auto links = host->modLinksOf (paramId);
     juce::PopupMenu m;
     if (links.empty()) m.addItem (-1, "no modulation: drag a source from the bottom row onto this knob", false);
@@ -42,7 +45,7 @@ inline void showLinkMenu (juce::Component& c, ModHost* host, const juce::String&
         m.addItem ((int) i + 1, "remove " + modSourceNames()[links[i].first] + " (" + (links[i].second > 0 ? "+" : "") + juce::String (juce::roundToInt (links[i].second)) + " %)");
     if (links.size() > 1) m.addItem (1000, "remove all modulation here");
     juce::Component::SafePointer<juce::Component> safe (&c);
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&c), [safe, host, paramId, links] (int r) {
+    pvst::showParamMenu (c, &param, std::move (m), [safe, host, paramId, links] (int r) {
         if (safe == nullptr || r <= 0) return;
         if (r == 1000) { for (auto& l : links) host->modRemove (l.first, paramId); return; }
         if (r <= (int) links.size()) host->modRemove (links[(size_t) r - 1].first, paramId);
@@ -69,7 +72,7 @@ inline void bindDefaults (juce::Slider& s, juce::RangedAudioParameter& p)
 {
     s.setDoubleClickReturnValue (true, p.convertFrom0to1 (p.getDefaultValue()));
     const auto help = helpText (p.getParameterID());
-    s.setTooltip (p.getName (64) + (help.isEmpty() ? juce::String() : "\n" + help) + "\n(double- or middle-click = default, right-click = modulation)");
+    s.setTooltip (p.getName (64) + (help.isEmpty() ? juce::String() : "\n" + help) + "\n(double- or middle-click = default, right-click = modulation + FL automation / link to controller)");
 }
 
 /// Shared modulation display + drop handling for Knob and Bar.
@@ -119,7 +122,7 @@ class Knob : public juce::Component, public ModTargetMixin, private juce::Timer
 public:
     Knob (juce::RangedAudioParameter& p, const juce::String& label) : param (&p), name (label)
     {
-        slider.onRightClick = [this] { showLinkMenu (*this, host(), param->getParameterID()); };
+        slider.onRightClick = [this] { showLinkMenu (*this, host(), *param); };
         slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
         slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
@@ -219,7 +222,7 @@ class Bar : public juce::Component, public ModTargetMixin, private juce::Timer
 public:
     Bar (juce::RangedAudioParameter& p, const juce::String& label) : param (p), name (label)
     {
-        slider.onRightClick = [this] { showLinkMenu (*this, host(), param.getParameterID()); };
+        slider.onRightClick = [this] { showLinkMenu (*this, host(), param); };
         slider.setSliderStyle (juce::Slider::LinearHorizontal);
         slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         addAndMakeVisible (slider);
@@ -323,6 +326,7 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (e.mods.isMiddleButtonDown()) { att.setValueAsCompleteGesture (param.convertFrom0to1 (param.getDefaultValue())); return; }
+        if (e.mods.isPopupMenu() && pvst::showParamMenu (*this, &param)) return; // host menu: automation clip, link to controller
         const int i = itemAt (e.x);
         if (i < 0 || ! enabled[(size_t) i]) return;
         att.setValueAsCompleteGesture ((float) i);

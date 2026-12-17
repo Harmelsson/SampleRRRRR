@@ -167,7 +167,19 @@ public:
         const int hit = nodeAt (e.position);
         if (hit < 0) return;
         select (hit);
-        if (e.mods.isPopupMenu()) { toggleOn (hit); return; }
+        if (e.mods.isPopupMenu())
+        {
+            // No host menu (standalone): right-click toggles the band as before. In FL: a menu with that toggle on top
+            // and the host's items (automation clip, link to controller) per parameter of the band.
+            if (! pvst::hostOffersParamMenu (*this)) { toggleOn (hit); return; }
+            juce::PopupMenu own;
+            own.addItem (1, "Band " + juce::String (hit) + " on", true, param (hit, "on").getValue() > 0.5f);
+            juce::Component::SafePointer<EqView> safe (this);
+            pvst::showMultiParamMenu (*this, { { "On / off", &param (hit, "on") }, { "Frequency", &param (hit, "freq") },
+                                               { "Gain", &param (hit, "gain") }, { "Q", &param (hit, "q") } },
+                                      std::move (own), [safe, hit] (int r) { if (safe != nullptr && r == 1) safe->toggleOn (hit); });
+            return;
+        }
         dragBand = hit;
         const auto bands = readBands();
         startFreq = val (hit, "freq"); startGain = val (hit, "gain"); startQ = val (hit, "q");

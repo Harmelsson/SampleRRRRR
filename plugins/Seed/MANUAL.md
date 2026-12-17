@@ -1,10 +1,12 @@
-# Seed manual (v0.8.0)
+# Seed manual (v0.8.1)
 
 Every control in Seed, what it does, and how it works underneath. Written so it can be walked through
 in a voice tutorial, top of the window to the bottom. Hover any control in the plugin for a short version
 of the same text; middle-click (or Alt+click) any control to put it back to its default.
 
 ---
+
+**Right-click = FL Studio automation** (new 2026-12-17): right-click any number box, switch or choice, an envelope corner, an EQ node or an FX pick box and FL's own menu for that parameter opens: *Create automation clip*, *Link to controller...*, *Edit events* and so on, without going through "Multilink to controllers". Where the control already had its own right-click items (remove a modulator...), those come first and FL's items follow under the "FL Studio" header. Works in the VST3 version (other DAWs that offer a parameter menu show theirs); without one, right-click does what it did before.
 
 ## 1. The idea in one paragraph
 
@@ -38,7 +40,7 @@ the **Synth** decides *how it sounds*. Presets can load either half on its own.
 - **Mouse wheel** over a digit: one step of that digit.
 - **Double-click**: type a value. **Middle-click** or **Alt+click**: back to the default.
 - A box with a modulator on it shows the modulator numbers (`~1 3`) and an orange bar for where the
-  modulation pushes it right now. Right-click it to remove a modulator.
+  modulation pushes it right now. Right-click it to remove a modulator, or for FL's automation menu (automation clip, link to controller).
 
 ---
 
@@ -51,7 +53,7 @@ the **Synth** decides *how it sounds*. Presets can load either half on its own.
 | **Load: All / Tuning / Sound** | Click to cycle. Decides what loading a preset replaces. *Tuning* = only the calculator half (seed, partials, scale, edits, locks, imported scale). *Sound* = only the synth half. So: keep a tuning, flip through sounds, or the other way round. |
 | **Init** | Everything back to a fresh Seed (also unlocks the locks and removes all modulator links). |
 | **-  100%  +** | Window size, 25-200 %. Click the percentage for a list. Remembered between sessions. |
-| version line | `v0.8.0 · build N · abc1234`. N must match `BUILD.txt` from the zip, otherwise FL loaded an old copy. |
+| version line | `v0.8.1 · build N · abc1234`. N must match `BUILD.txt` from the zip, otherwise FL loaded an old copy. |
 
 ---
 
