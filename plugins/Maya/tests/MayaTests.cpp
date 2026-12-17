@@ -968,6 +968,15 @@ static int snapshot (const juce::File& out, int layerTab, const juce::String& sc
 
 int main (int argc, char** argv)
 {
+    // Unbuffered output + a crash handler with a stack trace: on Windows CI a crash otherwise loses every
+    // line printed before it (stdout to a pipe is fully buffered), and ctest only says "SegFault".
+    std::setvbuf (stdout, nullptr, _IONBF, 0);
+    std::cout << std::unitbuf;
+    juce::SystemStats::setApplicationCrashHandler ([] (void*)
+    {
+        std::cout << "\nCRASH. Stack:\n" << juce::SystemStats::getStackBacktrace() << std::endl;
+        std::_Exit (99);
+    });
     juce::ScopedJuceInitialiser_GUI gui;
     juce::StringArray args;
     for (int i = 1; i < argc; ++i) args.add (argv[i]);
@@ -990,17 +999,17 @@ int main (int argc, char** argv)
     if (args[0] == "--snapshot" && args.size() >= 2)
         return snapshot (juce::File (args[1]), args.size() >= 3 ? args[2].getIntValue() : -1, args[3]);
 
-    testParams();
-    testAnalyzer();
-    testListeners();
-    testImages();
-    testStateAndAudio();
-    testAdjust();
-    testVideo();
-    testVisualState();
-    testEars();
-    testFreshStart();
-    testEditorLifecycle();
+    std::cout << "-- testParams\n"; testParams();
+    std::cout << "-- testAnalyzer\n"; testAnalyzer();
+    std::cout << "-- testListeners\n"; testListeners();
+    std::cout << "-- testImages\n"; testImages();
+    std::cout << "-- testStateAndAudio\n"; testStateAndAudio();
+    std::cout << "-- testAdjust\n"; testAdjust();
+    std::cout << "-- testVideo\n"; testVideo();
+    std::cout << "-- testVisualState\n"; testVisualState();
+    std::cout << "-- testEars\n"; testEars();
+    std::cout << "-- testFreshStart\n"; testFreshStart();
+    std::cout << "-- testEditorLifecycle\n"; testEditorLifecycle();
     if (args.contains ("--gl"))
         testRenderer();
     std::cout << "\n" << (checks - failures) << " / " << checks << " checks passed\n";
