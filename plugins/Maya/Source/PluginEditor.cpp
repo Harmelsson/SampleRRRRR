@@ -11,6 +11,47 @@ constexpr int kPanelW = 430;
 constexpr int kHeaderH = 34;
 constexpr int kRailW = 244;
 
+// ---- Mouse wheel: scrolling the page must never grab a knob or a menu under the moving mouse. --------
+// (User 2026-12-17: "scrolling up n down can stop because the scroll starts to mess with knobs".)
+// Knobs never take the wheel. The few things that do (mod targets, rings, route chips, listener
+// windows) only take it when the mouse has rested on them for a moment and the page hasn't just
+// been scrolled; otherwise the wheel goes on to the page.
+struct WheelGate
+{
+    static double& lastPageScroll() { static double t = 0.0; return t; }
+    static double now() { return juce::Time::getMillisecondCounterHiRes(); }
+    static void pageScrolled() { lastPageScroll() = now(); }
+    /// `enteredMs`: when the mouse entered the control.
+    static bool allows (double enteredMs) { return now() - enteredMs > 350.0 && now() - lastPageScroll() > 450.0; }
+};
+
+/// A viewport that tells the gate when the page scrolls.
+class PageViewport : public juce::Viewport
+{
+public:
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        WheelGate::pageScrolled();
+        Viewport::mouseWheelMove (e, w);
+    }
+};
+
+/// A combo box that steps with the wheel only when the gate allows it.
+class GatedCombo : public juce::ComboBox
+{
+public:
+    GatedCombo() { setScrollWheelEnabled (true); }
+    void mouseEnter (const juce::MouseEvent& e) override { entered = WheelGate::now(); ComboBox::mouseEnter (e); }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        if (WheelGate::allows (entered)) ComboBox::mouseWheelMove (e, w);
+        else Component::mouseWheelMove (e, w);   // on to the page
+    }
+
+private:
+    double entered = 0.0;
+};
+
 // ---- Look and feel: ArtHar-dark knobs, the modulated value as a red dot on the ring. ---------------
 class MayaLnf : public juce::LookAndFeel_V4
 {
@@ -103,6 +144,7 @@ public:
                                               "Then drag the coloured outer ring to set how much. Right-click = its routes."
                                         : tip);
         slider.setMouseDragSensitivity (180);
+        slider.setScrollWheelEnabled (false);   // the wheel scrolls the page (see WheelGate)
         addAndMakeVisible (slider);
         att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (e.proc.apvts, paramId, slider);
         if (auto* p = e.proc.apvts.getParameter (paramId))
@@ -197,9 +239,10 @@ public:
         repaint();
     }
     void mouseUp (const juce::MouseEvent&) override { ringDrag = -1; }
+    void mouseEnter (const juce::MouseEvent&) override { entered = WheelGate::now(); }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
-        if (inRing (e.getPosition()))
+        if (inRing (e.getPosition()) && WheelGate::allows (entered))
             if (const int s = pickActive(); s >= 0)
             {
                 ed.proc.setModulationAmount (s, ed.proc.slotAmount (s) + (w.deltaY > 0 ? 0.02f : -0.02f));
@@ -305,6 +348,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> att;
     int dragHover = -1, ringDrag = -1, activeSlot = -1;
     float startAmount = 0.0f;
+    double entered = 0.0;
 };
 
 // ---- A choice (combo box) with a caption. ---------------------------------------------------------
@@ -553,6 +597,7 @@ public:
         slider.setDoubleClickReturnValue (true, def);
         slider.setTooltip (tip);
         slider.setMouseDragSensitivity (180);
+        slider.setScrollWheelEnabled (false);
         if (lo < 0.0 && hi > 0.0) slider.getProperties().set ("bipolar", true);
         addAndMakeVisible (slider);
     }
@@ -595,7 +640,13 @@ public:
         add (mid = new AdjustKnob ("MIDTONES", "Brighter (right) or darker (left) middle tones.", -1, 1, 0, pct));
         add (saturation = new AdjustKnob ("SATURATION", "Colour strength (0 = grey).", 0, 2, 1, pct));
         add (edges = new AdjustKnob ("CONTOURS", "Where the dots go: left = only by brightness (filled shapes), right = mostly on edges (line drawing).", 0, 2, 1, pct));
-        add (fade = new AdjustKnob ("EDGE FADE", "Fades the picture's border to nothing: keeps a centred subject, hides the frame.", 0, 1, 0, pct));
+        add (fade = new AdjustKnob ("BORDER", "Dissolves the picture's square edge, in the SHAPE chosen on the left: the bigger, the more of the edge "
+                                               "is gone. Hides the frame of square pictures and videos.", 0, 1, 0, pct));
+        add (rough = new AdjustKnob ("ROUGH", "How irregular a Torn, Smoke or Dust border is.", 0, 1, 0.5, pct));
+        borderBox.addItemList (borderChoices(), 1);
+        borderBox.setTooltip ("Shape of the BORDER: Oval, Soft square, Circle, Torn (ragged paper edge), Smoke (wisps), "
+                              "Dust (the edge breaks into scattered grains).");
+        addAndMakeVisible (borderBox);
         keyBox.addItemList (keyChoices(), 1);
         keyBox.setTooltip ("Background removal: Dark = dark parts vanish, Light = bright parts vanish, "
                            "Background colour = everything like the colour along the picture's border vanishes (green screen, white wall, sky).");
@@ -612,6 +663,7 @@ public:
         for (auto* k : knobs)
             k->slider.onValueChange = [this] { push(); };
         keyBox.onChange = [this] { push(); };
+        borderBox.onChange = [this] { push(); };
         invert.onClick = [this] { push(); };
         reset.onClick = [this] { ed.proc.media.setAdjust (layer, selected, {}); pull(); };
     }
@@ -633,16 +685,20 @@ public:
         preview = b.removeFromTop (116).reduced (6, 2);
         const int cw = b.getWidth() / 4, ch = 82;
         auto cell = [&] (int idx) { return juce::Rectangle<int> (b.getX() + (idx % 4) * cw, b.getY() + (idx / 4) * ch, cw, ch); };
+        // Rows: tone | tone + contours + invert/reset | key | border.
         int idx = 0;
-        for (auto* k : { exposure, contrast, black, white, mid, saturation, edges, fade })
+        for (auto* k : { exposure, contrast, black, white, mid, saturation, edges })
             k->setBounds (cell (idx++));
-        auto kc = cell (idx++).reduced (3, 0);
-        keyBox.setBounds (kc.withTrimmedBottom (16).removeFromBottom (24));
-        keyAmount->setBounds (cell (idx++));
-        keySoft->setBounds (cell (idx++));
         auto last = cell (idx++).reduced (6, 10);
         invert.setBounds (last.removeFromTop (last.getHeight() / 2).reduced (0, 3));
         reset.setBounds (last.reduced (0, 3));
+        keyBox.setBounds (cell (idx++).reduced (3, 0).withTrimmedBottom (16).removeFromBottom (24));
+        keyAmount->setBounds (cell (idx++));
+        keySoft->setBounds (cell (idx++));
+        ++idx;
+        borderBox.setBounds (cell (idx++).reduced (3, 0).withTrimmedBottom (16).removeFromBottom (24));
+        fade->setBounds (cell (idx++));
+        rough->setBounds (cell (idx++));
     }
 
     void paint (juce::Graphics& g) override
@@ -678,6 +734,7 @@ public:
         g.setColour (theme::text());
         g.setFont (theme::sans (10.5f).withExtraKerningFactor (0.1f));
         g.drawText ("KEY", keyBox.getBounds().translated (0, 26).withHeight (14), juce::Justification::centred);
+        g.drawText ("SHAPE", borderBox.getBounds().translated (0, 26).withHeight (14), juce::Justification::centred);
     }
 
 private:
@@ -695,6 +752,8 @@ private:
         a.saturation = (float) saturation->slider.getValue();
         a.edges = (float) edges->slider.getValue();
         a.fade = (float) fade->slider.getValue();
+        a.shape = std::max (0, borderBox.getSelectedId() - 1);
+        a.rough = (float) rough->slider.getValue();
         a.key = std::max (0, keyBox.getSelectedId() - 1);
         a.keyAmount = (float) keyAmount->slider.getValue();
         a.keySoft = (float) keySoft->slider.getValue();
@@ -715,6 +774,8 @@ private:
         saturation->slider.setValue (a.saturation, juce::dontSendNotification);
         edges->slider.setValue (a.edges, juce::dontSendNotification);
         fade->slider.setValue (a.fade, juce::dontSendNotification);
+        borderBox.setSelectedId (a.shape + 1, juce::dontSendNotification);
+        rough->slider.setValue (a.rough, juce::dontSendNotification);
         keyBox.setSelectedId (a.key + 1, juce::dontSendNotification);
         keyAmount->slider.setValue (a.keyAmount, juce::dontSendNotification);
         keySoft->slider.setValue (a.keySoft, juce::dontSendNotification);
@@ -742,8 +803,8 @@ private:
     int layer, selected = 0, seenVersion = -1;
     bool pulling = false;
     juce::OwnedArray<AdjustKnob> knobs;
-    AdjustKnob* exposure, * contrast, * black, * white, * mid, * saturation, * edges, * fade, * keyAmount, * keySoft;
-    juce::ComboBox keyBox;
+    AdjustKnob* exposure, * contrast, * black, * white, * mid, * saturation, * edges, * fade, * rough, * keyAmount, * keySoft;
+    juce::ComboBox keyBox, borderBox;
     juce::TextButton invert, reset;
     juce::Rectangle<int> preview;
     juce::Image previewImage;
@@ -897,8 +958,10 @@ public:
         widthP->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, startW - (float) e.getDistanceFromDragStartY() / 120.0f));
     }
     void mouseUp (const juce::MouseEvent&) override { freqP->endChangeGesture(); widthP->endChangeGesture(); }
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    void mouseEnter (const juce::MouseEvent&) override { entered = WheelGate::now(); }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
+        if (! WheelGate::allows (entered)) { Component::mouseWheelMove (e, w); return; }
         widthP->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, widthP->getValue() + (w.deltaY > 0 ? 0.04f : -0.04f)));
     }
 
@@ -907,6 +970,7 @@ private:
     int index;
     juce::RangedAudioParameter* freqP, * widthP;
     float startF = 0, startW = 0;
+    double entered = 0.0;
 };
 
 // ---- A route chip in the side panel: "-> L2 SIZE  +25 %". Drag sideways / wheel = amount,
@@ -959,14 +1023,17 @@ public:
             ed.showTargetTab (ed.proc.slotTarget (slot));
     }
     void mouseDoubleClick (const juce::MouseEvent&) override { ed.proc.removeModulation (slot); }
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override
+    void mouseEnter (const juce::MouseEvent&) override { entered = WheelGate::now(); }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
+        if (! WheelGate::allows (entered)) { Component::mouseWheelMove (e, w); return; }
         ed.proc.setModulationAmount (slot, ed.proc.slotAmount (slot) + (w.deltaY > 0 ? 0.02f : -0.02f));
         repaint();
     }
 
 private:
     MayaEditor& ed;
+    double entered = 0.0;
 
 public:
     const int slot;
@@ -1009,6 +1076,7 @@ public:
             {
                 auto& sl = mini[(size_t) i];
                 sl.setSliderStyle (juce::Slider::LinearBar);
+                sl.setScrollWheelEnabled (false);
                 sl.setTextBoxStyle (juce::Slider::TextBoxLeft, true, 60, 20);   // LinearBar: the text sits on the bar
                 sl.setTooltip (tips[i]);
                 sl.setColour (juce::Slider::trackColourId, theme::frame());
@@ -1299,7 +1367,7 @@ private:
     };
 
     MayaEditor& ed;
-    juce::Viewport viewport;
+    PageViewport viewport;
     Content content;
     juce::OwnedArray<SourceCard> cards;
     juce::TextButton auto_;
@@ -1319,7 +1387,6 @@ public:
         auto& ap = e.proc.apvts;
         src.addItemList (sourceChoices(), 1);
         src.setTooltip ("What moves it: a listener (audio), a slow wave (12 s) or a random drift. Mouse wheel = next / previous.");
-        src.setScrollWheelEnabled (true);
         addAndMakeVisible (src);
         srcAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (ap, slotId (s, "src"), src);
 
@@ -1337,12 +1404,12 @@ public:
         menu->addSubMenu ("Look", look);
         for (int l = 0; l < kLayers; ++l)
             menu->addSubMenu ("Layer " + juce::String (l + 1), layers[l]);
-        dst.setTooltip ("What it moves: any knob of LOOK or of a layer. Mouse wheel = flip through every knob and watch each one live.");
-        dst.setScrollWheelEnabled (true);
+        dst.setTooltip ("What it moves: any knob of LOOK or of a layer. Rest the mouse here a moment, then the wheel flips through every knob: watch each one live.");
         addAndMakeVisible (dst);
         dstAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (ap, slotId (s, "dst"), dst);
 
         amt.setSliderStyle (juce::Slider::LinearBar);
+        amt.setScrollWheelEnabled (false);
         amt.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         amt.setDoubleClickReturnValue (true, 0.0);
         amt.setTooltip ("How much (-100 % .. +100 % of the target's whole range). Double-click = 0.");
@@ -1378,7 +1445,7 @@ public:
 private:
     MayaEditor& ed;
     int slot;
-    juce::ComboBox src, dst;
+    GatedCombo src, dst;
     juce::Slider amt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> srcAtt, dstAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> amtAtt;
@@ -1407,12 +1474,16 @@ Page* buildLayerPage (MayaEditor& e, int l)
     p->addHeader ("Images", l == 0 ? "back layer" : l == 1 ? "middle layer" : "front layer");
     auto* adjust = new AdjustPanel (e, l);
     p->addWide (new ImageStrip (e, l, *adjust), 104);
-    K (L_image); K (L_fly); K (L_light);
-    p->newRow();
+    K (L_image); K (L_light);
+    p->addCell (new Choice (e, layerChoiceId (l, "morph"), "MORPH", "How the dots travel when IMAGE changes: Fade (fade out / in), Fly (arcs through 3D), "
+                                                                  "Crawl (a front sweeps over, dots crawl on wiggly paths), Swarm (through a swirling cloud), "
+                                                                  "Melt (drips down, the new picture grows up), Burst (bursts out, implodes into the new one)."));
+    K (L_morphTime);
+    K (L_fly);
     K (L_vspeed);
     p->addCell (new Choice (e, layerChoiceId (l, "vclock"), "VID CLOCK", "Free = videos run on their own (loop). Song = they follow FL's song position: "
                                                                        "scrub the playlist and the video scrubs too, every render is the same."));
-    p->addWide (adjust, 18 + 116 + 3 * 82 + 4);
+    p->addWide (adjust, 18 + 116 + 4 * 82 + 4);
     p->addHeader ("Draw");
     K (L_dots); K (L_lines); K (L_mesh); K (L_density);
     K (L_size);
@@ -1546,7 +1617,7 @@ MayaEditor::MayaEditor (MayaProcessor& p)
         addAndMakeVisible (b);
         Page* page = i < 3 ? buildLayerPage (*this, i) : i == 3 ? buildLookPage (*this) : buildAudioPage (*this);
         pages.add (page);
-        auto* vp = viewports.add (new juce::Viewport());
+        auto* vp = viewports.add (new PageViewport());
         vp->setViewedComponent (page, false);
         vp->setScrollBarsShown (true, false);
         vp->setScrollBarThickness (8);

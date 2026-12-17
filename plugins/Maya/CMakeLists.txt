@@ -5,7 +5,7 @@ juce_add_plugin(Maya
     PLUGIN_MANUFACTURER_CODE Prtl      # shared with the other Partial plugins; never change after release
     PLUGIN_CODE Maya                   # unique per plugin, never change after release
     PRODUCT_NAME "Maya"
-    VERSION 0.3.0
+    VERSION 0.4.0
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -53,7 +53,7 @@ juce_add_plugin(MayaEar
     PLUGIN_MANUFACTURER_CODE Prtl      # never change after release
     PLUGIN_CODE MyEr                   # never change after release
     PRODUCT_NAME "Maya Ear"
-    VERSION 0.3.0
+    VERSION 0.4.0
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE

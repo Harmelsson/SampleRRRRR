@@ -286,6 +286,15 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   destructor is too late), and keep the look-and-feel alive until every child is gone (declare it first).
 - **Settings that are not host parameters** (per-slot ADJUST) live in the state XML next to the images; new modulatable
   params get *appended* target indices so old projects' mod slots keep pointing at the same knob.
+- **Append target indices per release block**: v0.2 put all post-v0.1 layer params in one block of size
+  (L_Count - L_CountV1) per layer; adding a param in v0.4 would have grown that block and shifted layer 2/3's v0.2
+  indices. Now `kBlocks` = one block per release that added layer params; never resize an old block (test checks it).
+- **Morph pairing needs a spatial order, not a brightness order**: pairing dot i of picture A with dot i of B by brightness
+  rank sends dots across the whole screen (a shuffle, not a transformation). Sorting by a Hilbert-curve key (still stored
+  bit-reversed so DENSITY prefixes stay even) pairs dots in the same region: partners ~0.28 apart vs 0.98 random.
+- **Mouse wheel over a scrolling panel**: JUCE gives the wheel to whatever is under the pointer, so scrolling a page of
+  knobs turns them. Gate it: a control takes the wheel only after the pointer rested on it (~350 ms) and the page has
+  not scrolled in the last ~450 ms; otherwise pass the event up to the Viewport.
 
 
 ## Host parameter menu (right-click automation, 2026-12-17)

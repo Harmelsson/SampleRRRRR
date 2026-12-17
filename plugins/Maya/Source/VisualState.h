@@ -18,6 +18,7 @@ struct Frame
     float l[kLayers][L_Count] {};
     int segments[kLayers] {};
     int blend[kLayers] {};
+    int morphStyle[kLayers] {};     // morphChoices(): 0 Fade, 1 Fly, 2 Crawl, 3 Swarm, 4 Melt, 5 Burst
     int moodA = 0, moodB = 3, quality = 0;
     float listener[kListeners] {};
     float sources[S_Count] {};
@@ -55,6 +56,7 @@ public:
             segments[(size_t) l] = apvts.getRawParameterValue (layerChoiceId (l, "segments"));
             blend[(size_t) l] = apvts.getRawParameterValue (layerChoiceId (l, "blend"));
             vclock[(size_t) l] = apvts.getRawParameterValue (layerChoiceId (l, "vclock"));
+            morph[(size_t) l] = apvts.getRawParameterValue (layerChoiceId (l, "morph"));
         }
         moodA = apvts.getRawParameterValue ("G_moodA");
         moodB = apvts.getRawParameterValue ("G_moodB");
@@ -134,6 +136,14 @@ public:
             const bool isImage = isLayer && ti == L_image;
             if (first)
                 tg.smoothed = goal;
+            else if (isImage && f.l[tl][L_morphTime] > 0.05f)
+            {
+                // MORPH TIME: IMAGE travels at a fixed speed (one whole picture step per MORPH TIME), so a
+                // jump from picture 1 to 2 (a click, automation step, a hit) becomes a journey the dots
+                // can be watched on. Normalised 0..1 spans kImages-1 steps.
+                const float step = dt / f.l[tl][L_morphTime] / (float) (kImages - 1);
+                tg.smoothed += std::clamp (goal - tg.smoothed, -step, step);
+            }
             else
                 tg.smoothed += (goal - tg.smoothed) * (isImage ? aSlow : aFast);
             const float plain = tg.param->convertFrom0to1 (tg.smoothed);
@@ -149,6 +159,7 @@ public:
         {
             f.segments[l] = segmentsForIndex ((int) segments[(size_t) l]->load());
             f.blend[l] = (int) blend[(size_t) l]->load();
+            f.morphStyle[l] = (int) morph[(size_t) l]->load();
         }
         f.moodA = (int) moodA->load();
         f.moodB = (int) moodB->load();
@@ -201,7 +212,7 @@ private:
     struct Slot { std::atomic<float>* src, * dst, * amt; };
     std::array<Target, kNumTargets> targets {};
     std::array<std::atomic<float>, kNumTargets> display {};
-    std::array<std::atomic<float>*, kLayers> segments {}, blend {}, vclock {};
+    std::array<std::atomic<float>*, kLayers> segments {}, blend {}, vclock {}, morph {};
     std::atomic<float>* moodA = nullptr, * moodB = nullptr, * quality = nullptr;
     std::array<LP, kListeners> lp {};
     std::array<Slot, kSlots> slots {};

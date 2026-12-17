@@ -4,7 +4,8 @@
 //   MayaTests --gl                         + renderer checks (needs OpenGL 3.2: xvfb-run on Linux)
 //   MayaTests --demo in.wav out.rgb W H [video]  render a scripted demo video (with a video: the v0.2 video demo) (raw RGB frames, 30 fps,
 //                                          bottom-up rows) driven by the audio file; see tests/make_demo.sh
-//   MayaTests --snapshot out.png [tab] [plain|classic|ears]  the editor as a PNG (tab 0-4; Linux, EGL for the picture)
+//   MayaTests --morphdemo out.rgb W H      the v0.4 MORPH styles, 6 s each (raw RGB frames, 30 fps)
+//   MayaTests --snapshot out.png [tab] [plain|classic|ears|borders]  the editor as a PNG (tab 0-4; Linux, EGL for the picture)
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_opengl/juce_opengl.h>
@@ -63,6 +64,20 @@ static void testParams()
     check (dst != nullptr && dst->choices.size() == kNumTargets + 1, "target list = (none) + every target");
     check (p.getParameters().size() > 150, "parameter count " + juce::String (p.getParameters().size()));
     check (targetName (targetIndex (1, L_explode)) == "Layer 2: Explode", "target names: " + targetName (targetIndex (1, L_explode)));
+    // Saved routes store target indices: v0.1/v0.2 indices must never move when a release adds layer params.
+    bool same = true;
+    for (int l = 0; l < kLayers; ++l)
+        same = same && targetIndex (l, L_explode) == (int) G_Count + l * (int) L_CountV1 + (int) L_explode
+                    && targetIndex (l, L_vspeed) == (int) G_Count + kLayers * (int) L_CountV1 + l;
+    check (same, "v0.1-v0.3 target indices unchanged (old projects keep their routes)");
+    bool roundTrip = true;
+    for (int t = 0; t < kNumTargets; ++t)
+    {
+        int l, i;
+        if (decodeTarget (t, l, i)) roundTrip = roundTrip && targetIndex (l, i) == t;
+    }
+    check (roundTrip && targetName (targetIndex (2, L_morphTime)) == "Layer 3: Morph time",
+           "every target decodes back to itself; new: " + targetName (targetIndex (2, L_morphTime)));
 }
 
 static void testAnalyzer()
@@ -155,18 +170,32 @@ static void testImages()
         inside = inside && std::abs (p.x) <= img->aspect + 1e-3f && std::abs (p.y) <= 1.0f + 1e-3f && p.rnd >= 0.0f && p.rnd <= 1.0f;
     check (inside, "every dot inside the image rectangle");
 
-    // Dots are sorted by brightness rank under a bit-reversal permutation: the first 1/8 must have the
-    // same average brightness as all of them (even spread of ranks), and un-permuting gives sorted order.
+    // Dots are sorted along a Hilbert curve (v0.4) under a bit-reversal permutation: the first 1/8 is an
+    // even spread over the picture, so it has the same average brightness as all of them.
     auto lum = [] (const CloudPoint& p) { return 0.2126f * p.r + 0.7152f * p.g + 0.0722f * p.b; };
     double all = 0.0, pre = 0.0;
     for (int i = 0; i < kMaxPoints; ++i) { all += lum (img->points[(size_t) i]); if (i < kMaxPoints / 8) pre += lum (img->points[(size_t) i]); }
     all /= kMaxPoints; pre /= (kMaxPoints / 8);
     check (std::abs (all - pre) < 0.03 * std::max (1.0, all), "DENSITY prefix keeps the average brightness (" + juce::String (pre, 1) + " vs " + juce::String (all, 1) + ")");
     auto rev = [] (uint32_t v) { uint32_t r = 0; for (int i = 0; i < kPointBits; ++i) { r = (r << 1) | (v & 1u); v >>= 1; } return r; };
-    int unsortedPairs = 0;
+    // Un-permuting gives the curve order: neighbours in it are neighbours on the picture.
+    auto pos = [] (const ImageData& d, uint32_t i) { const auto& q = d.points[i]; return juce::Point<float> (q.x / d.aspect, q.y); };
+    double stepSum = 0.0, randSum = 0.0;
     for (uint32_t s = 1; s < (uint32_t) kMaxPoints; ++s)
-        if (lum (img->points[rev (s)]) + 1.0f < lum (img->points[rev (s - 1)])) ++unsortedPairs;
-    check (unsortedPairs == 0, "rank order holds (dot i of image A and B have the same brightness rank)");
+    {
+        stepSum += pos (*img, rev (s)).getDistanceFrom (pos (*img, rev (s - 1)));
+        randSum += pos (*img, s).getDistanceFrom (pos (*img, (s * 7919u + 12345u) % (uint32_t) kMaxPoints));
+    }
+    check (stepSum < 0.05 * randSum, "dots follow a path over the picture (next dot " + juce::String (stepSum / kMaxPoints, 4)
+                                      + " away vs random " + juce::String (randSum / kMaxPoints, 3) + ")");
+    // Morph pairing (v0.4): dot i of picture A flies to the dot i of picture B, which sits in the same
+    // region, so a morph is a local crawl rather than a cross-screen shuffle.
+    const auto other = makeBuiltin (0);
+    double pairSum = 0.0;
+    for (uint32_t i = 0; i < (uint32_t) kMaxPoints; ++i)
+        pairSum += pos (*img, i).getDistanceFrom (pos (*other, i));
+    check (pairSum < 0.4 * randSum, "morph partners sit in the same region (" + juce::String (pairSum / kMaxPoints, 3)
+                                    + " vs random " + juce::String (randSum / kMaxPoints, 3) + ")");
 
     // Transparent half: no dots there.
     juce::Image cut (juce::Image::ARGB, 200, 100, true);
@@ -253,6 +282,23 @@ static void testStateAndAudio()
         MayaProcessor c;
         c.setStateInformation (old.getData(), (int) old.getSize());
         check (c.listenerSource (1) == "Send B" && c.listenerSource (0).isEmpty(), "v0.2 project: listener INPUT Send B becomes the input named \"Send B\"");
+    }
+    // Projects from before v0.4 (no MORPH params) keep the old morph: Fly, MORPH TIME 0. New ones keep theirs.
+    {
+        auto xml = juce::AudioProcessor::getXmlFromBinary (mb.getData(), (int) mb.getSize());
+        juce::Array<juce::XmlElement*> drop;
+        for (auto* e : xml->getChildIterator())
+            if (e->getStringAttribute ("id").contains ("_morph")) drop.add (e);
+        for (auto* e : drop) xml->removeChildElement (e, true);
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*xml, old);
+        MayaProcessor c;
+        c.setStateInformation (old.getData(), (int) old.getSize());
+        check (! drop.isEmpty() && c.apvts.getRawParameterValue ("L2_morphTime")->load() < 1e-4f
+               && juce::roundToInt (c.apvts.getRawParameterValue ("L3_morph")->load()) == 1,
+               "v0.3 project: MORPH Fly + MORPH TIME 0 (looks as before)");
+        check (std::abs (b.apvts.getRawParameterValue ("L2_morphTime")->load() - 1.5f) < 1e-4f
+               && juce::roundToInt (b.apvts.getRawParameterValue ("L3_morph")->load()) == 2, "v0.4 project keeps MORPH Crawl / 1.5 s");
     }
 }
 
@@ -468,6 +514,34 @@ static void testAdjust()
     Adjust fd; fd.fade = 0.6f;
     auto fa = processStill (*src, fd);
     check (meanAlpha (*fa, 0, 0, 8, 8) < 0.01f && meanAlpha (*fa, 55, 35, 65, 45) > 0.98f, "EDGE FADE: corners gone, centre kept");
+    // BORDER shapes (v0.4): every shape keeps the centre, clears the corners at full BORDER, and BORDER 0
+    // changes nothing. Oval at the same amount is exactly v0.2's EDGE FADE.
+    for (int shape = 0; shape < borderChoices().size(); ++shape)
+    {
+        Adjust b; b.shape = shape; b.fade = 1.0f; b.rough = 0.7f;
+        const float centre = borderMask (0.0f, 0.0f, 1.5f, b, 50, 50), corner = borderMask (0.98f, 0.98f, 1.5f, b, 99, 99);
+        int bad = 0;
+        for (int y = 0; y <= 20; ++y)
+            for (int x = 0; x <= 20; ++x)
+            {
+                const float m = borderMask (x / 10.0f - 1.0f, y / 10.0f - 1.0f, 1.5f, b, x, y);
+                if (! (m >= 0.0f && m <= 1.0f)) ++bad;
+            }
+        Adjust off = b; off.fade = 0.0f;
+        check (centre > 0.99f && corner < 0.01f && bad == 0 && borderMask (0.98f, 0.98f, 1.5f, off, 99, 99) == 1.0f,
+               "BORDER " + borderChoices()[shape] + ": centre kept, corner gone, mask in 0..1, BORDER 0 = no change");
+    }
+    {
+        Adjust t; t.shape = 3; t.fade = 0.5f; t.rough = 1.0f;
+        float lo = 1.0f, hi = 0.0f;   // along one side at a fixed depth: torn edge is ragged (some in, some out)
+        for (int i = 0; i < 200; ++i) { const float m = borderMask (i / 100.0f - 1.0f, 0.75f, 1.0f, t, i, 0); lo = std::min (lo, m); hi = std::max (hi, m); }
+        check (lo < 0.1f && hi > 0.9f, "TORN with ROUGH 1: the edge is ragged along a side");
+        auto torn = processStill (*src, t);
+        juce::XmlElement x ("A"); t.toXml (x);
+        const auto back = Adjust::fromXml (x);
+        check (back.shape == 3 && std::abs (back.rough - 1.0f) < 1e-4f && ! back.isDefault() && torn->points.size() == (size_t) kMaxPoints,
+               "SHAPE + ROUGH saved with the project");
+    }
     // CONTOURS 2 puts more dots on edges than CONTOURS 0.
     Adjust e0; e0.edges = 0.0f;
     Adjust e2; e2.edges = 2.0f;
@@ -558,6 +632,23 @@ static void testVisualState()
     setParam (p, "L1_image", 2.0f);
     vs.update (1.0f / 60.0f, quiet, f);
     check (f.l[0][L_image] > 0.0f && f.l[0][L_image] < 1.0f, "IMAGE glides between images (" + juce::String (f.l[0][L_image], 3) + " after one frame)");
+    // MORPH TIME (v0.4): a jump of IMAGE travels at one picture per MORPH TIME, at a steady pace.
+    setParam (p, "L1_morphTime", 2.0f);
+    setParam (p, "L1_image", 0.0f);
+    for (int i = 0; i < 600; ++i) vs.update (1.0f / 60.0f, quiet, f);
+    check (f.l[0][L_image] < 0.001f, "IMAGE back at picture 1");
+    setParam (p, "L1_image", 1.0f);
+    for (int i = 0; i < 60; ++i) vs.update (1.0f / 60.0f, quiet, f);
+    const float afterOne = f.l[0][L_image];
+    for (int i = 0; i < 60; ++i) vs.update (1.0f / 60.0f, quiet, f);
+    const float afterTwo = f.l[0][L_image];
+    for (int i = 0; i < 30; ++i) vs.update (1.0f / 60.0f, quiet, f);
+    check (std::abs (afterOne - 0.5f) < 0.04f && std::abs (afterTwo - 1.0f) < 0.04f && std::abs (f.l[0][L_image] - 1.0f) < 0.001f,
+           "MORPH TIME 2 s: half way after 1 s (" + juce::String (afterOne, 3) + "), there after 2 s (" + juce::String (afterTwo, 3) + "), then stays");
+    setParam (p, "L1_morphTime", 0.0f);
+    setParam (p, "L1_image", 3.0f);
+    for (int i = 0; i < 30; ++i) vs.update (1.0f / 60.0f, quiet, f);
+    check (f.l[0][L_image] > 2.9f, "MORPH TIME 0: IMAGE follows quickly (" + juce::String (f.l[0][L_image], 2) + " after 0.5 s)");
 }
 
 // ---- OpenGL harness ------------------------------------------------------------------------------
@@ -678,6 +769,41 @@ static void testRenderer()
     GLenum err = GL_NO_ERROR;
     gl.run ([&] { err = glGetError(); });
     check (err == GL_NO_ERROR, "no GL error (" + juce::String ((int) err) + ")");
+
+    // MORPH styles (v0.4): half way between two pictures, every style renders without GL errors, with
+    // dots and lines, and the styles look different from each other.
+    {
+        p.media.setStill (0, 1, cachedBuiltin (0));
+        setParam (p, "L1_morphTime", 0.0f);
+        setParam (p, "L1_lines", 0.6f);
+        setParam (p, "L1_image", 0.5f);
+        std::vector<std::vector<uint8_t>> shots;
+        bool allOk = true;
+        juce::String levels;
+        for (int style = 0; style < morphChoices().size(); ++style)
+        {
+            setParam (p, "L1_morph", (float) style);
+            const double m = renderFrames (25);
+            gl.run ([&] { err = glGetError(); });
+            allOk = allOk && err == GL_NO_ERROR && m > 0.3 && m < 200.0;
+            levels << morphChoices()[style] << " " << juce::String (m, 1) << "  ";
+            shots.push_back (px);
+        }
+        check (allOk, "every MORPH style renders mid-morph, no GL error (" + levels.trim() + ")");
+        int distinct = 0;
+        for (size_t a = 0; a < shots.size(); ++a)
+            for (size_t b = a + 1; b < shots.size(); ++b)
+            {
+                double d = 0.0;
+                for (size_t i = 0; i < shots[a].size(); ++i) d += std::abs ((int) shots[a][i] - (int) shots[b][i]);
+                if (d / (double) shots[a].size() > 0.5) ++distinct;
+            }
+        const int pairs = (int) (shots.size() * (shots.size() - 1) / 2);
+        check (distinct == pairs, "the MORPH styles look different (" + juce::String (distinct) + " of " + juce::String (pairs) + " pairs differ)");
+        setParam (p, "L1_image", 0.0f);
+        setParam (p, "L1_lines", 0.0f);
+        renderFrames (20);
+    }
 
     // LIGHT 0 everywhere -> black.
     for (int l = 0; l < kLayers; ++l) setParam (p, layerId (l, L_light), 0.0f);
@@ -893,6 +1019,50 @@ static int renderDemo (const juce::File& wav, const juce::File& out, int W, int 
     return 0;
 }
 
+// v0.4 morph demo: one layer, two pictures with a TORN border; IMAGE flips every 3 s and each MORPH
+// style gets two flips (6 s). No audio. Raw RGB frames, 30 fps, like --demo.
+static int renderMorphDemo (const juce::File& out, int W, int H)
+{
+    GLHarness gl;
+    if (! gl.open()) { std::cerr << "no GL\n"; return 1; }
+    MayaProcessor p;
+    Adjust torn; torn.shape = 3; torn.fade = 0.35f; torn.rough = 0.8f;
+    p.media.setStill (0, 0, cachedBuiltin (2), torn);
+    p.media.setStill (0, 1, cachedBuiltin (0), torn);
+    p.media.waitUntilIdle (60000);
+    setParam (p, "L1_lines", 0.35f); setParam (p, "L1_flow", 0.06f); setParam (p, "L1_color", 0.6f);
+    setParam (p, "L1_morphTime", 2.0f); setParam (p, "L1_fly", 0.5f); setParam (p, "G_trails", 0.25f);
+    VisualState vs;
+    vs.bind (p.apvts);
+    Frame f;
+    const float silence[kBands] {};
+    ListenerInputs in; in.bands[0] = silence;
+    Renderer r;
+    Offscreen off;
+    bool ok = false;
+    gl.run ([&] { ok = r.init(); off.create (W, H); });
+    if (! ok) { std::cerr << r.error << "\n"; return 1; }
+    std::unique_ptr<juce::FileOutputStream> os (out.createOutputStream());
+    os->setPosition (0);
+    os->truncate();
+    const double fps = 30.0;
+    const int styles = morphChoices().size(), frames = (int) (styles * 6.0 * fps);
+    for (int i = 0; i < frames; ++i)
+    {
+        const double t = i / fps;
+        setParam (p, "L1_morph", (float) std::min (styles - 1, (int) (t / 6.0)));
+        setParam (p, "L1_image", ((int) ((t + 0.5) / 3.0)) % 2 == 1 ? 1.0f : 0.0f);
+        vs.update ((float) (1.0 / fps), in, f, t);
+        std::vector<uint8_t> px;
+        gl.run ([&] { r.render (f, p.getImages(), W, H, off.fbo); px = off.read(); });
+        os->write (px.data(), px.size());
+    }
+    os->flush();
+    gl.run ([&] { r.release(); off.destroy(); });
+    gl.close();
+    return 0;
+}
+
 // The editor as a PNG: the panel via a component snapshot, the picture area filled with a frame from
 // the real renderer (head-less EGL; the GL view itself can't be captured without a window).
 static int snapshot (const juce::File& out, int layerTab, const juce::String& scene)
@@ -900,10 +1070,17 @@ static int snapshot (const juce::File& out, int layerTab, const juce::String& sc
     MayaProcessor p;
     // "ears": three Maya Ears (kick, bass, hats tracks) + AUTO-ROUTE, like a real session.
     std::vector<std::unique_ptr<EarProcessor>> ears;
-    if (scene == "ears" || scene == "classic")
+    if (scene == "ears" || scene == "classic" || scene == "borders")
     {
         classicScene (p);
         for (int s = 0; s < kSlots; ++s) p.removeModulation (s);
+    }
+    if (scene == "borders")   // v0.4: the main picture with a smoke border, the background torn
+    {
+        Adjust smoke; smoke.shape = 4; smoke.fade = 0.6f; smoke.rough = 0.8f;
+        Adjust torn; torn.shape = 3; torn.fade = 0.3f; torn.rough = 0.9f;
+        p.media.setAdjust (1, 0, smoke);
+        p.media.setAdjust (0, 0, torn);
     }
     if (scene == "ears")
     {
@@ -988,6 +1165,8 @@ int main (int argc, char** argv)
     if (args[0] == "--demo" && args.size() >= 5)
         return renderDemo (juce::File (args[1]), juce::File (args[2]), args[3].getIntValue(), args[4].getIntValue(),
                            args.size() >= 6 ? juce::File (args[5]) : juce::File());
+    if (args[0] == "--morphdemo" && args.size() >= 4)
+        return renderMorphDemo (juce::File (args[1]), args[2].getIntValue(), args[3].getIntValue());
     if (args[0] == "--bench")
     {
         auto im = makeBuiltin (3);
