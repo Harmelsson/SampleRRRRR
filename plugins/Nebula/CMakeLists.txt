@@ -7,7 +7,7 @@ juce_add_plugin(Nebula
     PLUGIN_MANUFACTURER_CODE Prtl      # shared with all Partial plugins; never change after release
     PLUGIN_CODE Nbla                   # unique per plugin, never change after release
     PRODUCT_NAME "Nebula"
-    VERSION 0.1.0
+    VERSION 0.2.0
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE

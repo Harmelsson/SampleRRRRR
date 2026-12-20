@@ -279,6 +279,31 @@ static void testIdentity()
                                                  + " samples), error " + fmt (-snrSong, 1) + " dB (song), " + fmt (-snrSine, 1) + " dB (sine)");
 }
 
+static void testFastFft()
+{
+    // Nebula's own inverse FFT must match juce::dsp::FFT (which is scaled by 1/n; ours isn't).
+    for (int order : { 12, 14 })
+    {
+        const int n = 1 << order;
+        juce::dsp::FFT f (order);
+        InverseFft mine (order);
+        std::vector<juce::dsp::Complex<float>> a ((size_t) n), b ((size_t) n);
+        juce::Random r (order);
+        for (int i = 0; i < n; ++i) { a[(size_t) i] = { r.nextFloat() - 0.5f, r.nextFloat() - 0.5f }; mine.put (i, a[(size_t) i].real(), a[(size_t) i].imag()); }
+        f.perform (a.data(), b.data(), true);
+        mine.run();
+        double err = 0, sig = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            const double er = mine.real()[i] / n - b[(size_t) i].real(), ei = mine.imag()[i] / n - b[(size_t) i].imag();
+            err += er * er + ei * ei;
+            sig += (double) std::norm (b[(size_t) i]);
+        }
+        check (10.0 * std::log10 (sig / std::max (err, 1e-30)) > 110.0, "Nebula's own inverse FFT (" + juce::String (n) + ") matches JUCE's: error "
+                                                                          + fmt (10.0 * std::log10 (err / sig), 0) + " dB");
+    }
+}
+
 static void testOnsetsFound()
 {
     auto a = analyse (song (2.0), kSr);
@@ -302,7 +327,16 @@ static void testSpiralGeometry()
     const float sOff = sA4 + 0.4f / 12.0f;
     check (std::abs (sOff + spiral::wellShift (w, sOff) - sA4) < 0.05f / 12.0f, "pull well at 100 % snaps a pitch 40 cents away onto it");
     w.force = -1.0f;
-    check (spiral::wellShift (w, sA4 + 0.01f / 12.0f) > 1.5f / 12.0f, "push well at 100 % moves a pitch right on it ~2 semitones away");
+    w.size = 0.9f; // a big push well: its lens spans more than a semitone
+    const float below = sA4 - 1.0f / 12.0f;
+    check (spiral::wellShift (w, below) < -0.9f / 12.0f, "push well at 100 %: a pitch a semitone below its note bends further down ("
+                                                           + fmt (12.0f * spiral::wellShift (w, below), 2) + " st)");
+    const auto on = spiral::wellEffect (std::array<spiral::Well, 1> { w }, sA4);
+    check (std::abs (on.shift) < 1.0e-4f && on.gain < 0.25f, "push well: the note itself doesn't move but is dimmed (" + fmt (db (on.gain), 1) + " dB)");
+    float worstJump = 0.0f; // the lens is smooth: no tearing anywhere around the note
+    for (float d = -0.3f; d < 0.3f; d += 0.001f)
+        worstJump = std::max (worstJump, std::abs (spiral::wellShift (w, sA4 + d + 0.001f) - spiral::wellShift (w, sA4 + d)));
+    check (worstJump < 0.004f, "push well bends smoothly (largest step " + fmt (worstJump * 1200.0f, 2) + " cents per cent)");
 }
 
 // ---------------------------------------------------------------------------------------------- processor-level
@@ -415,17 +449,21 @@ static void testWells()
     auto [l, r] = rig.render (1.5, { { 0.0, 60, 1.0f } });
     check (std::abs (peakHz (l, 0.6) - 440.0f) < 3.0f, "PULL well on A4 pulls a 452 Hz tone to " + fmt (peakHz (l, 0.6)) + " Hz");
     const float lvl = rms (l, 0.6, 1.4), lvlDry = 0.3f / std::sqrt (2.0f);
-    check (std::abs (db (lvl / lvlDry)) < 2.0f, "pulled tone keeps its level (" + fmt (db (lvl / lvlDry), 1) + " dB)");
+    check (db (lvl / lvlDry) > -1.5f && db (lvl / lvlDry) < 4.5f, "pulled tone keeps its level, blooming a little (" + fmt (db (lvl / lvlDry), 1) + " dB)");
     rig.apply ({ { ids::well (0, "force"), 50.0f } });
     auto [l2, r2] = rig.render (1.5, { { 0.0, 60, 1.0f } });
     const float half = peakHz (l2, 0.6);
     check (half > 441.0f && half < 451.0f, "PULL 50 %: half way (" + fmt (half) + " Hz)");
-    // push: a 440 tone on the well is pushed ~1-2 semitones away
-    rig.load (sine (440.0, 3.0), "sine440w");
-    rig.apply ({ { ids::well (0, "force"), -100.0f } });
+    // push: a G#4 (415 Hz) next to a push well on A4 bends further down; an A4 right on it is dimmed
+    rig.load (sine (415.3, 3.0), "sine415w");
+    rig.apply ({ { ids::well (0, "force"), -100.0f }, { ids::well (0, "size"), 90.0f } });
     auto [l3, r3] = rig.render (1.5, { { 0.0, 60, 1.0f } });
     const float pushed = peakHz (l3, 0.6);
-    check (std::abs (12.0f * std::log2 (pushed / 440.0f)) > 0.8f, "PUSH well moves a 440 Hz tone away: " + fmt (pushed) + " Hz");
+    check (12.0f * std::log2 (pushed / 415.3f) < -0.8f, "PUSH well on A4 bends a G#4 (415 Hz) away, down to " + fmt (pushed) + " Hz");
+    rig.load (sine (440.0, 3.0), "sine440w");
+    auto [ld, rd] = rig.render (1.5, { { 0.0, 60, 1.0f } });
+    const float dimmed = db (rms (ld, 0.6, 1.4) / lvlDry);
+    check (dimmed < -8.0f && std::abs (peakHz (ld, 0.6) - 440.0f) < 3.0f, "PUSH well dims the note right on it (" + fmt (dimmed, 1) + " dB), without moving it");
     // three big pull wells on C, E, G = snap to a C major chord: A (440) goes to the nearest chord note, G (392)
     {
         Rig rc3;
@@ -661,8 +699,9 @@ static void testDisplay()
 {
     Rig rig;
     rig.load (sine (440.0, 2.0), "disp");
-    rig.render (0.6, { { 0.0, 60, 1.0f } });
     auto& e = rig.p.getEngine();
+    e.requestDisplay(); // the editor does this while it is open
+    rig.render (0.6, { { 0.0, 60, 1.0f } });
     int best = 0;
     for (int d = 0; d < kDisplayBins; ++d) if (e.display[(size_t) d].load() > e.display[(size_t) best].load()) best = d;
     const float sBest = ((float) best + 0.5f) * spiral::kOctaves / kDisplayBins;
@@ -670,18 +709,185 @@ static void testDisplay()
     check (e.playhead[0].load() >= 0.0f, "playhead published for the ring");
 }
 
+
+// ---------------------------------------------------------------------------------------------- v0.2
+/// 2 s of 440 Hz, then 2 s of 660 Hz (so where in the sample we are can be heard).
+static juce::AudioBuffer<float> twoHalves()
+{
+    auto a = sine (440.0, 2.0), b = sine (660.0, 2.0);
+    juce::AudioBuffer<float> o (1, a.getNumSamples() + b.getNumSamples());
+    o.copyFrom (0, 0, a, 0, 0, a.getNumSamples());
+    o.copyFrom (0, a.getNumSamples(), b, 0, 0, b.getNumSamples());
+    return o;
+}
+
+static void testRegion()
+{
+    Rig rig ({ { ids::loop, 0.0f } });
+    rig.load (twoHalves(), "halves");
+    rig.apply ({ { ids::start, 50.0f } });
+    auto [l, r] = rig.render (1.0, { { 0.0, 60, 1.0f } });
+    check (std::abs (peakHz (l, 0.2) - 660.0f) < 3.0f, "START 50 %: the note starts half way into the sample (" + fmt (peakHz (l, 0.2)) + " Hz)");
+    rig.apply ({ { ids::start, 0.0f }, { ids::end, 50.0f } });
+    auto [l2, r2] = rig.render (3.0, { { 0.0, 60, 1.0f } });
+    check (std::abs (peakHz (l2, 0.5) - 440.0f) < 3.0f && rms (l2, 2.4, 3.0) < 1.0e-3f,
+           "END 50 % (LOOP off): only the first half plays, then it stops (" + fmt (db (rms (l2, 2.4, 3.0)), 0) + " dB after)");
+    // LOOP inside the region: 25..50 % keeps playing the 440 Hz part forever
+    rig.apply ({ { ids::loop, 1.0f }, { ids::start, 25.0f }, { ids::end, 50.0f } });
+    auto [l3, r3] = rig.render (4.0, { { 0.0, 60, 1.0f } });
+    check (std::abs (peakHz (l3, 3.0) - 440.0f) < 3.0f && rms (l3, 3.0, 3.6) > 0.05f, "LOOP inside START..END keeps cycling that part (440 Hz at 3 s)");
+    check (levelAt (l3, 3.0, 660.0f) < 0.05f * levelAt (l3, 3.0, 440.0f), "... and never reaches the part after END");
+    // moving END while a note holds (live): no click
+    rig.apply ({ { ids::start, 0.0f }, { ids::end, 100.0f } });
+    auto [l4, r4] = rig.render (3.0, { { 0.0, 60, 1.0f } }, [&] (double t) {
+        if (std::abs (t - 1.0) < 0.006) rig.apply ({ { ids::end, 30.0f } });
+    });
+    check (clickScore (l4, 0.3, 2.8) < 0.03f, "moving END under a held note doesn't click (score " + fmt (clickScore (l4, 0.3, 2.8), 4) + ")");
+}
+
+static void testScrub()
+{
+    Rig rig;
+    rig.load (twoHalves(), "halvesScrub");
+    auto [l, r] = rig.render (2.0, { { 0.0, 60, 1.0f } }, [&] (double t) {
+        rig.p.setScrub (t > 0.5 ? 0.8f : -1.0f); // grab the playhead at 0.5 s and hold it at 80 %
+    });
+    rig.p.setScrub (-1.0f);
+    check (std::abs (peakHz (l, 1.2) - 660.0f) < 3.0f, "scrub: holding the playhead at 80 % plays what is there (" + fmt (peakHz (l, 1.2)) + " Hz)");
+    const float hold = rig.p.getEngine().playhead[0].load();
+    check (std::abs (hold - 0.8f) < 0.02f, "scrub: the playhead sits where the hand holds it (" + fmt (hold, 3) + ")");
+    check (clickScore (l, 0.3, 1.9) < 0.05f, "scrub doesn't click (score " + fmt (clickScore (l, 0.3, 1.9), 4) + ")");
+}
+
+static void testDrift()
+{
+    const float sA4 = (float) spiral::sOfHz (440.0);
+    Rig rig ({ { ids::well (0, "x"), spiral::xOf (sA4) }, { ids::well (0, "y"), spiral::yOf (sA4) }, { ids::well (0, "force"), 100.0f },
+               { ids::well (0, "size"), 40.0f }, { ids::drift, 100.0f } });
+    rig.load (sine (452.0, 12.0), "drift");
+    float minX = 9.0f, maxX = -9.0f;
+    auto [l, r] = rig.render (10.0, { { 0.0, 60, 1.0f } }, [&] (double) {
+        const float x = rig.p.getEngine().wellDrawX[0].load();
+        minX = std::min (minX, x);
+        maxX = std::max (maxX, x);
+    });
+    check (maxX - minX > 0.02f, "DRIFT: the well sways (x moved " + fmt (maxX - minX, 3) + ")");
+    float lo = 1.0e9f, hi = 0.0f;
+    for (double t = 1.0; t < 9.0; t += 1.0) { const float f = peakHz (l, t); lo = std::min (lo, f); hi = std::max (hi, f); }
+    check (hi - lo > 2.0f && lo > 400.0f && hi < 480.0f, "DRIFT: the pulled tone wanders with it (" + fmt (lo) + " .. " + fmt (hi) + " Hz)");
+    check (clickScore (l, 0.5, 9.5) < 0.03f, "DRIFT is smooth (click score " + fmt (clickScore (l, 0.5, 9.5), 4) + ")");
+}
+
+static void testCloudQuality()
+{
+    // Paulstretch keeps a tone a tone: the cloud of a 440 Hz sine stays a narrow line (v0.1's cloud smeared it).
+    Rig rig ({ { ids::cloud, 100.0f }, { ids::speed, 0.25f } });
+    rig.load (sine (440.0, 4.0), "cloudq");
+    auto [l, r] = rig.render (3.0, { { 0.0, 60, 1.0f } });
+    const auto m = spectrum (l, 1.0);
+    const double binHz = kSr / 32768.0;
+    double near = 0, all = 0;
+    for (size_t k = 1; k < m.size(); ++k)
+    {
+        const double e = (double) m[k] * m[k];
+        all += e;
+        if (std::abs (k * binHz - 440.0) < 15.0) near += e;
+    }
+    check (near / all > 0.95, "CLOUD keeps a tone a narrow line: " + fmt (100.0 * near / all, 1) + " % of the energy within 15 Hz of 440");
+    // frozen cloud (SPEED 0) of a real sound: keeps sounding, level steady (no pumping)
+    {
+        Rig rf ({ { ids::cloud, 100.0f }, { ids::speed, 0.0f }, { ids::start, 30.0f } });
+        rf.load (song (4.0), "cloudfreeze");
+        auto [l2, r2] = rf.render (4.0, { { 0.0, 60, 1.0f } });
+        float lo = 1.0f, hi = 0.0f;
+        for (double t = 0.5; t < 3.7; t += 0.25) { const float v = rms (l2, t, t + 0.25); lo = std::min (lo, v); hi = std::max (hi, v); }
+        check (lo > 0.01f && db (hi / lo) < 5.0f, "frozen CLOUD sounds on, steady (level varies " + fmt (db (hi / lo), 1) + " dB over 0.25 s windows)");
+    }
+    // the cloud is there at once (pre-filled), not fading in over a second like a reverb
+    auto [l3, r3] = rig.render (1.0, { { 0.0, 60, 1.0f } });
+    const float early = rms (l3, latencySec() + 0.02, latencySec() + 0.12), later = rms (l3, 0.6, 0.9);
+    check (db (early / later) > -7.5f, "CLOUD starts with the note (first 100 ms at " + fmt (db (early / later), 1) + " dB of steady)");
+}
+
+static void testSeedsStable()
+{
+    Rig rig;
+    rig.load (sine (330.0, 2.0), "seeds");
+    rig.apply ({ { ids::wild, 80.0f }, { ids::well (0, "force"), 60.0f } });
+    rig.p.grow();
+    rig.p.adopt (1);
+    rig.apply ({ { ids::cloud, 77.0f } }); // a change made while on seed B
+    rig.p.adopt (3);
+    const float onD = rig.p.value (ids::cloud);
+    rig.p.adopt (1);
+    check (std::abs (rig.p.value (ids::cloud) - 77.0f) < 0.2f, "seeds remember your edits: B -> D -> B gives your B back");
+    rig.p.adopt (3);
+    check (std::abs (rig.p.value (ids::cloud) - onD) < 0.2f, "... and D is still D");
+    const float before = rig.p.value (ids::well (0, "x"));
+    rig.p.adopt (3);
+    check (std::abs (rig.p.value (ids::well (0, "x")) - before) < 1e-6f, "clicking the seed you are on changes nothing");
+    // GROW never puts a well outside the spiral, even at WILD 100
+    juce::Random rng (7);
+    NebulaProcessor::Genome g = rig.p.capture();
+    for (int w = 0; w < kWells; ++w) { g.wells[(size_t) (w * 4)] = 0.8f; g.wells[(size_t) (w * 4 + 1)] = 0.6f; g.wells[(size_t) (w * 4 + 2)] = 80.0f; }
+    float worst = 0.0f, inner = 1.0f;
+    for (int i = 0; i < 300; ++i)
+    {
+        const auto c = NebulaProcessor::mutate (g, 1.0f, rng);
+        for (int w = 0; w < kWells; ++w)
+            if (std::abs (c.wells[(size_t) (w * 4 + 2)]) > 1.0f)
+            {
+                const float rr = std::hypot (c.wells[(size_t) (w * 4)], c.wells[(size_t) (w * 4 + 1)]);
+                worst = std::max (worst, rr);
+                inner = std::min (inner, rr);
+            }
+    }
+    check (worst <= spiral::kOuter - 0.04f && inner >= spiral::kInner, "GROW keeps every well inside the spiral (radius " + fmt (inner, 2) + " .. " + fmt (worst, 2) + ")");
+}
+
 // ---------------------------------------------------------------------------------------------- bench, demos, snapshot
 static void bench()
 {
-    Rig rig ({ { ids::cloud, 40.0f }, { ids::well (0, "force"), 80.0f } });
-    rig.load (song (4.0), "bench");
-    paintAround (rig.p, 300.0, 6.0f, 0.0f, 0.6f);
-    std::vector<Event> ev;
-    for (int i = 0; i < 8; ++i) ev.push_back ({ 0.0, 48 + i * 2, 1.0f });
-    const auto t0 = juce::Time::getMillisecondCounterHiRes();
-    rig.render (10.0, ev);
-    const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
-    std::cout << "bench: 8 voices (cloud + stretch + well), 10 s of audio in " << ms << " ms = " << ms / 100.0 << " % of one core" << std::endl;
+    for (int order : { 12, 14 })
+    {
+        juce::dsp::FFT f (order);
+        InverseFft mine (order);
+        const int n = 1 << order, reps = order == 12 ? 4000 : 1000;
+        std::vector<juce::dsp::Complex<float>> a ((size_t) n), b ((size_t) n);
+        for (int i = 0; i < n; ++i) a[(size_t) i] = { (float) (i % 7), (float) (i % 3) };
+        auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int r = 0; r < reps; ++r) f.perform (a.data(), b.data(), true);
+        const double tJuce = (juce::Time::getMillisecondCounterHiRes() - t0) * 1000.0 / reps;
+        t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int r = 0; r < reps; ++r)
+        {
+            for (int i = 0; i < n; ++i) mine.put (i, a[(size_t) i].real(), a[(size_t) i].imag());
+            mine.run();
+        }
+        const double tMine = (juce::Time::getMillisecondCounterHiRes() - t0) * 1000.0 / reps;
+        std::cout << "bench: inverse complex FFT " << n << ": juce " << fmt (tJuce, 1) << " us, Nebula's own " << fmt (tMine, 1) << " us (incl. filling it)" << std::endl;
+    }
+    auto run = [] (const char* what, const Settings& s, int voices, bool stretch)
+    {
+        Rig rig (s);
+        rig.load (song (4.0), "bench");
+        if (stretch) paintAround (rig.p, 300.0, 6.0f, 0.0f, 0.6f);
+        std::vector<Event> ev;
+        for (int i = 0; i < voices; ++i) ev.push_back ({ 0.0, 48 + i * 2, 1.0f });
+        rig.render (0.5, ev); // warm up
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        rig.resetVoices = false;
+        rig.render (10.0, {});
+        const auto ms = juce::Time::getMillisecondCounterHiRes() - t0;
+        std::cout << "bench: " << what << ": 10 s of audio in " << (int) ms << " ms = " << fmt (ms / 100.0, 2) << " % of one core" << std::endl;
+    };
+    run ("1 voice, plain", {}, 1, false);
+    run ("8 voices, plain", {}, 8, false);
+    run ("8 voices, cloud 40 + stretch + well (v0.1 bench: 12.4 %)", { { ids::cloud, 40.0f }, { ids::well (0, "force"), 80.0f } }, 8, true);
+    run ("8 voices, cloud 100", { { ids::cloud, 100.0f } }, 8, false);
+    run ("8 voices, cloud 40", { { ids::cloud, 40.0f } }, 8, false);
+    run ("8 voices, stretch paint", {}, 8, true);
+    run ("8 voices, well", { { ids::well (0, "force"), 80.0f } }, 8, false);
 }
 
 static void writeOut (const juce::File& dir, const juce::String& name, const Sig& l, const Sig& r)
@@ -785,10 +991,21 @@ int main (int argc, char** argv)
     for (int i = 1; i < argc; ++i) args.add (argv[i]);
     if (args.contains ("--snapshot")) { snapshot (juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--snapshot") + 1])); return 0; }
     if (args.contains ("--bench")) { bench(); return 0; }
+    if (args.contains ("--prof")) // one busy scenario, for a profiler (valgrind --tool=callgrind)
+    {
+        Rig rig ({ { ids::cloud, 40.0f }, { ids::well (0, "force"), 80.0f } });
+        rig.load (song (4.0), "prof");
+        paintAround (rig.p, 300.0, 6.0f, 0.0f, 0.6f);
+        std::vector<Event> ev;
+        for (int i = 0; i < 4; ++i) ev.push_back ({ 0.0, 48 + i * 2, 1.0f });
+        rig.render (2.0, ev);
+        return 0;
+    }
     if (args.contains ("--identity")) { std::cout << identitySnr (song (3.0), true) << std::endl; return 0; }
     if (args.contains ("--demos")) { demos (juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--demos") + 1])); return 0; }
     testSpiralGeometry();
     testIdentity();
+    testFastFft();
     testOnsetsFound();
     testLoadAndPlay();
     testLatencyAndTiming();
@@ -805,6 +1022,11 @@ int main (int argc, char** argv)
     testGrowAndState();
     testMonoOut();
     testDisplay();
+    testRegion();
+    testScrub();
+    testDrift();
+    testCloudQuality();
+    testSeedsStable();
     if (args.contains ("--wav")) demos (juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--wav") + 1]));
     std::cout << (checks - failures) << " / " << checks << " checks passed" << std::endl;
     return failures;
