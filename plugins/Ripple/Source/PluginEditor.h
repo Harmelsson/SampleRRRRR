@@ -37,7 +37,8 @@ private:
     int rimShape = -1;
     int lastCounter = -1;
     float displayMax = 1.0e-3f;
-    std::array<float, 112> siteGlow {};
+    std::array<float, Engine::kNumSites> siteGlow {};
+    float siteMax = 1.0e-4f;
     struct TrailPoint { juce::Point<float> p; double t; };
     std::vector<TrailPoint> trail;
     bool dragging = false;
@@ -80,6 +81,8 @@ private:
     ripple::BowlView bowl;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::array<std::unique_ptr<pvst::HostTextButton>, 4> shapeButtons;
+    std::array<std::unique_ptr<pvst::HostTextButton>, 3> notesButtons;
+    std::unique_ptr<pvst::HostTextButton> freezeButton;
     juce::ComboBox presetBox;
     juce::String helpText;
 

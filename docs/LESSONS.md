@@ -336,6 +336,20 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   leveller / limiter is doing all the work: calibrate kOut on a single note with the leveller idle.
 - **Narrow-band noise has a Rayleigh envelope** (~9 dB max-min of 20 ms RMS): test "steadiness" on the tonal (glass)
   path, not on noise.
+- **Leapfrog + viscosity term is stable only while c^2 + 2*visc <= 0.5** (von Neumann, checkerboard mode). v0.1 sat at
+  the edge; the bigger v0.2 grid pushed THICKNESS 70+ at SPEED ~45 over it -> NaN field -> silence forever. Both c and
+  visc grow with dt: choose the step count so both fit, and scan the whole knob space in a test (now done).
+- **v0.1 "artificial / not clean" (user, by ear) = three measurable things:** (1) FFT-bin noise has only ~4 bins in the
+  lowest octaves (muddy, wobbly bass); (2) a soft-knee waveshaper on the sum distorted chords (demos peaked inside the
+  knee); (3) output so hot every pebble hit the safety stage's zero-look-ahead limiter (crackle). Fixes: a constant-Q
+  band-pass per semitone, no waveshaping, a 1.5 ms look-ahead limiter in front of the safety stage, kOut -26 dB.
+  Run a per-preset peak / RMS / compression survey (`RippleTests --levels`) before calibrating by feel.
+- **A level that depends on the physics (pebble size, wave speed) varies ~28 dB** across the knobs: measure it and
+  compensate most of it, or the knob reads as a volume knob.
+- **Separable Gaussians:** stamping a 2D Gaussian with exp() per cell (16 stirred notes x 5 substeps) was ~60 % of CPU;
+  4 short rows of exp() + multiply-adds cut the worst case from 49 % to 19 %.
+- **An envelope-modulation metric with a ~2 ms window just sees the waveform of harmonic sums** (110 Hz "modulation" on an
+  A). Look at the sidebands of the actual partials instead when hunting tremolo / flutter.
 ## Nebula (phase-vocoder sampler, 2026-12-20)
 - **Identity test the resynthesis first, per time segment**: a phase vocoder that drops the DC bin looks fine on tones but
   errs at every transient (-30 dB). Keep bins 0 and N/2.

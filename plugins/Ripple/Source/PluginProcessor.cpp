@@ -21,6 +21,8 @@ void RippleProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     outGain.reset (sampleRate, 0.03);
     outGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (value (ripple::ids::out)));
     safety.prepare (sampleRate);
+    limiter.prepare (sampleRate);
+    setLatencySamples (limiter.latency()); // 1.5 ms look-ahead; the host compensates
 }
 
 ripple::Params RippleProcessor::readParams() const
@@ -36,6 +38,12 @@ ripple::Params RippleProcessor::readParams() const
     p.tone = value (ids::tone) / 100.0f;
     p.bright = value (ids::bright) / 100.0f;
     p.space = value (ids::space) / 100.0f;
+    p.rain = value (ids::rain) / 100.0f;
+    p.swirl = value (ids::swirl) / 100.0f;
+    p.freeze = value (ids::freeze) > 0.5f;
+    p.organ = value (ids::organ) / 100.0f;
+    p.halo = value (ids::halo) / 100.0f;
+    p.notes = juce::roundToInt (value (ids::notes));
     return p;
 }
 
@@ -113,6 +121,7 @@ void RippleProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         for (int c = 0; c < std::min (ch, 2); ++c)
             buffer.getWritePointer (c)[i] *= g;
     }
+    limiter.process (L, ch > 1 ? buffer.getWritePointer (1) : nullptr, n); // clean look-ahead peaks (no crackle)
     safety.process (buffer); // never bypassable (hearing safety)
 }
 
@@ -139,15 +148,24 @@ const std::vector<Factory>& factory()
 {
     using namespace ripple;
     static const std::vector<Factory> list = {
-        { "Still pond", {} },
-        { "Single whoosh (rim swallows the rings)", { { ids::walls, 0.0f }, { ids::thick, 20.0f }, { ids::stir, 0.0f } } },
-        { "Glass bowl", { { ids::tone, 90.0f }, { ids::walls, 90.0f }, { ids::thick, 15.0f }, { ids::size, 25.0f }, { ids::space, 55.0f } } },
+        { "Mystic organ", {} },
+        { "Deep bass organ", { { ids::organ, 70.0f }, { ids::bright, -45.0f }, { ids::space, 45.0f }, { ids::tone, 80.0f }, { ids::halo, 10.0f } } },
+        { "Cathedral glass", { { ids::tone, 92.0f }, { ids::organ, 15.0f }, { ids::halo, 60.0f }, { ids::space, 85.0f }, { ids::walls, 90.0f },
+                               { ids::thick, 15.0f } } },
+        { "Rain on the chord", { { ids::rain, 55.0f }, { ids::stir, 25.0f }, { ids::tone, 70.0f }, { ids::size, 20.0f }, { ids::halo, 40.0f } } },
+        { "Swirling galaxy", { { ids::swirl, 25.0f }, { ids::notes, 0.0f }, { ids::tone, 75.0f }, { ids::space, 75.0f }, { ids::halo, 40.0f } } },
+        { "Breathing air (noise)", { { ids::tone, 10.0f }, { ids::notes, 0.0f }, { ids::space, 60.0f }, { ids::bright, -20.0f } } },
+        { "Whistling wind", { { ids::tone, 45.0f }, { ids::notes, 2.0f }, { ids::speed, 30.0f }, { ids::stir, 70.0f }, { ids::halo, 30.0f } } },
+        { "Single whoosh (rim swallows the rings)", { { ids::walls, 0.0f }, { ids::thick, 20.0f }, { ids::stir, 0.0f }, { ids::tone, 30.0f } } },
         { "Honey", { { ids::thick, 85.0f }, { ids::speed, 25.0f }, { ids::size, 70.0f }, { ids::bright, -40.0f } } },
         { "Square tank (hard echoes)", { { ids::shape, 1.0f }, { ids::walls, 100.0f }, { ids::thick, 10.0f }, { ids::size, 20.0f } } },
-        { "Flower fountain", { { ids::shape, 2.0f }, { ids::walls, 85.0f }, { ids::stir, 80.0f }, { ids::tone, 45.0f }, { ids::speed, 60.0f } } },
-        { "Night pond (dark, far away)", { { ids::shape, 3.0f }, { ids::bright, -55.0f }, { ids::space, 90.0f }, { ids::thick, 35.0f } } },
-        { "Fast shimmer", { { ids::speed, 90.0f }, { ids::walls, 95.0f }, { ids::thick, 20.0f }, { ids::size, 10.0f }, { ids::tone, 60.0f },
-                            { ids::bright, 30.0f } } },
+        { "Flower fountain", { { ids::shape, 2.0f }, { ids::walls, 85.0f }, { ids::stir, 80.0f }, { ids::speed, 60.0f }, { ids::notes, 2.0f } } },
+        { "Night pond (dark, far away)", { { ids::shape, 3.0f }, { ids::bright, -55.0f }, { ids::space, 90.0f }, { ids::thick, 35.0f },
+                                           { ids::tone, 40.0f } } },
+        { "Fast shimmer", { { ids::speed, 90.0f }, { ids::walls, 95.0f }, { ids::thick, 20.0f }, { ids::size, 10.0f }, { ids::tone, 75.0f },
+                            { ids::bright, 30.0f }, { ids::halo, 50.0f } } },
+        { "The whole spectrum (v0.1 style)", { { ids::notes, 0.0f }, { ids::tone, 20.0f }, { ids::organ, 0.0f }, { ids::halo, 0.0f },
+                                               { ids::space, 40.0f }, { ids::stir, 40.0f } } },
     };
     return list;
 }

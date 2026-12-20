@@ -21,6 +21,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     l.add (std::make_unique<F> (pid (ids::space), "Space", R (0.0f, 100.0f, 0.1f), defaults::space, pct));
     l.add (std::make_unique<F> (pid (ids::out), "Output", R (-24.0f, 12.0f, 0.1f), defaults::out,
                                 juce::AudioParameterFloatAttributes().withLabel ("dB")));
+    // v0.2, appended.
+    l.add (std::make_unique<F> (pid (ids::rain), "Rain", R (0.0f, 100.0f, 0.1f), defaults::rain, pct));
+    l.add (std::make_unique<F> (pid (ids::swirl), "Swirl", R (-100.0f, 100.0f, 0.1f), defaults::swirl, pct));
+    l.add (std::make_unique<juce::AudioParameterBool> (pid (ids::freeze), "Freeze", false));
+    l.add (std::make_unique<F> (pid (ids::organ), "Organ", R (0.0f, 100.0f, 0.1f), defaults::organ, pct));
+    l.add (std::make_unique<F> (pid (ids::halo), "Halo", R (0.0f, 100.0f, 0.1f), defaults::halo, pct));
+    l.add (std::make_unique<juce::AudioParameterChoice> (pid (ids::notes), "Notes", notesNames(), defaults::notes));
     return l;
 }
 } // namespace ripple

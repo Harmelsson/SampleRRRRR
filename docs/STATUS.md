@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-20 (NEW: Nebula v0.1.0 spiral sampler; Ripple v0.1.0 water-bowl synth)_
+_Last updated: 2026-12-20 (Ripple v0.2.0 clean + mystical; NEW: Nebula v0.1.0 spiral sampler)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
@@ -25,21 +25,22 @@ cloud; GROW = 4 children in the field's corners, click = glide there, BACK. 25 a
 6. GROW, click through the 4 seeds while holding a note: glides? Good surprises? WILD up for more.
 7. Everything live on held notes, no clicks? Right-click a knob / well = FL automation menu.
 
-## Ripple v0.1.0 (NEW: water-bowl synth, 2026-12-20) — waiting for the user's ears
-`plugins/Ripple/` (instrument, `Prtl` / `Rppl`). **Manual: `plugins/Ripple/MANUAL.md`.** User's idea (voice call): a bowl
-of water holding the whole spectrum, silent until touched. Notes / clicks drop pebbles on a pitch spiral (one turn per
-octave, all Cs on the ray straight up, low in the middle); rings spread, bounce, interfere; only what they touch sounds.
-Knobs: THICKNESS, SPEED, WALLS (whoosh .. bowl), shape ROUND/SQUARE/FLOWER/POND, PEBBLE size, STIR (held = sustain),
-TONE (noise .. glass), BRIGHT, SPACE (outer = far / hall), OUTPUT; 8 presets. Mouse: click, hold, drag, flick.
-38 headless checks pass; CPU ~6 % (4 notes) / ~22 % (16 stirred notes, fastest rings). Demos + screenshot: project
-files `ripple/`. FL itself untested.
-### What to listen for (Ripple v0.1.0)
-1. Play single notes: you hear the note first, then the sound opens up as the ring spreads (octaves first).
-2. WALLS 0 vs 100 on the same note: one fading whoosh vs a bowl that keeps rippling.
-3. THICKNESS thin vs honey; SPEED slow (a ring walking through the spectrum) vs fast.
-4. Hold a chord with STIR up and click through the bowl shapes: the pattern morphs, no clicks?
-5. TONE 0 / 50 / 100: noise, both, glass. Is the glass too clustery (every semitone)?
-6. Mouse: click, hold, drag, and flick outward along the C ray. Is it fun / soft / magical enough? Too loud / quiet?
+## Ripple v0.2.0 (water-bowl synth: clean + mystical, 2026-12-20) — waiting for the user's ears
+`plugins/Ripple/` (instrument, `Prtl` / `Rppl`). **Manual: `plugins/Ripple/MANUAL.md`.** A bowl of water holding the
+spectrum on a pitch spiral; notes / clicks drop pebbles, rings spread and bounce, only what they touch sounds.
+v0.1 feedback: "artificial, lots of artifacts, not clean", dry; loved TONE up = "magical organ… ambient, universal,
+mystical", and the bass. v0.2 rebuilt the sound: one band-pass per semitone (clean low notes), glass + ORGAN overtones,
+HALO (octaves into the hall), lush hall on everything, no distortion (look-ahead limiter, -26 dB lower gain, 30 Hz HP),
+loudness evened out across SPEED / PEBBLE. New: NOTES (All / Held notes = only your chord sounds / Held + fifths;
+default Held), RAIN (drops fall on held notes), SWIRL (spiral turns, rings glide in pitch), FREEZE (water stops = endless
+chord). 14 presets, default "Mystic organ". Fixed a thick-water blow-up. 51 headless checks; CPU ~7 % (4 notes) / ~19 %
+(16 stirred notes, fastest). Demos + screenshot: project files `ripple/demos-v0.2/`, `ripple/ripple-v0.2.0.png`.
+### What to listen for (Ripple v0.2.0)
+1. Default "Mystic organ": hold chords. Only the chord's notes sound, through all octaves, organ-like, with a hall. Clean?
+2. Is anything still harsh / crackly / "artificial"? Which preset or knob? (Breathing air = the noise side.)
+3. Deep bass organ: low notes clear and deep, not muddy?
+4. RAIN on a held chord, SWIRL (glides), FREEZE (press while it rings, drop pebbles into the ice, press again).
+5. ORGAN and HALO: more / less magic? NOTES All vs Held vs Held + fifths: which feels best as a default?
 
 ## Right-click = FL's automation menu, all plugins (2026-12-17) — waiting for the user's test
 User: "each knob and setting that is automatable to be just activated with right click? Without needing to click on
