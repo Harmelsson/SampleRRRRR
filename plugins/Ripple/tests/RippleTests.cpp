@@ -433,45 +433,177 @@ static std::vector<Ev> cat (std::vector<std::vector<Ev>> parts)
     return e;
 }
 
+// ---------------------------------------------------------------------------------------------- v0.2
+static void testStabilityScan()
+{
+    // v0.2 found THICKNESS 70+ at SPEED ~45 exploding on the bigger grid: scan the whole knob space.
+    bool ok = true; juce::String bad;
+    for (float thick : { 0.0f, 50.0f, 70.0f, 85.0f, 100.0f })
+        for (float speed : { 0.0f, 25.0f, 45.0f, 70.0f, 100.0f })
+            for (float size : { 0.0f, 100.0f })
+                for (float walls : { 0.0f, 100.0f })
+                {
+                    Rig rig ({ { ids::thick, thick }, { ids::speed, speed }, { ids::size, size }, { ids::walls, walls }, { ids::stir, 80.0f } });
+                    auto [l, r] = rig.run (1.2, { { 0.05, 0, 40, 1.0f }, { 0.05, 0, 90, 1.0f } });
+                    const double e = rig.p.getEngine().getField().totalEnergy();
+                    if (! std::isfinite (e) || e > 1.0e7 || ! finite (l) || rig.p.safetyFaults() > 0)
+                    { ok = false; bad << " thick " << thick << " speed " << speed << " size " << size << " walls " << walls << ";"; }
+                }
+    check (ok, "water stays stable over the whole THICKNESS x SPEED x PEBBLE x WALLS range" + bad);
+}
+
+static void testClean()
+{
+    // A dense, hard chord with the default sound: the clean limiter keeps every peak under the safety stage's
+    // threshold (so its instant, crackly limiter never acts), and the compressor stays gentle.
+    Rig rig ({ { ids::stir, 100.0f } });
+    float gr = 0.0f;
+    auto [l, r] = rig.run (5.0, chord (0.05, 4.5, { 36, 43, 48, 55, 60, 64, 67, 72 }, 1.0f),
+                           [&] (int, double) { gr = std::min (gr, rig.p.getEngine().compressionDb()); });
+    const double pk = db (std::max (peakOf (l), peakOf (r)));
+    check (pk < -2.9, "dense chord: peaks stay under the safety limiter (" + juce::String (pk, 1) + " dBFS)");
+    check (gr > -9.0, "dense chord: the compressor stays gentle (" + juce::String (gr, 1) + " dB)");
+    check (std::abs (rig.p.getLatencySamples() - 72) < 2, "look-ahead reported as latency (" + juce::String (rig.p.getLatencySamples()) + " samples)");
+}
+
+static void testLowPitch()
+{
+    // v0.1 made low notes from ~4 FFT bins (muddy). The v0.2 band-pass bank must put a low C2 right at 65.4 Hz.
+    Rig rig ({ { ids::tone, 50.0f }, { ids::organ, 0.0f }, { ids::halo, 0.0f }, { ids::space, 0.0f }, { ids::stir, 60.0f } });
+    auto [l, r] = rig.run (2.0, { { 0.05, 0, 36, 1.0f } });
+    auto s = spectrum (l, smp (0.5), 15);
+    double best = 0, bestHz = 0;
+    for (size_t k = 1; k < s.size(); ++k) { const double hz = k * kSr / (1 << 15); if (hz > 40 && hz < 110 && s[k] > best) { best = s[k]; bestHz = hz; } }
+    check (std::abs (bestHz - 65.4) < 2.0, "low C2 pebble sounds at 65.4 Hz (" + juce::String (bestHz, 1) + " Hz)");
+}
+
+static void testNotesMask()
+{
+    double offRatio[2];
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        Rig rig ({ { ids::tone, 100.0f }, { ids::organ, 0.0f }, { ids::halo, 0.0f }, { ids::space, 0.0f }, { ids::stir, 70.0f },
+                   { ids::speed, 70.0f }, { ids::notes, (float) mode } });
+        auto [l, r] = rig.run (2.5, chord (0.05, 2.4, { 60, 64, 67 }, 1.0f));
+        auto s = spectrum (l, smp (1.0), 15);
+        double on = 0, off = 0;
+        for (int n = 48; n < 96; ++n)
+        {
+            const double f = 440.0 * std::pow (2.0, (n - 69) / 12.0), p = bandPower (s, f * 0.985, f * 1.015, 15);
+            const int pc = n % 12;
+            (pc == 0 || pc == 4 || pc == 7 ? on : off) += p;
+        }
+        offRatio[mode] = off / std::max (1e-30, on);
+    }
+    check (db (offRatio[1]) < -30.0 && db (offRatio[0]) > db (offRatio[1]) + 20.0,
+           "NOTES Held: only C / E / G sound (others " + juce::String (db (offRatio[1]), 1) + " dB, vs " + juce::String (db (offRatio[0]), 1) + " dB with All notes)");
+}
+
+static void testRain()
+{
+    const Settings base { { ids::stir, 0.0f }, { ids::thick, 60.0f }, { ids::space, 0.0f } };
+    auto with = [&] (float rain) { Settings s = base; s[ids::rain] = rain; return s; };
+    const std::vector<Ev> held { { 0.1, 0, 60, 1.0f }, { 4.0, 1, 60, 0 } };
+    const double wet = lateEnergy (with (100.0f), 2.0, 3.5, held), dry = lateEnergy (with (0.0f), 2.0, 3.5, held);
+    check (wet > dry * 10, "RAIN: drops keep falling while a note is held (" + juce::String (db (wet / std::max (1e-12, dry)), 1) + " dB)");
+    Rig rig (with (100.0f));
+    auto [l, r] = rig.run (2.0);
+    check (peakOf (l) <= 0.0f, "RAIN: no notes held = no rain (silent)");
+}
+
+static void testSwirl()
+{
+    // The spiral turns under the rings: a C4 pebble drifts away from C4.
+    double share[2];
+    for (int i = 0; i < 2; ++i)
+    {
+        Rig rig ({ { ids::tone, 100.0f }, { ids::organ, 0.0f }, { ids::halo, 0.0f }, { ids::space, 0.0f }, { ids::stir, 0.0f },
+                   { ids::thick, 5.0f }, { ids::walls, 100.0f }, { ids::speed, 20.0f }, { ids::notes, 0.0f }, { ids::swirl, i == 0 ? 0.0f : 100.0f } });
+        auto [l, r] = rig.run (2.2, { { 0.05, 0, 60, 1.0f }, { 0.1, 1, 60, 0 } });
+        auto s = spectrum (l, smp (1.4), 14);
+        share[i] = bandPower (s, 254, 270) / std::max (1e-30, bandPower (s, 100, 2000));
+    }
+    check (share[1] < share[0] * 0.5, "SWIRL: the turning spiral re-pitches the rings (C4 share " + juce::String (share[0] * 100, 1) + " % -> "
+                                         + juce::String (share[1] * 100, 1) + " %)");
+}
+
+static void testFreeze()
+{
+    Rig rig ({ { ids::tone, 100.0f }, { ids::stir, 0.0f }, { ids::space, 0.0f }, { ids::thick, 40.0f } });
+    auto [l, r] = rig.run (2.5, { { 0.05, 0, 60, 1.0f }, { 0.1, 1, 60, 0 } }, [&] (int, double t) { if (t > 0.6) rig.apply ({ { ids::freeze, 1.0f } }); });
+    double lo = 1e9, hi = 0;
+    for (size_t a = smp (1.0); a + 2400 < smp (2.5); a += 2400) { const double v = rms (l, a, a + 2400); lo = std::min (lo, v); hi = std::max (hi, v); }
+    check (lo > 1e-5 && db (hi / lo) < 2.0, "FREEZE: the frozen water holds one steady chord (" + juce::String (db (hi / std::max (1e-12, lo)), 1) + " dB wobble)");
+    rig.apply ({ { ids::freeze, 0.0f } });
+    auto [l2, r2] = rig.run (5.0);
+    check (rms (l2, smp (4.0), smp (5.0)) < 0.3 * lo, "FREEZE off: the water moves and fades again");
+}
+
+static void testOrganHalo()
+{
+    double g[2];
+    for (int i = 0; i < 2; ++i) // ORGAN adds the 12th (3rd harmonic): G4 over a held C3, a pitch class that is masked
+    {
+        Rig rig ({ { ids::tone, 100.0f }, { ids::organ, i == 0 ? 0.0f : 100.0f }, { ids::halo, 0.0f }, { ids::space, 0.0f }, { ids::stir, 60.0f } });
+        auto [l, r] = rig.run (1.5, { { 0.05, 0, 48, 1.0f } });
+        auto s = spectrum (l, smp (0.6), 15);
+        g[i] = bandPower (s, 388, 397, 15) / std::max (1e-30, bandPower (s, 128, 134, 15));
+    }
+    check (db (g[1] / std::max (1e-30, g[0])) > 20.0, "ORGAN: adds the organ's harmonics (3rd harmonic +" + juce::String (db (g[1] / std::max (1e-30, g[0])), 1) + " dB)");
+    double tail[2];
+    for (int i = 0; i < 2; ++i) // HALO: an octave shimmer that lives only in the hall (tail after the water died)
+        tail[i] = lateEnergy ({ { ids::tone, 100.0f }, { ids::halo, i == 0 ? 0.0f : 100.0f }, { ids::space, 0.0f }, { ids::thick, 95.0f }, { ids::stir, 0.0f } },
+                              1.2, 2.0);
+    check (tail[1] > tail[0] * 2.0, "HALO: leaves a shimmering tail in the hall (" + juce::String (db (tail[1] / std::max (1e-12, tail[0])), 1) + " dB more)");
+}
+
 static void renderDemos (const juce::File& dir)
 {
     dir.createDirectory();
-    struct Demo { const char* name; Settings s; std::vector<Ev> evs; double sec; std::function<void (Rig&, int, double)> automate; };
-    std::vector<Demo> demos = {
-        { "01_pebbles_default", {}, melody (0.2, { 48, 60, 67, 72, 79, 64, 55, 84 }, 1.2, 0.15), 12.0, {} },
-        { "02_single_whoosh_vs_bowl", { { ids::stir, 0.0f }, { ids::walls, 0.0f } },
-          cat ({ melody (0.2, { 60, 72 }, 1.8, 0.1), melody (5.2, { 60, 72 }, 1.8, 0.1) }), 10.0,
-          [] (Rig& rig, int, double t) { if (t > 5.0) rig.apply ({ { ids::walls, 100.0f } }); } },
-        { "03_glass_bowl_melody", { { ids::tone, 90.0f }, { ids::walls, 90.0f }, { ids::thick, 15.0f }, { ids::size, 25.0f }, { ids::space, 55.0f } },
-          melody (0.2, { 72, 76, 79, 84, 83, 79, 76, 74, 72, 67 }, 0.9, 0.5), 12.0, {} },
-        { "04_honey_chords", { { ids::thick, 85.0f }, { ids::speed, 25.0f }, { ids::size, 70.0f }, { ids::bright, -40.0f }, { ids::stir, 70.0f } },
-          cat ({ chord (0.2, 2.6, { 48, 55, 63, 67 }), chord (3.2, 2.6, { 44, 51, 60, 67 }), chord (6.2, 2.6, { 46, 53, 62, 65 }), chord (9.2, 2.4, { 48, 55, 64, 67 }) }), 12.5, {} },
-        { "05_square_tank", { { ids::shape, 1.0f }, { ids::walls, 100.0f }, { ids::thick, 10.0f }, { ids::size, 20.0f }, { ids::stir, 0.0f } },
-          melody (0.2, { 60, 67, 48, 79 }, 2.5, 0.1), 11.0, {} },
-        { "06_stirred_pad_shape_morph", { { ids::stir, 85.0f }, { ids::walls, 85.0f }, { ids::tone, 40.0f }, { ids::space, 60.0f } },
-          chord (0.2, 10.0, { 45, 52, 60, 64, 71 }, 0.75), 12.0,
-          [] (Rig& rig, int, double t) { rig.apply ({ { ids::shape, (float) ((int) (t / 2.5) % 4) } }); } },
-        { "07_flick_along_the_C_ray", { { ids::tone, 70.0f }, { ids::stir, 0.0f }, { ids::size, 20.0f }, { ids::speed, 35.0f } },
-          [] {
-              std::vector<Ev> e;
-              for (int k = 0; k < 3; ++k)
-              {
-                  const double t0 = 0.2 + 3.0 * k;
-                  const auto a = Engine::posOfNote (36 + 12 * k), b = Engine::posOfNote (48 + 12 * k);
-                  e.push_back ({ t0, 4, 0, 0.6f, a.x, a.y });
-                  e.push_back ({ t0 + 0.05, 5, 0, 0, b.x, b.y });
-                  e.push_back ({ t0 + 0.06, 6, 0, 0, 0.0f, 5.0f });
-              }
-              return e;
-          }(), 10.0, {} },
-        { "08_night_pond", { { ids::shape, 3.0f }, { ids::bright, -55.0f }, { ids::space, 90.0f }, { ids::thick, 35.0f } },
-          melody (0.3, { 50, 57, 62, 69, 74, 66, 59 }, 1.4, 0.8), 13.0, {} },
-        { "09_fast_shimmer", { { ids::speed, 90.0f }, { ids::walls, 95.0f }, { ids::thick, 20.0f }, { ids::size, 10.0f }, { ids::tone, 60.0f }, { ids::bright, 30.0f } },
-          melody (0.2, { 72, 79, 84, 91, 88, 84, 79, 76 }, 0.6, 0.3), 9.0, {} },
+    // Each demo starts from a factory preset (so the demo = what Marc hears when he picks it), plus a few tweaks.
+    struct Demo { const char* name; const char* preset; Settings s; std::vector<Ev> evs; double sec; std::function<void (Rig&, int, double)> automate; };
+    auto flicks = [] {
+        std::vector<Ev> e;
+        for (int k = 0; k < 3; ++k)
+        {
+            const double t0 = 0.3 + 3.5 * k;
+            const auto a = Engine::posOfNote (36 + 12 * k), b = Engine::posOfNote (48 + 12 * k);
+            e.push_back ({ t0, 4, 0, 0.6f, a.x, a.y });
+            e.push_back ({ t0 + 0.05, 5, 0, 0, b.x, b.y });
+            e.push_back ({ t0 + 0.06, 6, 0, 0, 0.0f, 5.0f });
+        }
+        return e;
     };
+    std::vector<Demo> demos = {
+        { "01_mystic_organ_chords", "Mystic organ", {},
+          cat ({ chord (0.2, 3.8, { 45, 57, 60, 64 }), chord (4.2, 3.8, { 41, 53, 57, 60 }), chord (8.2, 3.8, { 36, 48, 55, 64 }),
+                 chord (12.2, 3.6, { 43, 55, 59, 62 }) }), 19.0, {} },
+        { "02_deep_bass_organ", "Deep bass organ", {},
+          cat ({ chord (0.2, 5.5, { 28, 40 }), chord (6.0, 5.5, { 31, 43 }), chord (11.8, 5.0, { 26, 38, 45 }) }), 20.0, {} },
+        { "03_cathedral_glass_melody", "Cathedral glass", {},
+          cat ({ chord (0.2, 13.0, { 48 }, 0.6f), melody (0.4, { 72, 76, 79, 84, 83, 79, 76, 74, 72, 67 }, 1.2, 0.7) }), 17.0, {} },
+        { "04_rain_on_the_chord", "Rain on the chord", {}, chord (0.2, 13.0, { 50, 57, 62, 65, 69 }, 0.7f), 17.0, {} },
+        { "05_swirling_galaxy", "Swirling galaxy", {}, chord (0.2, 13.0, { 40, 52, 59, 64, 71 }, 0.75f), 17.0, {} },
+        { "06_freeze_then_thaw", "Mystic organ", { { ids::notes, 0.0f }, { ids::stir, 0.0f } },
+          cat ({ melody (0.2, { 48, 60, 67, 76 }, 0.5, 0.2), melody (4.5, { 55, 71, 79 }, 1.0, 0.2) }), 14.0,
+          [] (Rig& rig, int, double t) { rig.apply ({ { ids::freeze, t > 2.6 && t < 9.5 ? 1.0f : 0.0f } }); } },
+        { "07_breathing_air_noise", "Breathing air (noise)", {},
+          cat ({ chord (0.2, 3.5, { 48, 55, 64 }), chord (4.2, 3.5, { 53, 60, 69 }), chord (8.2, 4.0, { 50, 57, 65, 72 }) }), 15.0, {} },
+        { "08_whistling_wind", "Whistling wind", {}, cat ({ chord (0.2, 6.0, { 52, 59 }), chord (6.5, 6.0, { 50, 57 }) }), 15.0, {} },
+        { "09_single_whoosh", "Single whoosh (rim swallows the rings)", {}, melody (0.2, { 48, 60, 72, 55, 67 }, 2.0, 0.15), 12.0, {} },
+        { "10_night_pond", "Night pond (dark, far away)", {}, melody (0.3, { 50, 57, 62, 69, 74, 66, 59 }, 1.4, 0.8), 14.0, {} },
+        { "11_flick_along_the_C_ray", "Mystic organ", { { ids::notes, 0.0f }, { ids::stir, 0.0f } }, flicks(), 12.0, {} },
+        { "12_honey_chords", "Honey", { { ids::stir, 70.0f } },
+          cat ({ chord (0.2, 2.6, { 48, 55, 63, 67 }), chord (3.2, 2.6, { 44, 51, 60, 67 }), chord (6.2, 2.6, { 46, 53, 62, 65 }), chord (9.2, 2.4, { 48, 55, 64, 67 }) }), 13.0, {} },
+        { "13_whole_spectrum_v01_style", "The whole spectrum (v0.1 style)", {}, melody (0.2, { 48, 60, 67, 72, 79, 64, 55, 84 }, 1.2, 0.15), 12.0, {} },
+    };
+    const auto names = RippleProcessor().factoryPresetNames();
     for (auto& d : demos)
     {
-        Rig rig (d.s);
+        Rig rig;
+        rig.p.loadFactoryPreset (names.indexOf (d.preset));
+        rig.apply (d.s);
+        rig.run (1.0); // let the preset's glide settle
         auto [l, r] = rig.run (d.sec, d.evs, d.automate ? [&] (int b, double t) { d.automate (rig, b, t); } : std::function<void (int, double)> {});
         writeWav (dir.getChildFile (juce::String (d.name) + ".wav"), l, r);
         std::cout << "demo " << d.name << " peak " << db (std::max (peakOf (l), peakOf (r))) << " dBFS, rms " << db (rms (l, 0, l.size())) << std::endl;
@@ -494,15 +626,23 @@ static void snapshot (const juce::File& png)
 
 static void bench()
 {
-    for (int mode = 0; mode < 2; ++mode)
+    struct Case { const char* name; Settings s; int notes; };
+    const std::vector<Case> cases {
+        { "defaults, 4 notes", {}, 4 },
+        { "fastest rings, 16 stirred notes, tone 50", { { ids::speed, 100.0f }, { ids::stir, 100.0f }, { ids::tone, 50.0f }, { ids::space, 100.0f } }, 16 },
+        { "  same, tone 0 (noise only)", { { ids::speed, 100.0f }, { ids::stir, 100.0f }, { ids::tone, 0.0f }, { ids::space, 100.0f } }, 16 },
+        { "  same, tone 100 (glass only)", { { ids::speed, 100.0f }, { ids::stir, 100.0f }, { ids::tone, 100.0f }, { ids::space, 100.0f } }, 16 },
+        { "  same, speed 45", { { ids::speed, 45.0f }, { ids::stir, 100.0f }, { ids::tone, 50.0f }, { ids::space, 100.0f } }, 16 },
+    };
+    for (const auto& c : cases)
     {
-        Rig rig (mode == 0 ? Settings {} : Settings { { ids::speed, 100.0f }, { ids::stir, 100.0f }, { ids::tone, 50.0f }, { ids::space, 100.0f } });
+        Rig rig (c.s);
         std::vector<Ev> evs;
-        for (int i = 0; i < (mode == 0 ? 4 : 16); ++i) evs.push_back ({ 0.05 + 0.1 * i, 0, 36 + i * 5, 0.9f });
+        for (int i = 0; i < c.notes; ++i) evs.push_back ({ 0.05 + 0.1 * i, 0, 36 + i * 5, 0.9f });
         const auto t0 = juce::Time::getMillisecondCounterHiRes();
         rig.run (10.0, evs);
         const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
-        std::cout << (mode == 0 ? "defaults, 4 notes" : "fastest rings, 16 stirred notes, glass 50") << ": " << juce::String (ms / 100.0, 2) << " % of one core" << std::endl;
+        std::cout << c.name << ": " << juce::String (ms / 100.0, 2) << " % of one core" << std::endl;
     }
 }
 
@@ -537,13 +677,52 @@ static void fieldTrace (float keep, float sponge)
     }
 }
 
+// Level survey (calibration aid): every preset, one pebble and a held 5-note chord: peak, RMS, worst compression.
+static void levels()
+{
+    const auto names = RippleProcessor().factoryPresetNames();
+    for (int i = 0; i < names.size(); ++i)
+        for (int k = 0; k < 2; ++k)
+        {
+            Rig rig;
+            rig.p.loadFactoryPreset (i);
+            rig.run (0.5);
+            float gr = 0.0f;
+            const std::vector<Ev> one { { 0.05, 0, 60, 1.0f }, { 0.6, 1, 60, 0 } };
+            auto evs = k == 0 ? one : chord (0.05, 4.0, { 48, 55, 60, 64, 67 });
+            auto [l, r] = rig.run (6.0, evs, [&] (int, double) { gr = std::min (gr, rig.p.getEngine().compressionDb()); });
+            std::cout << juce::String (names[i]).paddedRight (' ', 44) << (k == 0 ? " pebble " : " chord  ")
+                      << " peak " << juce::String (db (std::max (peakOf (l), peakOf (r))), 1) << "  rms " << juce::String (db (rms (l, 0, l.size())), 1)
+                      << "  comp " << juce::String (gr, 1) << " dB" << std::endl;
+        }
+}
+
+// --render out.wav "Preset name" "48,55,60" [id value ...]: hold those notes 6 s from a preset (+tweaks), 8 s file.
+static void renderOne (const juce::StringArray& args)
+{
+    const int at = args.indexOf ("--render");
+    const auto names = RippleProcessor().factoryPresetNames();
+    Rig rig;
+    rig.p.loadFactoryPreset (std::max (0, names.indexOf (args[at + 2])));
+    Settings s;
+    for (int i = at + 4; i + 1 < args.size(); i += 2) s[args[i]] = args[i + 1].getFloatValue();
+    rig.apply (s);
+    rig.run (1.0);
+    std::vector<Ev> evs;
+    for (auto& n : juce::StringArray::fromTokens (args[at + 3], ",", "")) { evs.push_back ({ 0.1, 0, n.getIntValue(), 0.8f }); evs.push_back ({ 6.1, 1, n.getIntValue(), 0 }); }
+    auto [l, r] = rig.run (8.0, evs);
+    writeWav (juce::File::getCurrentWorkingDirectory().getChildFile (args[at + 1]), l, r);
+}
+
 static void trace (const juce::StringArray& args)
 {
     if (args.contains ("--field")) { fieldTrace (args[args.indexOf ("--field") + 1].getFloatValue(), args[args.indexOf ("--field") + 2].getFloatValue()); return; }
     Settings s;
     for (int i = args.indexOf ("--trace") + 1; i + 1 < args.size(); i += 2) s[args[i]] = args[i + 1].getFloatValue();
+    int note = 60; // "note 108" on the command line picks the pebble's note
+    if (s.count ("note")) { note = (int) s["note"]; s.erase ("note"); }
     Rig rig (s);
-    rig.run (0.1, { { 0.0, 0, 60, 1.0f }, { 0.05, 1, 60, 0 } });
+    rig.run (0.1, { { 0.0, 0, note, 1.0f }, { 0.05, 1, note, 0 } });
     for (int k = 0; k < 24; ++k)
     {
         auto [l, r] = rig.run (0.25);
@@ -558,6 +737,8 @@ int main (int argc, char** argv)
     for (int i = 1; i < argc; ++i) args.add (argv[i]);
     if (args.contains ("--snapshot")) { snapshot (juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--snapshot") + 1])); return 0; }
     if (args.contains ("--bench")) { bench(); return 0; }
+    if (args.contains ("--levels")) { levels(); return 0; }
+    if (args.contains ("--render")) { renderOne (args); return 0; }
     if (args.contains ("--trace")) { trace (args); return 0; }
     testGeometry();
     testSilence();
@@ -569,6 +750,14 @@ int main (int argc, char** argv)
     testPedalBendMono();
     testMouse();
     testState();
+    testStabilityScan();
+    testClean();
+    testLowPitch();
+    testNotesMask();
+    testRain();
+    testSwirl();
+    testFreeze();
+    testOrganHalo();
     if (args.contains ("--wav")) renderDemos (juce::File::getCurrentWorkingDirectory().getChildFile (args[args.indexOf ("--wav") + 1]));
     std::cout << (checks - failures) << " / " << checks << " checks passed" << std::endl;
     return failures;

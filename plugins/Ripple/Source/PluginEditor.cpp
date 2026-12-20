@@ -5,7 +5,7 @@ namespace th = pvst::theme;
 
 namespace
 {
-constexpr int kW = 1120, kH = 790;
+constexpr int kW = 1240, kH = 840; // v0.2: four knob columns + NOTES / FREEZE
 constexpr int kPanelX = 742; // knob panel
 const juce::Colour kCyan { 0xff7fe8ff }, kViolet { 0xffb48cff }, kDeep { 0xff070914 }, kAccent { 0xff8fd8ff };
 const char* kIntro = "Click in the bowl = drop a pebble. Hold = keep stirring (STIR). Drag = draw through the water. Drag and let go "
@@ -141,14 +141,15 @@ void BowlView::updateWaterImage()
             if (in < 0.0f) col = col.withMultipliedAlpha (1.0f + in * 100.0f);
             bd.setPixelColour (i, j, col);
         }
-    // Spiral sparkle: each semitone glows by how loud the water is there.
+    // Spiral sparkle: each semitone glows by what it is actually playing (v0.2: the engine's own level, so NOTES
+    // masking and the arc listening show exactly).
+    float smax = 1.0e-4f;
+    for (auto& a : eng.siteLevel) smax = std::max (smax, a.load (std::memory_order_relaxed));
+    siteMax = std::max ({ 1.0e-4f, smax, siteMax * 0.99f });
     for (size_t s = 0; s < siteGlow.size(); ++s)
     {
-        const auto p = Geo::pos (Geo::noteHz ((double) Engine::kFirstSite + (double) s));
-        const float gx = Geo::toGrid (p.x), gy = Geo::toGrid (p.y);
-        const int i = juce::jlimit (0, kG - 1, (int) std::lround (gx)), j = juce::jlimit (0, kG - 1, (int) std::lround (gy));
-        const float e = std::sqrt (std::max (0.0f, E[Field::idx (i, j)])) * inv;
-        siteGlow[s] = std::max (juce::jlimit (0.0f, 1.0f, e), siteGlow[s] * 0.86f);
+        const float v = std::sqrt (eng.siteLevel[s].load (std::memory_order_relaxed) / siteMax);
+        siteGlow[s] = std::max (juce::jlimit (0.0f, 1.0f, v), siteGlow[s] * 0.86f);
     }
 }
 
@@ -190,14 +191,17 @@ void BowlView::paint (juce::Graphics& g)
     g.setColour (kAccent.withAlpha (0.8f));
     g.strokePath (rim, juce::PathStrokeType (1.2f));
 
-    // Spiral (faint) + the C ray + semitone sparkles.
+    // Spiral (faint) + the C ray + semitone sparkles + labels, all turned by SWIRL.
+    auto& eng = proc.getEngine();
+    const double swirl = eng.swirlOut.load (std::memory_order_relaxed);
+    auto rp = [&] (juce::Point<float> f) { return toScreen (Engine::rotate (f, swirl)); };
     g.setColour (juce::Colours::white.withAlpha (0.10f));
-    g.strokePath (spiral, juce::PathStrokeType (1.0f));
+    g.strokePath (spiral, juce::PathStrokeType (1.0f), juce::AffineTransform::rotation ((float) swirl, c.x, c.y));
     {
         const float dashes[] = { 2.0f, 5.0f };
         juce::Path ray, dashed;
         ray.startNewSubPath (c);
-        ray.lineTo (toScreen ({ 0, 0.99f }));
+        ray.lineTo (rp ({ 0, 0.99f }));
         juce::PathStrokeType (1.0f).createDashedStroke (dashed, ray, dashes, 2);
         g.setColour (kCyan.withAlpha (0.22f));
         g.fillPath (dashed);
@@ -206,10 +210,11 @@ void BowlView::paint (juce::Graphics& g)
     {
         const double hz = Geo::noteHz ((double) Engine::kFirstSite + (double) s);
         if (hz > 17000.0) break;
-        const auto p = toScreen (Geo::pos (hz));
+        const auto p = rp (Geo::pos (hz));
         const float v = siteGlow[s];
+        const float allowed = eng.noteMaskOut[s % 12].load (std::memory_order_relaxed);
         const bool isC = (s % 12) == 0;
-        const float base = isC ? 0.35f : 0.16f;
+        const float base = (isC ? 0.35f : 0.16f) * (0.35f + 0.65f * allowed);
         const float rad = 1.3f + 4.5f * v;
         if (v > 0.03f)
         {
@@ -219,11 +224,11 @@ void BowlView::paint (juce::Graphics& g)
         g.setColour (juce::Colours::white.withAlpha (std::min (1.0f, base + v)));
         g.fillEllipse (p.x - rad * 0.5f, p.y - rad * 0.5f, rad, rad);
     }
-    // Octave labels on the C ray, pitch names around the outside.
+    // Octave labels on the C ray, pitch names around the outside (bright = allowed to sound by NOTES).
     g.setFont (th::sans (10.5f));
     for (int o = 1; o <= 9; ++o)
     {
-        const auto p = toScreen (Geo::pos (Geo::noteHz (12.0 * (o + 1))));
+        const auto p = rp (Geo::pos (Geo::noteHz (12.0 * (o + 1))));
         g.setColour (kCyan.withAlpha (0.55f));
         g.drawText ("C" + juce::String (o), juce::Rectangle<float> (p.x + 4, p.y - 7, 24, 14), juce::Justification::centredLeft);
     }
@@ -232,13 +237,36 @@ void BowlView::paint (juce::Graphics& g)
     for (int k = 0; k < 12; ++k)
     {
         const float a = (float) k / 12.0f * (float) kTwoPi;
-        const auto p = toScreen ({ 1.05f * std::sin (a), 1.05f * std::cos (a) });
-        g.setColour ((k == 0 ? kCyan : juce::Colours::white).withAlpha (k == 0 ? 0.9f : 0.45f));
+        const auto p = rp ({ 1.05f * std::sin (a), 1.05f * std::cos (a) });
+        const float allowed = eng.noteMaskOut[(size_t) k].load (std::memory_order_relaxed);
+        g.setColour ((k == 0 ? kCyan : juce::Colours::white).withAlpha ((k == 0 ? 0.35f : 0.2f) + 0.6f * allowed));
         g.drawText (pcs[k], juce::Rectangle<float> (p.x - 14, p.y - 8, 28, 16), juce::Justification::centred);
     }
 
+    // FREEZE: an icy sheet over the water.
+    if (proc.value (ids::freeze) > 0.5f)
+    {
+        g.saveState();
+        g.reduceClipRegion (rim);
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xffdff6ff).withAlpha (0.10f), c, juce::Colour (0xffbfe8ff).withAlpha (0.22f),
+                                                 c.translated (R, 0), true));
+        g.fillPath (rim);
+        juce::Random cr (7);
+        g.setColour (juce::Colours::white.withAlpha (0.16f));
+        for (int i = 0; i < 26; ++i) // frost cracks
+        {
+            const float a = cr.nextFloat() * (float) kTwoPi, r0 = 0.2f + 0.7f * cr.nextFloat(), len = 0.05f + 0.12f * cr.nextFloat();
+            const auto p0 = toScreen ({ r0 * std::sin (a), r0 * std::cos (a) });
+            const float b = a + (cr.nextFloat() - 0.5f) * 2.0f;
+            g.drawLine ({ p0, p0 + juce::Point<float> (std::sin (b), -std::cos (b)) * (len * R) }, 1.0f);
+        }
+        g.restoreState();
+        g.setColour (juce::Colour (0xffdff6ff).withAlpha (0.8f));
+        g.setFont (th::sans (13.0f, true).withExtraKerningFactor (0.3f));
+        g.drawText ("FROZEN", juce::Rectangle<float> (c.x - 60, c.y + R * 0.55f, 120, 18), juce::Justification::centred);
+    }
+
     // Held notes + the finger: glowing points.
-    auto& eng = proc.getEngine();
     for (size_t i = 0; i < (size_t) Engine::kSources; ++i)
     {
         const float env = eng.srcEnv[i].load();
@@ -376,54 +404,72 @@ RippleEditor::RippleEditor (RippleProcessor& p) : AudioProcessorEditor (p), proc
     addAndMakeVisible (bowl);
     bowl.onHelp = [this] (const juce::String& t) { setHelp (t); };
 
+    // Order = layout order (see resized): WATER row, PEBBLES row, SOUND row, OUTPUT.
     addKnob (ids::thick, "THICKNESS",
              "THICKNESS - what the bowl is filled with. Thin water (left): rings travel far and ring for many seconds. "
-             "Honey (right): rings blur, slow down in sound and die within a fraction of a second.");
+             "Honey (right): rings blur, don't travel far and die within a fraction of a second.");
     addKnob (ids::speed, "SPEED",
              "SPEED - how fast the rings spread. Slow: a pebble's ring takes ~6 s to cross the bowl (you hear it walk "
-             "through the spectrum). Fast: ~0.35 s, a quick whoosh and a shimmer of echoes.");
+             "through the notes). Fast: ~0.35 s, a quick whoosh and a shimmer of echoes.");
     addKnob (ids::walls, "WALLS",
              "WALLS - what the rim does. 0: the rim swallows every ring = one single fading whoosh. 100: the rings bounce "
              "back and forth and interfere = a rippling bowl. In a round bowl the rings come back together where they started.");
+    addKnob (ids::swirl, "SWIRL",
+             "SWIRL - the spiral of notes slowly turns under the water (right = clockwise, left = the other way). Whatever "
+             "rings in the water glides from note to note and circles around you in stereo. 0 = still.");
     addKnob (ids::size, "PEBBLE",
-             "PEBBLE SIZE - small pebbles make thin, sharp rings (narrow, clear pitches); big ones make wide soft swells "
-             "(broad, breathy bands).");
+             "PEBBLE SIZE - small pebbles make thin, sharp rings (clear single notes at first); big ones make wide soft "
+             "swells (several notes at once, breathier).");
     addKnob (ids::stir, "STIR",
              "STIR - while a key (or the mouse) is held, it keeps tapping the water there, so rings keep coming = the note "
              "sustains. 0: every note is just one pebble.");
-    addKnob (ids::tone, "TONE",
-             "TONE - what the water is made of. 0: white noise (every frequency, breathy, wind / surf). 100: glass (one pure "
-             "tone per semitone; the rings play them like a glass harmonica). In between: both.");
+    addKnob (ids::rain, "RAIN",
+             "RAIN - pebbles fall by themselves on the notes you hold (the same notes in random octaves, random strength): "
+             "a held chord starts to sparkle and shimmer on its own. 0 = no rain. Nothing held = no rain.");
     addKnob (ids::bright, "BRIGHT",
-             "BRIGHT - 0 = soft (pink: every octave equally loud). Left = darker, right = brighter / airier.");
+             "BRIGHT - 0 = soft (every octave equally loud). Left = darker, deeper. Right = brighter, airier, more shimmer.");
+    addKnob (ids::tone, "TONE",
+             "TONE - what the water is made of. 0: white noise (breath, wind, surf). Turning up, the noise gets narrower and "
+             "more pitched (whistling air), then glass tones take over (one pure tone per note). 100: only glass.");
+    addKnob (ids::organ, "ORGAN",
+             "ORGAN - gives the glass tones overtones like organ stops (octave, fifth, two octaves, third): 0 = pure glass, "
+             "100 = a full, warm organ. Works on the glass part of TONE.");
+    addKnob (ids::halo, "HALO",
+             "HALO - every sounding note also sends its octave and double octave up into the hall: a shimmering halo "
+             "above the sound, only in the reverb. Needs some SPACE.");
     addKnob (ids::space, "SPACE",
-             "SPACE - how far away the OUTER part of the bowl sounds. The middle (low notes) stays close and dry; the further "
-             "out (higher), the more it melts into a soft, long hall.");
-    addKnob (ids::out, "OUTPUT", "OUTPUT - final level in dB.");
+             "SPACE - a soft, long hall. Everything gets a little, the OUTER part of the bowl (high notes) far more: the "
+             "middle stays close and deep, the outside melts into the distance. Also makes the hall longer.");
+    addKnob (ids::out, "OUTPUT", "OUTPUT - final level in dB. (A gentle compressor keeps big splashes in check.)");
     for (auto& k : knobs)
-        if (k->id == ids::tone || k->id == ids::bright || k->id == ids::space || k->id == ids::out)
+        if (k->id == ids::tone || k->id == ids::organ || k->id == ids::halo || k->id == ids::space || k->id == ids::out)
             k->slider->getProperties().set ("col", (juce::int64) kViolet.getARGB());
 
-    const auto& names = shapeNames();
-    for (int i = 0; i < 4; ++i)
+    auto makeButton = [this] (const juce::String& text, const juce::String& paramId, std::function<void()> click)
     {
-        auto b = std::make_unique<pvst::HostTextButton> (names[i].toUpperCase());
-        b->setHostParam (proc.apvts.getParameter (ids::shape));
+        auto b = std::make_unique<pvst::HostTextButton> (text);
+        b->setHostParam (proc.apvts.getParameter (paramId));
         b->setLookAndFeel (&look);
         b->setClickingTogglesState (false);
-        b->onClick = [this, i]
-        {
-            if (auto* prm = proc.apvts.getParameter (ripple::ids::shape))
-            {
-                prm->beginChangeGesture();
-                prm->setValueNotifyingHost (prm->convertTo0to1 ((float) i));
-                prm->endChangeGesture();
-            }
-        };
+        b->onClick = std::move (click);
         b->addMouseListener (this, false);
         addAndMakeVisible (*b);
-        shapeButtons[(size_t) i] = std::move (b);
-    }
+        return b;
+    };
+    auto setChoice = [this] (const char* id, float v)
+    {
+        if (auto* prm = proc.apvts.getParameter (id))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+            prm->endChangeGesture();
+        }
+    };
+    for (int i = 0; i < 4; ++i)
+        shapeButtons[(size_t) i] = makeButton (shapeNames()[i].toUpperCase(), ids::shape, [setChoice, i] { setChoice (ids::shape, (float) i); });
+    for (int i = 0; i < 3; ++i)
+        notesButtons[(size_t) i] = makeButton (notesNames()[i].toUpperCase(), ids::notes, [setChoice, i] { setChoice (ids::notes, (float) i); });
+    freezeButton = makeButton ("FREEZE", ids::freeze, [this, setChoice] { setChoice (ids::freeze, proc.value (ids::freeze) > 0.5f ? 0.0f : 1.0f); });
 
     addAndMakeVisible (presetBox);
     presetBox.setLookAndFeel (&look);
@@ -444,8 +490,9 @@ RippleEditor::~RippleEditor()
 {
     for (auto& k : knobs)
         k->slider->setLookAndFeel (nullptr);
-    for (auto& b : shapeButtons)
-        b->setLookAndFeel (nullptr);
+    for (auto& b : shapeButtons) b->setLookAndFeel (nullptr);
+    for (auto& b : notesButtons) b->setLookAndFeel (nullptr);
+    freezeButton->setLookAndFeel (nullptr);
     presetBox.setLookAndFeel (nullptr);
 }
 
@@ -459,7 +506,7 @@ void RippleEditor::addKnob (const juce::String& id, const juce::String& title, c
     hs->setHostParam (proc.apvts.getParameter (id));
     k->slider = std::move (hs);
     k->slider->setLookAndFeel (&look);
-    k->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 90, 18);
+    k->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 100, 18);
     k->slider->setMouseDragSensitivity (220);
     addAndMakeVisible (*k->slider);
     k->slider->addMouseListener (this, true);
@@ -482,6 +529,13 @@ void RippleEditor::addKnob (const juce::String& id, const juce::String& title, c
             const double t = Engine::t60Of ((float) (v / 100.0));
             return juce::String (t, t < 1.0 ? 2 : 1) + " s ring";
         }
+        if (kid == ids::rain)
+        {
+            const double r = 14.0 * (v / 100.0) * (v / 100.0);
+            return r < 0.01 ? juce::String ("off") : juce::String (r, r < 1.0 ? 2 : 1) + " drops/s";
+        }
+        if (kid == ids::swirl)
+            return std::abs (v) < 0.05 ? juce::String ("still") : juce::String (v / 100.0 * 15.0, 1) + " turns/min";
         return juce::String (juce::roundToInt (v)) + " %";
     };
     k->slider->valueFromTextFunction = [] (const juce::String& t) { return t.retainCharacters ("-0123456789.").getDoubleValue(); };
@@ -493,7 +547,6 @@ void RippleEditor::paint (juce::Graphics& g)
 {
     g.setGradientFill (juce::ColourGradient (kDeep, 0.0f, 0.0f, juce::Colour (0xff04050b), 0.0f, (float) kH, false));
     g.fillAll();
-    // Title with a soft glow.
     g.setFont (th::sans (38.0f, true).withExtraKerningFactor (0.22f));
     for (int i = 3; i >= 1; --i)
     {
@@ -513,10 +566,11 @@ void RippleEditor::paint (juce::Graphics& g)
 
     g.setColour (th::dim());
     g.setFont (th::sans (11.5f).withExtraKerningFactor (0.22f));
-    g.drawText ("THE WATER", kPanelX, 76, 300, 16, juce::Justification::centredLeft);
-    g.drawText ("THE BOWL", kPanelX, 236, 300, 16, juce::Justification::centredLeft);
-    g.drawText ("THE PEBBLES", kPanelX, 314, 300, 16, juce::Justification::centredLeft);
-    g.drawText ("THE SOUND", kPanelX, 474, 300, 16, juce::Justification::centredLeft);
+    g.drawText ("THE WATER", kPanelX, 72, 300, 16, juce::Justification::centredLeft);
+    g.drawText ("THE BOWL", kPanelX, 218, 300, 16, juce::Justification::centredLeft);
+    g.drawText ("THE NOTES", kPanelX, 278, 300, 16, juce::Justification::centredLeft);
+    g.drawText ("THE PEBBLES", kPanelX, 338, 300, 16, juce::Justification::centredLeft);
+    g.drawText ("THE SOUND", kPanelX, 488, 300, 16, juce::Justification::centredLeft);
     for (auto& k : knobs)
     {
         const auto b = k->slider->getBounds();
@@ -525,14 +579,17 @@ void RippleEditor::paint (juce::Graphics& g)
         g.drawText (k->title, b.getX(), b.getY() - 18, b.getWidth(), 16, juce::Justification::centred);
     }
 
-    // Output meter (thin, under the knobs).
+    // Output meter (next to the OUTPUT knob).
     const float lvl = proc.getEngine().outLevel.load();
     const float db = juce::Decibels::gainToDecibels (lvl, -60.0f);
-    auto meter = juce::Rectangle<float> ((float) kPanelX, 702.0f, (float) (kW - 20 - kPanelX), 4.0f);
+    auto meter = juce::Rectangle<float> ((float) kPanelX + 130.0f, 712.0f, (float) (kW - 30 - kPanelX - 130), 5.0f);
     g.setColour (juce::Colour (0xff1a2040));
-    g.fillRoundedRectangle (meter, 2.0f);
+    g.fillRoundedRectangle (meter, 2.5f);
     g.setColour (db > -3.0f ? juce::Colour (0xffffb38a) : kCyan);
-    g.fillRoundedRectangle (meter.withWidth (meter.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f)), 2.0f);
+    g.fillRoundedRectangle (meter.withWidth (meter.getWidth() * juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f)), 2.5f);
+    g.setColour (th::dim());
+    g.setFont (th::sans (11.0f));
+    g.drawText ("LEVEL", (int) meter.getX(), 692, 100, 14, juce::Justification::centredLeft);
 
     auto help = juce::Rectangle<int> (16, kH - 66, kW - 32, 48);
     g.setColour (kAccent.withAlpha (0.25f));
@@ -544,17 +601,20 @@ void RippleEditor::paint (juce::Graphics& g)
 
 void RippleEditor::resized()
 {
-    presetBox.setBounds (kW - 380, 18, 360, 28);
+    presetBox.setBounds (kW - 400, 18, 380, 28);
     bowl.setBounds (10, 66, kPanelX - 24, kH - 66 - 72); // stops above the help line
-    // Rows: WATER (thick, speed, walls) / BOWL buttons / PEBBLES (size, stir) / SOUND (tone, bright, space) + OUTPUT.
-    const int colW = 120, knobH = 108;
-    auto place = [&] (size_t i, int col, int y) { knobs[i]->slider->setBounds (kPanelX + col * colW, y, colW - 8, knobH); };
-    place (0, 0, 114); place (1, 1, 114); place (2, 2, 114);
-    place (3, 0, 352); place (4, 1, 352);
-    place (5, 0, 512); place (6, 1, 512); place (7, 2, 512);
-    knobs[8]->slider->setBounds (kPanelX + 2 * colW, 352, colW - 8, knobH);
+    // 4 columns. Rows: WATER (thick, speed, walls, swirl) / BOWL buttons + FREEZE / NOTES buttons /
+    // PEBBLES (pebble, stir, rain, bright) / SOUND (tone, organ, halo, space) / OUTPUT.
+    const int colW = 118, knobH = 104;
+    const int rowY[3] = { 108, 374, 524 };
+    for (size_t i = 0; i < 12 && i < knobs.size(); ++i)
+        knobs[i]->slider->setBounds (kPanelX + (int) (i % 4) * colW, rowY[i / 4], colW - 8, knobH);
+    knobs[12]->slider->setBounds (kPanelX, 672, colW - 8, 92);
     for (int i = 0; i < 4; ++i)
-        shapeButtons[(size_t) i]->setBounds (kPanelX + i * 89, 258, 84, 30);
+        shapeButtons[(size_t) i]->setBounds (kPanelX + i * 94, 238, 89, 30);
+    freezeButton->setBounds (kPanelX + 4 * 94, 238, 94, 30);
+    for (int i = 0; i < 3; ++i)
+        notesButtons[(size_t) i]->setBounds (kPanelX + i * 158, 298, 152, 30);
 }
 
 void RippleEditor::timerCallback()
@@ -563,7 +623,11 @@ void RippleEditor::timerCallback()
     const int shape = juce::roundToInt (proc.value (ripple::ids::shape));
     for (int i = 0; i < 4; ++i)
         shapeButtons[(size_t) i]->setToggleState (i == shape, juce::dontSendNotification);
-    repaint (kPanelX, 696, kW - kPanelX, 14);
+    const int notes = juce::roundToInt (proc.value (ripple::ids::notes));
+    for (int i = 0; i < 3; ++i)
+        notesButtons[(size_t) i]->setToggleState (i == notes, juce::dontSendNotification);
+    freezeButton->setToggleState (proc.value (ripple::ids::freeze) > 0.5f, juce::dontSendNotification);
+    repaint (kPanelX + 120, 688, kW - kPanelX - 120, 34);
 }
 
 void RippleEditor::setHelp (const juce::String& t)
@@ -583,6 +647,15 @@ void RippleEditor::mouseMove (const juce::MouseEvent& e)
             wanted = "BOWL SHAPE - the outline the rings bounce off. Round: rings come back together (focus). Square: straight, "
                      "hard echoes. Flower: five petals scatter the rings. Pond: an irregular shore, a wilder pattern. Changing it "
                      "morphs the bowl while it rings.";
+    for (auto& b : notesButtons)
+        if (e.eventComponent == b.get())
+            wanted = "NOTES - which notes the water may sing. ALL NOTES: the whole spectrum (every note the rings touch). HELD NOTES: "
+                     "only the notes of the chord you play (or click), in every octave - the rings make the chord bloom instead of "
+                     "smearing into clusters; it remembers the last chord until you play a new one. HELD + FIFTHS: also the fifth above "
+                     "each held note (open, organ-like).";
+    if (e.eventComponent == freezeButton.get())
+        wanted = "FREEZE - time stands still: the water stops moving and keeps sounding exactly as it is (infinite sustain, nothing "
+                 "fades). Pebbles dropped into frozen water become still, bright tones. Turn it off and the frozen waves are released.";
     for (auto& k : knobs)
         if (e.eventComponent == k->slider.get() || k->slider->isParentOf (e.eventComponent))
             wanted = k->help;

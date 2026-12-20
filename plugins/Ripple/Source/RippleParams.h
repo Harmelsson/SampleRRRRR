@@ -5,7 +5,7 @@
 
 namespace ripple
 {
-inline constexpr const char* kVersion = "0.1.0";
+inline constexpr const char* kVersion = "0.2.0";
 
 namespace ids
 {
@@ -19,18 +19,32 @@ namespace ids
     inline constexpr const char* bright = "bright"; // %   -100 dark .. 0 soft (pink) .. +100 bright (white)
     inline constexpr const char* space = "space";   // %   how far away / reverberant the OUTER (high) part of the bowl sounds
     inline constexpr const char* out = "out";       // dB
+    // v0.2 (appended: older parameters keep their index)
+    inline constexpr const char* rain = "rain";     // %   pebbles fall by themselves on the held notes (0 = never)
+    inline constexpr const char* swirl = "swirl";   // %   -100..100: the spiral turns under the water (sounds glide + circle)
+    inline constexpr const char* freeze = "freeze"; // bool time stands still: the water holds its sound
+    inline constexpr const char* organ = "organ";   // %   glass tones get organ harmonics (2..5)
+    inline constexpr const char* halo = "halo";     // %   octave-up shimmer, only in the hall
+    inline constexpr const char* notes = "notes";   // choice: All notes, Held notes, Held + fifths
 }
 
 namespace defaults
 {
-    inline constexpr float thick = 30.0f, speed = 45.0f, walls = 70.0f, size = 40.0f, stir = 40.0f, tone = 20.0f,
-                           bright = 0.0f, space = 40.0f, out = 0.0f;
-    inline constexpr int shape = 0;
+    // v0.2 defaults: the "mystical organ" the user liked (TONE up) + a lush hall.
+    inline constexpr float thick = 30.0f, speed = 45.0f, walls = 70.0f, size = 40.0f, stir = 50.0f, tone = 55.0f,
+                           bright = 0.0f, space = 55.0f, out = 0.0f, rain = 0.0f, swirl = 0.0f, organ = 35.0f, halo = 25.0f;
+    inline constexpr int shape = 0, notes = 1;
 }
 
 inline const juce::StringArray& shapeNames()
 {
     static const juce::StringArray n { "Round", "Square", "Flower", "Pond" };
+    return n;
+}
+
+inline const juce::StringArray& notesNames()
+{
+    static const juce::StringArray n { "All notes", "Held notes", "Held + fifths" };
     return n;
 }
 
