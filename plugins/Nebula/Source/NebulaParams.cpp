@@ -34,6 +34,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         l.add (std::make_unique<F> (pid (ids::well (w, "force")), "Well" + n + " Force", R (-100.0f, 100.0f, 0.1f), 0.0f, pct));
         l.add (std::make_unique<F> (pid (ids::well (w, "size")), "Well" + n + " Size", R (0.0f, 100.0f, 0.1f), 35.0f, pct));
     }
+    // v0.2 - appended, so the v0.1 parameters keep their index (FL automation clips address them by index).
+    l.add (std::make_unique<F> (pid (ids::start), "Start", R (0.0f, 100.0f, 0.01f), 0.0f, pct));
+    l.add (std::make_unique<F> (pid (ids::end), "End", R (0.0f, 100.0f, 0.01f), 100.0f, pct));
+    l.add (std::make_unique<F> (pid (ids::drift), "Drift", R (0.0f, 100.0f, 0.1f), 0.0f, pct));
     return l;
 }
 } // namespace nebula

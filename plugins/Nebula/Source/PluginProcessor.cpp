@@ -60,6 +60,9 @@ Params NebulaProcessor::readParams() const
     p.paintDepth = value (ids::paint) / 100.0f;
     p.release = value (ids::release);
     p.loop = value (ids::loop) > 0.5f;
+    p.start = value (ids::start) / 100.0f;
+    p.end = value (ids::end) / 100.0f;
+    p.drift = value (ids::drift) / 100.0f;
     for (int w = 0; w < kWells; ++w)
     {
         auto& wl = p.wells[(size_t) w];
@@ -94,6 +97,7 @@ void NebulaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
 
     installPendingAnalysis();
     engine.setParams (readParams());
+    engine.setScrub (scrubPos.load());
     if (const int cmd = previewCmd.exchange (0); cmd == 1) engine.noteOn (60, 0.8f);
     else if (cmd == 2) engine.noteOff (60);
 
@@ -255,6 +259,7 @@ NebulaProcessor::Genome NebulaProcessor::capture() const
     }
     g.cloud = value (ids::cloud);
     g.speed = value (ids::speed);
+    g.drift = value (ids::drift);
     for (auto& t : canvas.tone) g.tone.push_back (t.load());
     for (auto& s : canvas.stretch) g.stretch.push_back (s.load());
     for (auto& c : canvas.curve) g.curve.push_back (c.load());
@@ -272,6 +277,7 @@ void NebulaProcessor::applyGenome (const Genome& g)
     }
     setValue (ids::cloud, g.cloud);
     setValue (ids::speed, g.speed);
+    setValue (ids::drift, g.drift);
     for (size_t i = 0; i < canvas.tone.size() && i < g.tone.size(); ++i) canvas.tone[i].store (g.tone[i]);
     for (size_t i = 0; i < canvas.stretch.size() && i < g.stretch.size(); ++i) canvas.stretch[i].store (g.stretch[i]);
     for (size_t i = 0; i < canvas.curve.size() && i < g.curve.size(); ++i) canvas.curve[i].store (g.curve[i]);
@@ -284,7 +290,16 @@ NebulaProcessor::Genome NebulaProcessor::mutate (const Genome& parentGenome, flo
     auto gauss = [&rng] { return (float) (std::sqrt (-2.0 * std::log (std::max (1.0e-9, rng.nextDouble()))) * std::cos (6.283185307 * rng.nextDouble())); };
     auto chance = [&rng] (float p) { return rng.nextFloat() < p; };
 
-    // Wells: active ones drift, change strength, sometimes vanish; empty slots sometimes sprout a new well.
+    // Wells: active ones wander, change strength, sometimes vanish; empty slots sometimes sprout a new well.
+    // Every well stays well inside the spiral (v0.1 could put them at the very edge, outside what sounds).
+    auto keepInside = [] (float* wl) {
+        const float r = std::hypot (wl[0], wl[1]);
+        const float lo = spiral::kInner + 0.03f, hi = spiral::kOuter - 0.05f;
+        if (r < 1.0e-4f) { wl[0] = 0.0f; wl[1] = lo; return; }
+        const float rc = std::clamp (r, lo, hi);
+        wl[0] *= rc / r;
+        wl[1] *= rc / r;
+    };
     for (int i = 0; i < kWells; ++i)
     {
         float* wl = &g.wells[(size_t) (i * 4)];
@@ -292,8 +307,7 @@ NebulaProcessor::Genome NebulaProcessor::mutate (const Genome& parentGenome, flo
         {
             wl[0] += gauss() * 0.22f * w;
             wl[1] += gauss() * 0.22f * w;
-            const float r = std::hypot (wl[0], wl[1]);
-            if (r > 0.82f) { wl[0] *= 0.82f / r; wl[1] *= 0.82f / r; }
+            keepInside (wl);
             wl[2] = std::clamp (wl[2] + gauss() * 45.0f * w, -100.0f, 100.0f);
             wl[3] = std::clamp (wl[3] + gauss() * 25.0f * w, 5.0f, 100.0f);
             if (chance (0.12f * w)) wl[2] = 0.0f;
@@ -305,8 +319,10 @@ NebulaProcessor::Genome NebulaProcessor::mutate (const Genome& parentGenome, flo
             wl[1] = spiral::yOf (s) + gauss() * 0.04f;
             wl[2] = (chance (0.6f) ? 1.0f : -1.0f) * (30.0f + 60.0f * rng.nextFloat());
             wl[3] = 15.0f + 50.0f * rng.nextFloat();
+            keepInside (wl);
         }
     }
+    if (chance (0.3f * w)) g.drift = std::clamp (g.drift + (rng.nextFloat() - 0.4f) * 60.0f * w, 0.0f, 100.0f);
     g.cloud = std::clamp (g.cloud + gauss() * 30.0f * w, 0.0f, 100.0f);
     if (chance (0.15f * w)) g.cloud = rng.nextFloat() * 100.0f;
     g.speed = std::clamp (g.speed * std::exp2 (gauss() * 0.6f * w), 0.05f, 4.0f);
@@ -363,7 +379,7 @@ NebulaProcessor::Genome NebulaProcessor::mutate (const Genome& parentGenome, flo
 
 void NebulaProcessor::grow()
 {
-    // Breed from what you hear now; it becomes the parent you can go back to.
+    // Breed from what you hear now; it becomes the ORIGIN you can go back to.
     parent = capture();
     children.clear();
     const float w = value (ids::wild) / 100.0f;
@@ -371,16 +387,25 @@ void NebulaProcessor::grow()
     adopted = -1;
 }
 
+void NebulaProcessor::rememberCurrentSlot()
+{
+    // whatever you changed while on a slot stays with that slot
+    if (adopted >= 0 && adopted < (int) children.size()) children[(size_t) adopted] = capture();
+    else if (parent) parent = capture();
+}
+
 void NebulaProcessor::adopt (int i)
 {
-    if (i < 0 || i >= (int) children.size()) return;
+    if (i < 0 || i >= (int) children.size() || i == adopted) return; // the slot you're on: nothing changes
+    rememberCurrentSlot();
     applyGenome (children[(size_t) i]);
     adopted = i;
 }
 
 void NebulaProcessor::backToParent()
 {
-    if (! parent) return;
+    if (! parent || adopted < 0) return;
+    rememberCurrentSlot();
     applyGenome (*parent);
     adopted = -1;
 }
@@ -398,14 +423,19 @@ void NebulaProcessor::setCurveShape (int index)
 {
     juce::Random r;
     const float a = r.nextFloat() * 6.28f, b = r.nextFloat() * 6.28f;
+    // The shape spans the played region (START..END), so "slow -> fast" means from START to END.
+    float lo = value (ids::start) / 100.0f, hi = value (ids::end) / 100.0f;
+    if (hi < lo) std::swap (lo, hi);
+    const float span = std::max (1.0e-3f, hi - lo);
+    auto fit = [lo, span] (auto fn) { return [lo, span, fn] (float t) { return fn (std::clamp ((t - lo) / span, 0.0f, 1.0f)); }; };
     switch (index)
     {
-        case 1: canvas.setCurve ([] (float t) { return -2.0f + 3.0f * t; }); break;
-        case 2: canvas.setCurve ([] (float t) { return 1.0f - 3.0f * t; }); break;
-        case 3: canvas.setCurve ([] (float t) { return -1.5f + 2.5f * std::sin (3.14159f * t); }); break;
-        case 4: canvas.setCurve ([] (float t) { return std::sin (6.28318f * 3.0f * t); }); break;
-        case 5: canvas.setCurve ([] (float t) { return ((int) (t * 12.0f) % 2 == 0) ? -1.5f : 0.8f; }); break;
-        case 6: canvas.setCurve ([a, b] (float t) { return 1.1f * std::sin (6.28f * 1.3f * t + a) + 0.6f * std::sin (6.28f * 3.7f * t + b); }); break;
+        case 1: canvas.setCurve (fit ([] (float t) { return -2.0f + 3.0f * t; })); break;
+        case 2: canvas.setCurve (fit ([] (float t) { return 1.0f - 3.0f * t; })); break;
+        case 3: canvas.setCurve (fit ([] (float t) { return -1.5f + 2.5f * std::sin (3.14159f * t); })); break;
+        case 4: canvas.setCurve (fit ([] (float t) { return std::sin (6.28318f * 3.0f * t); })); break;
+        case 5: canvas.setCurve (fit ([] (float t) { return ((int) (t * 12.0f) % 2 == 0) ? -1.5f : 0.8f; })); break;
+        case 6: canvas.setCurve (fit ([a, b] (float t) { return 1.1f * std::sin (6.28f * 1.3f * t + a) + 0.6f * std::sin (6.28f * 3.7f * t + b); })); break;
         default: canvas.setCurve ([] (float) { return 0.0f; }); break;
     }
 }

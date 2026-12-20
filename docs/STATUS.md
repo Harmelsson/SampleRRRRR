@@ -1,29 +1,31 @@
 # Status
 
-_Last updated: 2026-12-20 (Ripple v0.2.0 clean + mystical; NEW: Nebula v0.1.0 spiral sampler)_
+_Last updated: 2026-12-20 (Nebula v0.2.0 after the first test; Ripple v0.2.0 clean + mystical)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
 SampleRRRRR written 2026-12-09; Strand and Sane have one; Beef's manual is still `plugins/Beef/README.md` (rename later).
 
-## Nebula v0.1.0 (NEW: spiral sound-mangling sampler, instrument) — waiting for the user's ears + eyes
-`plugins/Nebula/` (instrument, `Prtl` / `Nbla`). **Manual: `plugins/Nebula/MANUAL.md`.** User 2026-12-20 (voice call): Paulstretch's
-stretching but intuitive, Harmor's happy accidents, Synplant's breeding, sound on a pitch spiral that the picture drives,
-pull / push points like Vortex but refined, few settings; plus a TIME CONTROLLER (global speed + a speed curve over the sample).
-Phase vocoder per note reading a pre-analysed sample (identity phase locking, transient phase reset; speed 1 = the sample to
--92 dB, 43 ms latency reported). Spiral = one turn per octave, note = angle. Paint STRETCH (per-bin lag: trail / freeze /
-catch up) / BRIGHT (+10 dB + octave sparkle) / ERASE; 4 gravity wells (pull = snap to the note on the ray, several = snap to
-the nearest = chord; push = gap); time ring = speed curve (0.25x..4x, 7 shapes on right-click); CLOUD = clear -> Paulstretch
-cloud; GROW = 4 children in the field's corners, click = glide there, BACK. 25 automatable params. 60 headless checks;
-8 notes ~12 % CPU. Demos + screenshot: project files `nebula/`.
-### What to listen / look for (Nebula v0.1.0)
-1. Drop a sample (or use the built-in sound), PLAY: does it glow on the spiral where the notes are? Readable / pretty enough?
-2. Time ring: right-click > "Slow -> fast" (0.25x -> 2x), then draw your own. SPEED 0 = frozen. Pitch must not change.
-3. CLOUD 100 + SPEED 0.1-0.2 on a vocal / pad: the endless-stretch texture? CLOUD 0 at slow speed on drums: punchy?
-4. PULL tool: drop wells on C, E, G (big size): does everything get pulled into the chord? PUSH on a held note: torn away?
-5. Paint STRETCH on the bass while drums play on; wipe it (right-drag): the band rushes back. BRIGHT / ERASE on held notes.
-6. GROW, click through the 4 seeds while holding a note: glides? Good surprises? WILD up for more.
-7. Everything live on held notes, no clicks? Right-click a knob / well = FL automation menu.
+## Nebula v0.2.0 (spiral sampler: rebuilt after the user's first test) — waiting for the user's ears + eyes
+`plugins/Nebula/` (instrument, `Prtl` / `Nbla`). **Manual: `plugins/Nebula/MANUAL.md`.** User on v0.1 (2026-12-20): good
+direction, funky sounds, likes the look; loves STRETCH paint and BRIGHT's shimmer; but CLOUD = "cheap reverb", push/pull
+"too artificial, artifacts", GROW seeds not stable, wells outside the circle, no sample start/length, unclear what does
+what, CPU heavy (2 instances ~15 % in FL). Then: "a blast of work, any direction". v0.2:
+- **CLOUD rebuilt** = real Paulstretch layer (16384-pt windows, fresh random phases), cross-faded with the clear sound.
+- **Wells**: only tonal peaks bend (noise stays), bends glide ~0.25 s; PUSH = smooth lens + dimmed note (a hole); PULL blooms.
+- **START / END** handles on the time ring (loop inside them); **scrub** = grab a playhead (or Shift+drag the ring).
+- **DRIFT** knob: wells sway around their home. **GROW** seeds A-D + ORIGIN are stable, remember your edits.
+- **Shows what it does**: streaks where wells bend pitches, dark holes for push, glow tinted gold/violet by paint.
+- **CPU**: own SSE inverse FFT, stereo in one FFT, per-hop tables: a plain note ~0.5 % (v0.1 ~1.5 %); field ~4-5 ms/frame,
+  12 fps when idle. STRETCH paint and BRIGHT untouched (sound the same).
+3 new params appended (start, end, drift); 83 headless checks. Demos + screenshot: project files `nebula/v0.2/`.
+### What to listen / look for (Nebula v0.2.0)
+1. CLOUD 100 + SPEED 0.1-0.3 (or 0) on a vocal / pad: smooth endless shimmer now, no "cheap reverb"? CLOUD 30-60: both.
+2. PULL wells (C, E, G, big): cleaner than v0.1? Breath / drums should stay unbent. PUSH on a held chord: a hole, no tearing?
+3. DRIFT 50-100 with a pull well: slow organic wobble? Watch the well sway.
+4. START / END on the ring: cut a long sample, loop one bar. Grab a white playhead dot and scrub.
+5. GROW, A -> change something -> C -> back to A: your change still there? ORIGIN works like a 5th slot?
+6. CPU in FL: two instances with a few notes, compared with v0.1's ~15 %.
 
 ## Ripple v0.2.0 (water-bowl synth: clean + mystical, 2026-12-20) — waiting for the user's ears
 `plugins/Ripple/` (instrument, `Prtl` / `Rppl`). **Manual: `plugins/Ripple/MANUAL.md`.** A bowl of water holding the

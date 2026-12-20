@@ -2,16 +2,23 @@
 // Nebula — the analysed sample. Loading a file turns it into a short-time spectrum (STFT) once, on a background
 // thread; playback then only READS these frames (at any speed, any position, any pitch) and resynthesises.
 //
-// Layout: FFT size kN = 4096, hop kH = 1024 (4x overlap, Hann window). Frame j is centred on sample j * kH.
-// Per frame, channel and bin we keep
+// Two analyses of the same audio:
+//
+// CLEAR layer (the phase vocoder): FFT size kN = 4096, hop kH = 1024 (4x overlap, Hann). Frame j is centred on
+// sample j * kH. Per frame, channel and bin:
 //   mag   - magnitude (float)
-//   phase - phase, quantised to int16 (2*pi / 65536 steps: inaudible)
+//   phase - phase as uint16, 65536 = one full turn (so differences wrap for free; 2*pi/65536 steps are inaudible)
 // A bin's TRUE frequency (the classic phase-vocoder estimate) comes from the phase advance between a frame and the
 // one before it; the engine computes it on the fly from these quantised phases (trueBinOffset), so the small
 // quantisation errors telescope instead of drifting: resynthesising at speed 1 / pitch 1 reproduces the sample
-// exactly (the engine's identity test, -80 dB).
-// Memory: 6 bytes per bin: 2049 bins * 2812 frames (60 s at 48 kHz) * 2 channels * 6 B = 69 MB. Hence the cap
-// (kMaxSeconds); a typical 10 s stereo sample takes ~12 MB.
+// (the engine's identity test, about -85 dB).
+//
+// CLOUD layer (Paulstretch-like, v0.2): FFT size kN2 = 16384 (~0.34 s), hop kH2 = 4096, magnitudes only (the cloud
+// gets fresh random phases every frame), stored as a 16-bit log code (cmag; 1/1024 octave steps). The long window is
+// what makes a Paulstretch cloud smooth and lush instead of a grainy "cheap reverb": every partial is a narrow line.
+//
+// Memory per 60 s of 48 kHz stereo: clear 2049 * 2815 * 2 * 6 B = 69 MB, cloud 8193 * 708 * 2 * 2 B = 23 MB.
+// Hence the cap (kMaxSeconds); a typical 10 s stereo sample takes ~16 MB.
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
 #include <array>
@@ -29,8 +36,12 @@ inline constexpr int kOrder = 12;
 inline constexpr int kN = 1 << kOrder;  // 4096
 inline constexpr int kH = kN / 4;       // 1024
 inline constexpr int kBins = kN / 2 + 1; // 2049
+inline constexpr int kOrder2 = 14;
+inline constexpr int kN2 = 1 << kOrder2;  // 16384: the cloud layer's window
+inline constexpr int kH2 = kN2 / 4;       // 4096 = 4 * kH
+inline constexpr int kBins2 = kN2 / 2 + 1; // 8193
 inline constexpr double kMaxSeconds = 60.0;
-inline constexpr float kPhaseScale = 32767.0f / 3.14159265358979f;
+inline constexpr float kPhaseUnitsPerRad = 65536.0f / 6.28318530717959f;
 inline constexpr int kDisplayBins = 600;      // the spiral for display: 60 per octave (5 per semitone)
 inline constexpr int kEnvPoints = 512;        // the sample's loudness around the time ring
 
@@ -40,15 +51,31 @@ inline float princarg (float a)
     return a - twoPi * std::floor ((a + pi) / twoPi);
 }
 
-/// Periodic Hann window (sums to a constant at 4x overlap, so analysis + resynthesis is exact).
-inline const std::vector<float>& hann()
+/// Periodic Hann window of size n (sums to a constant at 4x overlap, so analysis + resynthesis is exact).
+inline std::vector<float> makeHann (int n)
 {
-    static const std::vector<float> w = [] {
-        std::vector<float> v ((size_t) kN);
-        for (int i = 0; i < kN; ++i) v[(size_t) i] = 0.5f - 0.5f * std::cos (6.28318530717959f * (float) i / (float) kN);
+    std::vector<float> v ((size_t) n);
+    for (int i = 0; i < n; ++i) v[(size_t) i] = 0.5f - 0.5f * (float) std::cos (6.283185307179586 * (double) i / (double) n);
+    return v;
+}
+inline const std::vector<float>& hann() { static const std::vector<float> w = makeHann (kN); return w; }
+inline const std::vector<float>& hann2() { static const std::vector<float> w = makeHann (kN2); return w; }
+
+/// Cloud magnitudes: 16-bit log code, 0 = silence, else m = 2^(code / 1024 - 24) (covers 2^-24 .. 2^40).
+inline uint16_t encodeLogMag (float m)
+{
+    if (! (m > 5.97e-8f)) return 0; // 2^-24
+    return (uint16_t) std::clamp ((int) std::lround ((std::log2 (m) + 24.0f) * 1024.0f), 1, 65535);
+}
+inline const float* logMagTable()
+{
+    static const std::vector<float> t = [] {
+        std::vector<float> v (65536);
+        v[0] = 0.0f;
+        for (int i = 1; i < 65536; ++i) v[(size_t) i] = (float) std::exp2 ((double) i / 1024.0 - 24.0);
         return v;
     }();
-    return w;
+    return t.data();
 }
 
 struct Analysis
@@ -56,7 +83,9 @@ struct Analysis
     double sampleRate = 48000.0;
     int channels = 1, frames = 0, lengthSamples = 0;
     std::vector<float> mag;
-    std::vector<int16_t> phase;
+    std::vector<uint16_t> phase;
+    int frames2 = 0;                            // cloud layer frames (centred on j * kH2)
+    std::vector<uint16_t> cmag;                 // cloud layer magnitudes (log code, see encodeLogMag)
     std::vector<uint8_t> onset;                 // 1 = a transient starts in this frame (phase reset point)
     std::array<float, kEnvPoints> envelope {};  // loudness 0..1 along the sample (time ring picture)
     std::array<float, kDisplayBins> average {}; // mean spectrum on the spiral, 0..1 (idle picture)
@@ -64,17 +93,18 @@ struct Analysis
     bool truncated = false, isDemo = false;
 
     size_t at (int ch, int frame) const { return ((size_t) ch * (size_t) frames + (size_t) frame) * (size_t) kBins; }
+    size_t at2 (int ch, int frame) const { return ((size_t) ch * (size_t) frames2 + (size_t) frame) * (size_t) kBins2; }
     double seconds() const { return (double) lengthSamples / sampleRate; }
 };
 
 /// True frequency of bin k, as an offset from the bin centre (in bins, about -2..2), from the phase advance between
 /// a frame (phaseF) and the one before it (phasePrev). The engine uses frame 1's for frame 0 (nothing before it).
-inline float trueBinOffset (const int16_t* phaseF, const int16_t* phasePrev, int k)
+/// All in 16-bit phase units: the expected advance of bin k over one hop is k/4 turn = (k & 3) * 16384 (wrapped);
+/// the int16 cast of the wrapped difference is the deviation in -pi..pi; * kN / (2 pi kH) = 4 / 65536 bins per unit.
+inline float trueBinOffset (const uint16_t* phaseF, const uint16_t* phasePrev, int k)
 {
-    constexpr float halfPi = 1.57079632679490f;
-    const float expected = (float) (k & 3) * halfPi; // 2*pi*k*kH/kN with kH = kN/4, wrapped
-    const float adv = ((float) phaseF[k] - (float) phasePrev[k]) / kPhaseScale;
-    return princarg (adv - expected) * (float) kN / (6.28318530717959f * (float) kH);
+    const auto dev = (int16_t) (uint16_t) (phaseF[k] - phasePrev[k] - (uint16_t) ((k & 3) << 14));
+    return (float) dev * (4.0f / 65536.0f);
 }
 
 /// Analyses audio (channels x length). Returns nullptr when `cancelled` says so. Runs on a background thread.
@@ -102,7 +132,7 @@ inline std::shared_ptr<Analysis> analyse (const juce::AudioBuffer<float>& audio,
             if ((f & 31) == 0)
             {
                 if (cancelled && cancelled()) return nullptr;
-                if (progress) progress (((float) ch + (float) f / (float) a->frames) / (float) a->channels);
+                if (progress) progress (0.6f * ((float) ch + (float) f / (float) a->frames) / (float) a->channels);
             }
             const int start = f * kH - kN / 2;
             for (int i = 0; i < kN; ++i)
@@ -119,7 +149,51 @@ inline std::shared_ptr<Analysis> analyse (const juce::AudioBuffer<float>& audio,
                 const float m = std::sqrt (re * re + im * im);
                 const float ph = m > 0.0f ? std::atan2 (im, re) : 0.0f;
                 a->mag[base + (size_t) k] = m;
-                a->phase[base + (size_t) k] = (int16_t) std::clamp (std::lround (ph * kPhaseScale), -32767l, 32767l);
+                a->phase[base + (size_t) k] = (uint16_t) (std::lround (ph * kPhaseUnitsPerRad) & 0xffff);
+            }
+        }
+    }
+
+    // Cloud layer: long windows, magnitudes only.
+    a->frames2 = a->lengthSamples / kH2 + 5;
+    a->cmag.assign ((size_t) a->channels * (size_t) a->frames2 * (size_t) kBins2, 0);
+    {
+        juce::dsp::FFT fft2 (kOrder2);
+        std::vector<float> b2 ((size_t) kN2 * 2);
+        const auto& w2 = hann2();
+        for (int ch = 0; ch < a->channels; ++ch)
+        {
+            const float* x = audio.getReadPointer (ch);
+            for (int f = 0; f < a->frames2; ++f)
+            {
+                if ((f & 7) == 0)
+                {
+                    if (cancelled && cancelled()) return nullptr;
+                    if (progress) progress (0.6f + 0.35f * ((float) ch + (float) f / (float) a->frames2) / (float) a->channels);
+                }
+                const int start = f * kH2 - kN2 / 2;
+                double inside = 0.0, wTotal = 0.0;
+                for (int i = 0; i < kN2; ++i)
+                {
+                    const int si = start + i;
+                    const bool in = si >= 0 && si < a->lengthSamples;
+                    b2[(size_t) i] = in ? x[si] * w2[(size_t) i] : 0.0f;
+                    wTotal += (double) w2[(size_t) i] * w2[(size_t) i];
+                    if (in) inside += (double) w2[(size_t) i] * w2[(size_t) i];
+                }
+                // A frame centred inside the sample but hanging over its start or end would be quieter by the
+                // silence it covers (up to -3 dB): make up for it, so the cloud starts (and loops) at full level.
+                const int centre = f * kH2;
+                const float edgeGain = (centre >= 0 && centre < a->lengthSamples && inside > 0.0)
+                                           ? (float) std::sqrt (wTotal / std::max (inside, 0.5 * wTotal)) : 1.0f;
+                std::fill (b2.begin() + kN2, b2.end(), 0.0f);
+                fft2.performRealOnlyForwardTransform (b2.data(), true);
+                const size_t base = a->at2 (ch, f);
+                for (int k = 0; k < kBins2; ++k)
+                {
+                    const float re = b2[(size_t) (2 * k)], im = b2[(size_t) (2 * k + 1)];
+                    a->cmag[base + (size_t) k] = encodeLogMag (edgeGain * std::sqrt (re * re + im * im));
+                }
             }
         }
     }
