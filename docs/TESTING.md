@@ -22,8 +22,8 @@ To see a build that's still running: the **Actions** tab at the top of the repo 
    `C:\Program Files\Common Files\VST3\` (Windows asks for admin permission — allow it).
    Replacing an older version: overwrite it.
 3. Start FL Studio. First time only: **Options → Manage plugins → Find installed plugins**.
-   Seed, Sane, Strand, Beef and Vortex appear under the manufacturer **Partial**, SampleRRRRR under **Harmelsson**.
-4. Add it: Channel rack → **+** → search "Seed" (or "Sane", the drum plugin, or "Strand", the overtone sampler). SampleRRRRR, Beef (the sample beefer) and Vortex (the circular frequency field) are effects:
+   Seed, Sane, Strand, Beef, Vortex and Ripple appear under the manufacturer **Partial**, SampleRRRRR under **Harmelsson**.
+4. Add it: Channel rack → **+** → search "Seed" (or "Sane", the drum plugin, "Strand", the overtone sampler, or "Ripple", the water-bowl synth). SampleRRRRR, Beef (the sample beefer) and Vortex (the circular frequency field) are effects:
    add them to a mixer insert.
 
 Check the tiny grey text in the bottom-right of the plugin window: `v0.1.0 · build N · abc1234`.
