@@ -4,6 +4,7 @@
 // PluginEditor.cpp.
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "RippleEngine.h"
+#include "CleanLimiter.h"
 #include "RippleParams.h"
 #include "dsp/SafetyStage.h"
 
@@ -49,7 +50,7 @@ public:
     // Built-in presets (all parameters glide to the preset's values).
     juce::StringArray factoryPresetNames() const;
     void loadFactoryPreset (int index);
-    juce::String currentPresetName() const { return apvts.state.getProperty ("presetName", "Still pond").toString(); }
+    juce::String currentPresetName() const { return apvts.state.getProperty ("presetName", "Mystic organ").toString(); }
 
 private:
     void handleMidi (const juce::MidiMessage&);
@@ -57,6 +58,7 @@ private:
 
     ripple::Engine engine;
     juce::SmoothedValue<float> outGain;
+    ripple::CleanLimiter limiter;
     pvst::SafetyStage safety;
     std::vector<float> monoScratch;
     juce::AbstractFifo uiFifo { 512 };

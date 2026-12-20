@@ -954,3 +954,29 @@ What failed / surprised (see LESSONS):
 - Tests reused voices between renders (a held note from the last render doubled the level): renders now start silent.
 - Numbers-only first: the snapshot showed no glow because the test killed the notes each 40 ms render.
 Demos (normalised to -3 dBFS peak, a synthetic 4 s song): project files `nebula/demos/`; screenshot `nebula/nebula-v0.1.0.png`.
+
+## 2026-12-20 — Ripple v0.2.0: clean, pleasant, mystical (+ RAIN / SWIRL / FREEZE / NOTES / ORGAN / HALO)
+**User feedback on v0.1 (FL, by ear, voice call):** likes the look and feel, but "very basic". Best sound: TONE turned up,
+"organ-like, very harmonic". Most other settings unpleasant: "artificial… lots of artifacts in the sound, and it's not
+being clean", "dry, no post-processing". Guessed the ripple calculation isn't detailed enough / sounding points too far
+apart. Later: "I just really liked the bass sound of it… it really felt like a magical organ… ambient, universal,
+mystical feeling… I found multiple settings that give this feeling, and that's a really nice direction." Then: free hand,
+"do a blast of work… really think it through".
+**Diagnosis (measured on the v0.1 demos):** FFT-bin noise (only ~4 bins per low octave: muddy, wobbly bass), a soft-knee
+waveshaper distorting chords, output so hot that every pebble hit the safety stage's zero-look-ahead limiter (crackle),
+little hall.
+**Done:** sound engine rewritten. NOISE = one RBJ band-pass per semitone (108, C1..B9) on white noise, TONE = Q 4..150
+(overlap-compensated). GLASS = one detuned L/R sine per semitone + ORGAN overtones (2..5, organ-stop weights); HALO sends
+octave + double octave to the hall only. Each semitone listens to 5 points along its arc (smoother); panned by bowl x.
+Hall on everything (outer part more), 30 ms pre-delay, 2.5..8.5 s. Gentle RMS compressor (no waveshaper), 30 Hz HP,
+1.5 ms look-ahead limiter (reported latency), kOut -26 dB. Loudness makeup for SPEED / PEBBLE / THICKNESS (was ~28 dB
+spread). Grid 128 -> 160. New controls: NOTES (All / Held / Held + fifths; chord remembered until a new chord after
+silence; ~90 ms crossfade), RAIN, SWIRL, FREEZE, ORGAN, HALO. 14 presets (default "Mystic organ"). Editor: 4 columns,
+FREEZE ice overlay, spiral turns with SWIRL, masked notes dimmed.
+**Failures / surprises:** the bigger grid made THICKNESS 70+ at SPEED ~45 blow up (NaN field, silence) — leapfrog +
+viscosity needs c^2 + 2 visc <= 0.5; step count now chosen for both; NaN guard clears the field; whole-knob-space test.
+First calibration: every preset hit the safety limiter (kOut 1.0 was ~25 dB hot). CPU at 49 % worst case: 2D Gaussian
+stamping with exp() per cell; made separable -> 19 %.
+**Checks:** 51/51 (13 new: stability scan, clean dense chord under the safety limiter, C2 at 65.4 Hz, NOTES mask -91 dB,
+RAIN, SWIRL, FREEZE steady 0.9 dB, ORGAN, HALO). 13 demos in project files `ripple/demos-v0.2/`.
+

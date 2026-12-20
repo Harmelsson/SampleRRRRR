@@ -9,7 +9,7 @@
 // C1 (32.7 Hz) sits at r = 0.07, C10 (16.7 kHz) at r = 0.93. Neighbours on the field are therefore the same
 // note one octave up / down (0.096 apart radially) and the neighbouring semitones along the arm.
 //
-// WATER: a damped 2D wave equation on a 128 x 128 grid (explicit leapfrog, 5-point Laplacian):
+// WATER: a damped 2D wave equation on a 160 x 160 grid (explicit leapfrog, 5-point Laplacian):
 //   u_next = keep * (u + (1 - sponge) (u - u_prev) + C^2 lap(u) + visc lap(u - u_prev))
 // - C = wave speed in cells per step (kept <= 0.5 by sub-stepping, so it is always stable; CFL limit is 0.707).
 // - keep = amplitude kept per step (THICKNESS: thin water rings for ~14 s, honey dies in ~0.25 s). It scales the
@@ -34,7 +34,8 @@
 
 namespace ripple
 {
-inline constexpr int kG = 128;      // grid cells per side
+inline constexpr int kG = 160;      // grid cells per side (v0.2: 128 -> 160, finer rings)
+inline constexpr float kCellScale = kG / 128.0f; // sizes / speeds were tuned in 128-grid cells
 inline constexpr int kS = kG + 2;   // row stride: one cell of permanent zeros all around
 inline constexpr float kPi = 3.14159265358979f;
 
@@ -197,22 +198,56 @@ public:
         un = oldPrev;
     }
 
+    /// FREEZE (v0.2): time stands still. The surface does not move; only the loudness map keeps following it (so a
+    /// pebble dropped into frozen water is heard as a still, bright spot = a held tone).
+    void freezeStep (const StepParams& p)
+    {
+        const float invW2 = 1.0f / std::max (1.0e-4f, p.omega * p.omega), ec = p.eCoef;
+        for (int j = 0; j < kG; ++j)
+        {
+            const size_t row = idx (0, j);
+            const float* U = u + row;
+            const float* P = up + row;
+            float* E = e.data() + row;
+            for (int i = 0; i < kG; ++i)
+            {
+                const float v = U[i] - P[i];
+                E[i] += (U[i] * U[i] + v * v * invW2 - E[i]) * ec;
+            }
+        }
+    }
+
     /// Adds a soft round splash (sigma in cells): a bump with a shallow moat around it whose volume cancels the
     /// bump's (Gaussian(sigma) - Gaussian(2 sigma) / 4). Zero net volume matters: in 2D a plain bump leaves a wake
     /// that never really ends (the net "water added" lingers in the middle and drains only at the rim), so the
     /// sound would hang on and the rim settings would barely matter (found in a test). Zero volume = a clean ring.
     void addGauss (float x, float y, float amp, float sigma)
     {
+        // Separable: exp(-(dx^2+dy^2) k) = exp(-dx^2 k) * exp(-dy^2 k), so 4 short rows of exp() instead of two exp()
+        // per cell (v0.2: with 16 stirred notes at full SPEED this was most of the CPU).
         const float gx = Geo::toGrid (x), gy = Geo::toGrid (y);
-        const int r = (int) std::ceil (6.0f * sigma);
+        const int r = std::min (kMaxR, (int) std::ceil (6.0f * sigma));
         const float inv = 1.0f / (2.0f * sigma * sigma), inv2 = inv * 0.25f;
-        for (int j = std::max (0, (int) gy - r); j <= std::min (kG - 1, (int) gy + r + 1); ++j)
-            for (int i = std::max (0, (int) gx - r); i <= std::min (kG - 1, (int) gx + r + 1); ++i)
-            {
-                const float dx = (float) i - gx, dy = (float) j - gy, d2 = dx * dx + dy * dy;
-                const size_t k = idx (i, j);
-                u[k] += amp * (std::exp (-d2 * inv) - 0.25f * std::exp (-d2 * inv2)) * wallMul[k];
-            }
+        const int i0 = std::max (0, (int) gx - r), i1 = std::min (kG - 1, (int) gx + r + 1);
+        const int j0 = std::max (0, (int) gy - r), j1 = std::min (kG - 1, (int) gy + r + 1);
+        if (i1 < i0 || j1 < j0) return;
+        std::array<float, 2 * kMaxR + 4> ax {}, bx {};
+        for (int i = i0; i <= i1; ++i)
+        {
+            const float dx = (float) i - gx;
+            ax[(size_t) (i - i0)] = std::exp (-dx * dx * inv);
+            bx[(size_t) (i - i0)] = std::exp (-dx * dx * inv2);
+        }
+        for (int j = j0; j <= j1; ++j)
+        {
+            const float dy = (float) j - gy;
+            const float ay = amp * std::exp (-dy * dy * inv), by = -0.25f * amp * std::exp (-dy * dy * inv2);
+            float* U = u + idx (i0, j);
+            const float* W = wallMul.data() + idx (i0, j);
+            const int n = i1 - i0 + 1;
+            for (int i = 0; i < n; ++i)
+                U[i] += (ay * ax[(size_t) i] + by * bx[(size_t) i]) * W[i];
+        }
     }
 
     /// A straight wave front (a short line across `dir`) that travels along `dir` (unit vector, field units).
@@ -285,6 +320,7 @@ public:
     double totalEnergy() const { double s = 0; for (auto v : e) s += v; return s; }
 
 private:
+    static constexpr int kMaxR = 72; // 6 sigma of the biggest pebble (SIZE 100: sigma 9.25 cells)
     std::vector<float> a, b, c3, e, dCur, dTgt, wallMul, spongeAmt;
     float* u = nullptr;
     float* up = nullptr;
