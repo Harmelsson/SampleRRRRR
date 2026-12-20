@@ -350,3 +350,17 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - **Synth test rigs: start every render from silence** (voices held in the previous render add up).
 - **A spatial "reach" shouldn't be a plain gaussian when the user expects capture**: force 100 % only snapped 60 % a few
   semitones away. Flat-topped exp(-(d/R)^4) + strength x1.5 matches the drawn glow.
+
+- **Paulstretch needs LONG windows.** v0.1's "cloud" = random phases on 4096-pt frames + magnitude smoothing = a
+  grainy "cheap reverb" (user). The real thing: a separate 16384-pt magnitude analysis, fresh random phases per frame,
+  Hann OLA at 4x; level scale 4/3 (power: mean(w^2) 0.375 x OLA 1.5). Pre-fill 4 frames at note-on or it fades in.
+- **Bend only tonal peaks**: shifting every phase-vocoder peak (incl. noise peaks) by a pitch map = chirpy garbage.
+  Weight by prominence over the +-8 bin mean (sine ~18 dB, noise 6-9 dB). A push = a smooth odd lens kept monotonic
+  (amount < 0.8 x width) + a dip, not a sign-flipping jump.
+- **juce::dsp::FFT's fallback (Windows without IPP) is slow**: ~54 us for a 4096 complex inverse. Own radix-2 SoA SSE FFT
+  with bit-reversed `put` = 15 us. Pack two real channels into one complex FFT (L + iR; zero DC/Nyquist imag first).
+  Vendoring PFFFT was blocked by the session's auto mode (third-party code): write small things yourself.
+- **JUCE software renderer costs** (per frame, 764 px field): `drawImageAt(..., fillAlphaChannelWithCurrentBrush=true)`
+  ~15 ms for 600 sprites (clipToImageAlpha!); 1500 `fillEllipse` ~3 ms; gradients per dot = slow. Batch many shapes into
+  one Path per colour bucket and fill once; flatten static layers into one opaque image.
+- **Glide region params only while voices sound**: a note-on right after moving START read the half-glided value.

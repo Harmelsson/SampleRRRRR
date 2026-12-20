@@ -954,3 +954,29 @@ What failed / surprised (see LESSONS):
 - Tests reused voices between renders (a held note from the last render doubled the level): renders now start silent.
 - Numbers-only first: the snapshot showed no glow because the test killed the notes each 40 ms render.
 Demos (normalised to -3 dBFS peak, a synthetic 4 s song): project files `nebula/demos/`; screenshot `nebula/nebula-v0.1.0.png`.
+
+## 2026-12-20 — Nebula v0.2.0 (after the user's first test)
+User feedback on v0.1 (voice call, via the coordinator): good direction, made funky cool sounds, likes look and feel, "not
+there yet". Liked: STRETCH paint ("really like how it modifies the sound"), BRIGHT ("a really nice shimmer, if I use it in
+the right amount"). Problems: randomize (GROW) puts wells outside the circle; GROW doesn't behave like stable A/B/C/D
+presets (going back to a seed moves things); not clear what each control does to the frequencies; no way to set sample
+length / how it maps onto the circle; CPU heavy (two instances ~15 % in FL); CLOUD "sounds like a cheap reverb"; push/pull
+"way too artificial ... a lot of artifacts in the sound, not clean". Then: "big changes in whatever direction ... a blast
+of work ... think it through".
+Done:
+- Engine rewritten (NebulaEngine.h): CLEAR layer (phase vocoder as before, STRETCH / BRIGHT kept identical in sound) +
+  new CLOUD layer (Paulstretch: 16384-pt magnitudes, random phases, pre-filled at note-on, level-matched to 0.2 dB, a
+  440 Hz tone stays 100 % within 15 Hz); CLOUD = equal-power cross-fade.
+- Wells: tonality-weighted bends (noise unbent), bend map glides 0.25 s, push = monotonic lens + dip (-16 dB), pull
+  blooms +3.5 dB; DRIFT sways wells (+-1 st). Tables per hop (not per block).
+- START / END (appended params), loop inside the region, one-shots fade after END; scrub (grab playhead / Shift+drag).
+- GROW: seeds A-D + ORIGIN remember edits, clicking the current seed is a no-op, wells kept within r 0.16..0.78.
+- Editor: region handles + veil, scrub, DRIFT knob, well streaks / push holes, glow tinted by paint, cached layers,
+  batched glow paths; 30 / 12 fps (busy / idle). Field frame 8.5 ms -> 4.1 ms during this work.
+- CPU: phases as uint32 turns + cos table, stereo packed into one complex inverse FFT, own SSE radix-2 FFT (3.6x JUCE's
+  fallback at 4096). Bench (Linux, 10 s): 1 plain note 0.5 %, 8 plain 2.4 %, 8 at CLOUD 100 3.6 %, 8 with CLOUD 40 +
+  stretch + well 9.6 % (v0.1: 12.4 %).
+Failed / dropped: vendoring PFFFT (auto mode blocked adding downloaded third-party code; wrote an own FFT instead);
+alpha-masked glow sprites (slower than anything: 15 ms/frame); first push lens was fixed-width, so small wells did
+nothing a semitone away (width now follows the well's reach).
+83 headless checks pass (identity -97.6 dB). Demos (16) + screenshot: project files `nebula/v0.2/`.

@@ -924,12 +924,18 @@ static void demos (const juce::File& dir)
                                   { ids::well (1, "x"), spiral::xOf (sE4) }, { ids::well (1, "y"), spiral::yOf (sE4) }, { ids::well (1, "force"), 90.0f }, { ids::well (1, "size"), 90.0f },
                                   { ids::well (2, "x"), spiral::xOf (sG4) }, { ids::well (2, "y"), spiral::yOf (sG4) }, { ids::well (2, "force"), 90.0f }, { ids::well (2, "size"), 90.0f } },
           {}, 8.0, hold },
-        { "6_push_well_tears", { { ids::well (0, "x"), spiral::xOf ((float) spiral::sOfHz (220.0)) }, { ids::well (0, "y"), spiral::yOf ((float) spiral::sOfHz (220.0)) },
-                                 { ids::well (0, "force"), -100.0f }, { ids::well (0, "size"), 100.0f } }, {}, 8.0, hold },
+        { "6_push_lens_hole_at_A", { { ids::well (0, "x"), spiral::xOf ((float) spiral::sOfHz (220.0)) }, { ids::well (0, "y"), spiral::yOf ((float) spiral::sOfHz (220.0)) },
+                                     { ids::well (0, "force"), -100.0f }, { ids::well (0, "size"), 100.0f } }, {}, 8.0, hold },
         { "7_stretch_paint_bass_frozen", { { ids::loop, 0.0f } }, [] (NebulaProcessor& p) { paintAround (p, 70.0, 14.0f, 0.0f, 1.0f); }, 6.0, hold },
         { "8_bright_highs_erase_mids", {}, [] (NebulaProcessor& p) { paintAround (p, 4000.0, 30.0f, 0.8f, 0.0f); paintAround (p, 300.0, 9.0f, -1.0f, 0.0f); }, 8.0, hold },
         { "9_chord_slow_cloud", { { ids::speed, 0.35f }, { ids::cloud, 55.0f }, { ids::release, 2.0f } }, {}, 10.0,
           { { 0.0, 60, 0.9f }, { 0.0, 64, 0.8f }, { 0.0, 67, 0.8f }, { 7.0, 60, 0.0f }, { 7.0, 64, 0.0f }, { 7.0, 67, 0.0f } } },
+        { "11_frozen_cloud_speed0", { { ids::speed, 0.0f }, { ids::cloud, 100.0f }, { ids::start, 31.0f } }, {}, 10.0, hold },
+        { "12_drift_wells_wobble", { { ids::well (0, "x"), spiral::xOf (sC5) }, { ids::well (0, "y"), spiral::yOf (sC5) }, { ids::well (0, "force"), 90.0f }, { ids::well (0, "size"), 80.0f },
+                                     { ids::well (1, "x"), spiral::xOf (sE4) }, { ids::well (1, "y"), spiral::yOf (sE4) }, { ids::well (1, "force"), 90.0f }, { ids::well (1, "size"), 80.0f },
+                                     { ids::drift, 100.0f }, { ids::speed, 0.5f } }, {}, 16.0, hold },
+        { "13_loop_start25_end37", { { ids::start, 25.0f }, { ids::end, 37.5f }, { ids::speed, 0.7f } }, {}, 8.0, hold },
+        { "14_bright_shimmer_in_cloud", { { ids::cloud, 60.0f }, { ids::speed, 0.3f } }, [] (NebulaProcessor& p) { paintAround (p, 1500.0, 30.0f, 0.6f, 0.0f); }, 10.0, hold },
     };
     for (auto& d : list)
     {
@@ -952,17 +958,27 @@ static void demos (const juce::File& dir)
         L.insert (L.end(), l.begin(), l.end());
         R.insert (R.end(), r.begin(), r.end());
     }
-    writeOut (dir, "10_grow_children_1_to_4", L, R);
+    writeOut (dir, "10_grow_children_A_to_D", L, R);
+    // scrub: a hand drags the playhead back and forth (time follows, pitch stays)
+    {
+        Rig rs;
+        rs.load (in, "demo");
+        auto [l, r] = rs.render (8.0, hold, [&] (double t) {
+            rs.p.setScrub (t < 1.0 ? -1.0f : (float) (0.5 + 0.35 * std::sin (6.2832 * 0.3 * (t - 1.0))));
+        });
+        rs.p.setScrub (-1.0f);
+        writeOut (dir, "15_scrub_back_and_forth", l, r);
+    }
     writeOut (dir, "src_song", [&] { Sig s; for (int i = 0; i < in.getNumSamples(); ++i) s.push_back (in.getSample (0, i)); return s; }(),
               [&] { Sig s; for (int i = 0; i < in.getNumSamples(); ++i) s.push_back (in.getSample (1, i)); return s; }());
 }
 
 static void snapshot (const juce::File& png)
 {
-    const float sC5 = (float) spiral::sOfHz (523.25), sA2 = (float) spiral::sOfHz (110.0);
-    Rig rig ({ { ids::well (0, "x"), spiral::xOf (sC5) + 0.03f }, { ids::well (0, "y"), spiral::yOf (sC5) }, { ids::well (0, "force"), 70.0f }, { ids::well (0, "size"), 45.0f },
-               { ids::well (1, "x"), spiral::xOf (sA2) }, { ids::well (1, "y"), spiral::yOf (sA2) - 0.03f }, { ids::well (1, "force"), -60.0f }, { ids::well (1, "size"), 30.0f },
-               { ids::cloud, 25.0f }, { ids::speed, 0.6f } });
+    const float sC5 = (float) spiral::sOfHz (523.25), sA3 = (float) spiral::sOfHz (220.0);
+    Rig rig ({ { ids::well (0, "x"), spiral::xOf (sC5) + 0.03f }, { ids::well (0, "y"), spiral::yOf (sC5) }, { ids::well (0, "force"), 80.0f }, { ids::well (0, "size"), 55.0f },
+               { ids::well (1, "x"), spiral::xOf (sA3) }, { ids::well (1, "y"), spiral::yOf (sA3) - 0.02f }, { ids::well (1, "force"), -80.0f }, { ids::well (1, "size"), 70.0f },
+               { ids::cloud, 25.0f }, { ids::speed, 0.6f }, { ids::start, 12.0f }, { ids::end, 81.0f }, { ids::drift, 30.0f } });
     rig.load (song (4.0), "snap");
     paintAround (rig.p, 3000.0, 5.0f, 0.7f, 0.0f);
     paintAround (rig.p, 6000.0, 3.0f, 0.4f, 0.0f);
@@ -970,12 +986,24 @@ static void snapshot (const juce::File& png)
     paintAround (rig.p, 180.0, 3.0f, 0.0f, 0.8f);
     rig.p.setCurveShape (1);
     rig.p.grow();
+    rig.p.adopt (1);
+    rig.p.backToParent();
     rig.resetVoices = false;
     std::unique_ptr<juce::AudioProcessorEditor> ed (rig.p.createEditor());
     for (int i = 0; i < 24; ++i)
     {
         rig.render (0.04, i == 0 ? std::vector<Event> { { 0.0, 60, 1.0f }, { 0.0, 67, 0.8f } } : std::vector<Event> {});
         juce::MessageManager::getInstance()->runDispatchLoopUntil (35);
+    }
+    {
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < 30; ++i) (void) ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        std::cout << "editor: one full frame takes " << fmt ((juce::Time::getMillisecondCounterHiRes() - t0) / 30.0, 1) << " ms (software rendering)" << std::endl;
+        auto* fieldView = ed->getChildComponent (0);
+        juce::Image frame (juce::Image::RGB, fieldView->getWidth(), fieldView->getHeight(), false);
+        const auto t1 = juce::Time::getMillisecondCounterHiRes();
+        for (int i = 0; i < 30; ++i) { juce::Graphics fg (frame); fieldView->paintEntireComponent (fg, false); }
+        std::cout << "editor: the field (what animates) takes " << fmt ((juce::Time::getMillisecondCounterHiRes() - t1) / 30.0, 1) << " ms per frame" << std::endl;
     }
     auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f); // 2x: crisp for people
     png.deleteFile();
