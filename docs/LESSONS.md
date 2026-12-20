@@ -317,3 +317,22 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - A headless X server (xvfb) can't open PopupMenu windows (X error BadAtom, process dies): capture menus in tests.
 - `for (auto* c : { &a, &b })` stops compiling when a and b become different types (HostComboBox vs ComboBox): spell
   out `std::initializer_list<juce::ComboBox*>`.
+
+## Ripple (2D wave field as a sound source, 2026-12-20)
+- **Absorbing border in a leapfrog wave sim: damp the VELOCITY, never the displacement.** Scaling u by (1 - s) in a band
+  is a "spring to flat" (mass term) = a cut-off frequency: slow ripples can't enter and reflect off the band as off a
+  wall (WALLS 0 vs 100 differed by 0.6 dB). Velocity damping with a quadratic ramp ~1 wavelength wide absorbs ~-20 dB per
+  bounce. Prototype such things in a 20-line numpy 1D/2D model first: it found this in minutes.
+- **Uniform loss for "thick water": scale the whole new state** (keep = exp(-2 a dt): the leapfrog keeps sqrt(keep) of the
+  amplitude per step). Velocity damping alone overdamps long waves: a bump in "honey" creeps flat for seconds (audible).
+- **Excite a 2D wave field with zero net volume** (Gaussian(s) - Gaussian(2s)/4). A plain bump leaves a 2D wake that
+  hardly decays (the added water lingers), so tails hang on and the boundary settings barely matter.
+- **Loudness map from a wave field: u^2 + (du/dt / omega)^2**, omega = the typical ripple frequency, smoothed ~40 ms. u^2
+  alone drops to 0 at every zero crossing -> the sound flutters at twice the ripple rate.
+- **Random-phase FFT noise normalisation:** with uniform re/im in [-1, 1] and Hann overlap-add at hop H, a flat magnitude
+  1 gives RMS 1/(2 sqrt H) (if the inverse FFT scales by 1/N; measure that once in prepare). Each bin then carries 1/kBins
+  of the power: a sine meant to match a noise band must include that factor (glass was +30 dB).
+- **Check level by peak AND watch the leveller:** demo RMS that does not move when the output gain changes means the
+  leveller / limiter is doing all the work: calibrate kOut on a single note with the leveller idle.
+- **Narrow-band noise has a Rayleigh envelope** (~9 dB max-min of 20 ms RMS): test "steadiness" on the tonal (glass)
+  path, not on noise.
