@@ -897,3 +897,37 @@ Done:
 - Audit: header comment still described brightness-rank pairing (fixed). ASAN run of all checks clean. 123/123 checks
   (new: orientation exact / 4 turns / flips, picture rotate + flip on dots, EXIF Intel + Motorola + none, phone photo
   loads upright, ROTATE/FLIP saved, SPIN state survives the editor).
+
+## 2026-12-20 — Nebula v0.1.0: spiral sound-mangling sampler (new plugin)
+User (voice call, verbatim-ish, via the project chat): loves Paulstretch's unique stretching "but intuitive, without
+old-school flaws", Harmor's hybridize / randomize happy accidents, Synplant's organic tweaking; wants "a new way to
+visualise sound beyond a 2D waveform", ideally on the spiral (pitch-class spiral showing pitch and how it travels in time),
+"where the visual itself can drive the sound", organic / flowy / sci-fi, fun to draw on; pull / push points in the 2D field
+"like Vortex but more refined"; minimal UI, few settings, a core to evolve from. Core confirmed: drop a sample and see it
+glow on the spiral; paint to stretch / brighten / erase; a few gravity wells; a grow / randomize button. Plus: "a time
+controller ... not just set the samples general speed ... I want the sample to go with 0.25 speed in the beginning, and
+then slowly start going up twice as much towards the end". Name left to us -> "Nebula" (separate from the planned "Ripple").
+Done:
+- Engine: STFT analysis once at load (4096 / hop 1024, magnitude + int16 phase, onset frames); per note a phase vocoder
+  reading at its own position: identity phase locking, phase reset on transients, CLOUD = random phases + per-bin level
+  smoothing, pitch per peak region (integer bin shift + exact frequency in the phase), per-bin STRETCH lag, BRIGHT / ERASE
+  at the output pitch, OLA. 8 voices, sample-accurate MIDI, latency kN/2 reported.
+- Spiral (Spiral.h): s = octaves above C0, angle = 2 pi s, radius linear in s; wells act through a flat-topped bump of the
+  field distance; pulls combine by "nearest note wins" (softmax with a 10-cent width), pushes add.
+- Time: SPEED (0..4x) x 2^(CURVE x speed curve at the play position); 7 curve shapes; drawn on the ring.
+- GROW: mutation of wells / paint (slide + blobs) / cloud / speed / curve; 4 children (increasing wildness), adopt glides
+  (params via the host, paint via the engine's smoothing), BACK.
+- UI: software-rendered field (fading trail image for the glow, dust particles, wells with moving rings, paint ribbons,
+  time ring with envelope + curve + playheads, seeds in the corners), panel with 8 knobs + tools + help box.
+What failed / surprised (see LESSONS):
+- First identity test -30 dB: errors only at transients = the DC bin was dropped (j >= 1). Fixed -> -80 dB.
+- Stored per-bin true frequency (int16) drifted on a steady sine (-50 dB): the quantisation error repeats every frame.
+  Computing it on the fly from the quantised phases telescopes -> -92 dB (and saves 2 bytes per bin).
+- Push well on a tone exactly on it did nothing: a per-cell warp TABLE interpolated across the push's sign flip (-> 0).
+  Wells are now evaluated analytically per peak.
+- Three overlapping pull wells overshot (A pulled towards C, E, G at once landed on G#): summed displacements. Now the
+  nearest note wins.
+- A band frozen from the very first frame went silent: float lag vs double position dipped below 0 -> "before the start".
+- Tests reused voices between renders (a held note from the last render doubled the level): renders now start silent.
+- Numbers-only first: the snapshot showed no glow because the test killed the notes each 40 ms render.
+Demos (normalised to -3 dBFS peak, a synthetic 4 s song): project files `nebula/demos/`; screenshot `nebula/nebula-v0.1.0.png`.

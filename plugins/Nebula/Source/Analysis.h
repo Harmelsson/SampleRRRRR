@@ -6,11 +6,12 @@
 // Per frame, channel and bin we keep
 //   mag   - magnitude (float)
 //   phase - phase, quantised to int16 (2*pi / 65536 steps: inaudible)
-//   dev   - the bin's TRUE frequency as an offset from the bin centre, in bins (from the phase advance between
-//           frames, the classic phase-vocoder estimate), int16 * kDevScale
-// With these, resynthesising at speed 1 / pitch 1 reproduces the sample exactly (the engine's identity test).
-// Memory: 8 bytes per bin: 2049 bins * 2812 frames (60 s at 48 kHz) * 2 channels * 8 B = 92 MB. Hence the cap
-// (kMaxSeconds); a typical 10 s stereo sample takes ~15 MB.
+// A bin's TRUE frequency (the classic phase-vocoder estimate) comes from the phase advance between a frame and the
+// one before it; the engine computes it on the fly from these quantised phases (trueBinOffset), so the small
+// quantisation errors telescope instead of drifting: resynthesising at speed 1 / pitch 1 reproduces the sample
+// exactly (the engine's identity test, -80 dB).
+// Memory: 6 bytes per bin: 2049 bins * 2812 frames (60 s at 48 kHz) * 2 channels * 6 B = 69 MB. Hence the cap
+// (kMaxSeconds); a typical 10 s stereo sample takes ~12 MB.
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
 #include <array>
@@ -29,7 +30,6 @@ inline constexpr int kN = 1 << kOrder;  // 4096
 inline constexpr int kH = kN / 4;       // 1024
 inline constexpr int kBins = kN / 2 + 1; // 2049
 inline constexpr double kMaxSeconds = 60.0;
-inline constexpr float kDevScale = 8192.0f;   // dev in bins * 8192 (range +-4 bins)
 inline constexpr float kPhaseScale = 32767.0f / 3.14159265358979f;
 inline constexpr int kDisplayBins = 600;      // the spiral for display: 60 per octave (5 per semitone)
 inline constexpr int kEnvPoints = 512;        // the sample's loudness around the time ring
@@ -56,7 +56,7 @@ struct Analysis
     double sampleRate = 48000.0;
     int channels = 1, frames = 0, lengthSamples = 0;
     std::vector<float> mag;
-    std::vector<int16_t> phase, dev;
+    std::vector<int16_t> phase;
     std::vector<uint8_t> onset;                 // 1 = a transient starts in this frame (phase reset point)
     std::array<float, kEnvPoints> envelope {};  // loudness 0..1 along the sample (time ring picture)
     std::array<float, kDisplayBins> average {}; // mean spectrum on the spiral, 0..1 (idle picture)
@@ -66,6 +66,16 @@ struct Analysis
     size_t at (int ch, int frame) const { return ((size_t) ch * (size_t) frames + (size_t) frame) * (size_t) kBins; }
     double seconds() const { return (double) lengthSamples / sampleRate; }
 };
+
+/// True frequency of bin k, as an offset from the bin centre (in bins, about -2..2), from the phase advance between
+/// a frame (phaseF) and the one before it (phasePrev). The engine uses frame 1's for frame 0 (nothing before it).
+inline float trueBinOffset (const int16_t* phaseF, const int16_t* phasePrev, int k)
+{
+    constexpr float halfPi = 1.57079632679490f;
+    const float expected = (float) (k & 3) * halfPi; // 2*pi*k*kH/kN with kH = kN/4, wrapped
+    const float adv = ((float) phaseF[k] - (float) phasePrev[k]) / kPhaseScale;
+    return princarg (adv - expected) * (float) kN / (6.28318530717959f * (float) kH);
+}
 
 /// Analyses audio (channels x length). Returns nullptr when `cancelled` says so. Runs on a background thread.
 inline std::shared_ptr<Analysis> analyse (const juce::AudioBuffer<float>& audio, double sr,
@@ -79,18 +89,14 @@ inline std::shared_ptr<Analysis> analyse (const juce::AudioBuffer<float>& audio,
     const size_t total = (size_t) a->channels * (size_t) a->frames * (size_t) kBins;
     a->mag.assign (total, 0.0f);
     a->phase.assign (total, 0);
-    a->dev.assign (total, 0);
     a->onset.assign ((size_t) a->frames, 0);
 
     juce::dsp::FFT fft (kOrder);
     std::vector<float> buf ((size_t) kN * 2);
-    std::vector<float> prevPhase ((size_t) kBins);
     const auto& w = hann();
-    constexpr float twoPi = 6.28318530717959f;
     for (int ch = 0; ch < a->channels; ++ch)
     {
         const float* x = audio.getReadPointer (ch);
-        std::fill (prevPhase.begin(), prevPhase.end(), 0.0f);
         for (int f = 0; f < a->frames; ++f)
         {
             if ((f & 31) == 0)
@@ -112,16 +118,8 @@ inline std::shared_ptr<Analysis> analyse (const juce::AudioBuffer<float>& audio,
                 const float re = buf[(size_t) (2 * k)], im = buf[(size_t) (2 * k + 1)];
                 const float m = std::sqrt (re * re + im * im);
                 const float ph = m > 0.0f ? std::atan2 (im, re) : 0.0f;
-                float d = 0.0f;
-                if (f > 0)
-                {
-                    const float expected = twoPi * (float) k * (float) kH / (float) kN;
-                    d = princarg (ph - prevPhase[(size_t) k] - expected) * (float) kN / (twoPi * (float) kH);
-                }
-                prevPhase[(size_t) k] = ph;
                 a->mag[base + (size_t) k] = m;
-                a->phase[base + (size_t) k] = (int16_t) std::lround (ph * kPhaseScale);
-                a->dev[base + (size_t) k] = (int16_t) std::lround (std::clamp (d, -3.99f, 3.99f) * kDevScale);
+                a->phase[base + (size_t) k] = (int16_t) std::clamp (std::lround (ph * kPhaseScale), -32767l, 32767l);
             }
         }
     }

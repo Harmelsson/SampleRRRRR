@@ -161,6 +161,7 @@ static juce::File writeWav (const juce::AudioBuffer<float>& b, const juce::Strin
 struct Rig
 {
     NebulaProcessor p;
+    bool resetVoices = true;
     explicit Rig (const Settings& s = {}, int channels = 2)
     {
         juce::AudioProcessor::BusesLayout l;
@@ -201,7 +202,7 @@ struct Rig
     {
         const int total = (int) (seconds * kSr);
         const int chans = p.getTotalNumOutputChannels();
-        p.getEngine().allNotesOff (true); // every render starts from silence (no voices left over from the last one)
+        if (resetVoices) p.getEngine().allNotesOff (true); // every render starts from silence (no voices left over from the last one)
         Sig l ((size_t) total), r ((size_t) total);
         juce::AudioBuffer<float> buf (chans, kBlock);
         for (int at = 0; at < total; at += kBlock)
@@ -425,6 +426,17 @@ static void testWells()
     auto [l3, r3] = rig.render (1.5, { { 0.0, 60, 1.0f } });
     const float pushed = peakHz (l3, 0.6);
     check (std::abs (12.0f * std::log2 (pushed / 440.0f)) > 0.8f, "PUSH well moves a 440 Hz tone away: " + fmt (pushed) + " Hz");
+    // three big pull wells on C, E, G = snap to a C major chord: A (440) goes to the nearest chord note, G (392)
+    {
+        Rig rc3;
+        rc3.load (sine (440.0, 3.0), "sine440chord");
+        const float sC = (float) spiral::sOfHz (523.25), sE = (float) spiral::sOfHz (329.63), sG = (float) spiral::sOfHz (392.0);
+        rc3.apply ({ { ids::well (0, "x"), spiral::xOf (sC) }, { ids::well (0, "y"), spiral::yOf (sC) }, { ids::well (0, "force"), 100.0f }, { ids::well (0, "size"), 90.0f },
+                    { ids::well (1, "x"), spiral::xOf (sE) }, { ids::well (1, "y"), spiral::yOf (sE) }, { ids::well (1, "force"), 100.0f }, { ids::well (1, "size"), 90.0f },
+                    { ids::well (2, "x"), spiral::xOf (sG) }, { ids::well (2, "y"), spiral::yOf (sG) }, { ids::well (2, "force"), 100.0f }, { ids::well (2, "size"), 90.0f } });
+        auto [lc, rcc] = rc3.render (1.5, { { 0.0, 60, 1.0f } });
+        check (std::abs (peakHz (lc, 0.6) - 392.0f) < 6.0f, "3 big PULL wells on C, E, G snap A4 to the nearest chord note G4: " + fmt (peakHz (lc, 0.6)) + " Hz");
+    }
     // far away the well does nothing
     rig.apply ({ { ids::well (0, "force"), 100.0f }, { ids::well (0, "x"), spiral::xOf (sA4 + 3.0f) }, { ids::well (0, "y"), spiral::yOf (sA4 + 3.0f) } });
     auto [l4, r4] = rig.render (1.5, { { 0.0, 60, 1.0f } });
@@ -476,6 +488,8 @@ static void testStretchPaint()
     const float a = levelAt (l, 1.6, 440.0f), b = levelAt (l, 1.6, 1500.0f), a0 = levelAt (l, 0.3, 440.0f);
     check (db (a / a0) > -12.0f, "STRETCH (full) on 440 Hz: still there after the sample moved on (" + fmt (db (a / a0), 1) + " dB vs start)");
     check (db (b / a0) < -40.0f, "... while the unpainted 1500 Hz is gone (" + fmt (db (b / a0), 1) + " dB)");
+    auto [lf, rf] = rig.render (5.0, { { 0.0, 60, 1.0f } });
+    check (levelAt (lf, 4.2, 440.0f) > 0.25f * a0, "a frozen band keeps sounding while the key is held, even past the end (LOOP off)");
     // wipe the paint while it holds: the band rushes forward and ends, no click
     Rig rig2 ({ { ids::loop, 0.0f }, { ids::release, 0.05f } });
     rig2.load (s, "stretch2");
@@ -744,18 +758,20 @@ static void snapshot (const juce::File& png)
                { ids::well (1, "x"), spiral::xOf (sA2) }, { ids::well (1, "y"), spiral::yOf (sA2) - 0.03f }, { ids::well (1, "force"), -60.0f }, { ids::well (1, "size"), 30.0f },
                { ids::cloud, 25.0f }, { ids::speed, 0.6f } });
     rig.load (song (4.0), "snap");
-    paintAround (rig.p, 3000.0, 20.0f, 0.7f, 0.0f);
-    paintAround (rig.p, 800.0, 3.0f, -1.0f, 0.0f);
-    paintAround (rig.p, 180.0, 4.0f, 0.0f, 0.8f);
+    paintAround (rig.p, 3000.0, 5.0f, 0.7f, 0.0f);
+    paintAround (rig.p, 6000.0, 3.0f, 0.4f, 0.0f);
+    paintAround (rig.p, 800.0, 2.0f, -1.0f, 0.0f);
+    paintAround (rig.p, 180.0, 3.0f, 0.0f, 0.8f);
     rig.p.setCurveShape (1);
     rig.p.grow();
+    rig.resetVoices = false;
     std::unique_ptr<juce::AudioProcessorEditor> ed (rig.p.createEditor());
     for (int i = 0; i < 24; ++i)
     {
         rig.render (0.04, i == 0 ? std::vector<Event> { { 0.0, 60, 1.0f }, { 0.0, 67, 0.8f } } : std::vector<Event> {});
         juce::MessageManager::getInstance()->runDispatchLoopUntil (35);
     }
-    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+    auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 2.0f); // 2x: crisp for people
     png.deleteFile();
     juce::FileOutputStream os (png);
     juce::PNGImageFormat().writeImageToStream (img, os);

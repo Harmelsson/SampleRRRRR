@@ -45,7 +45,8 @@ private:
     void drawCurve (juce::Point<float> field);
     void wellGesture (int w, bool begin);
     juce::String helpAt (juce::Point<float> screen) const;
-    void drawSpiralGuide (juce::Graphics&);
+    void drawSpiralGuide (juce::Graphics&); // rays, note names, spiral (static, into the background)
+    void drawAverage (juce::Graphics&);     // the sample's mean spectrum, faint
     void drawPaint (juce::Graphics&);
     void drawWells (juce::Graphics&);
     void drawRing (juce::Graphics&);

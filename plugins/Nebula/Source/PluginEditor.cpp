@@ -103,6 +103,7 @@ void FieldView::rebuildBackground()
         const float d = r.nextFloat() < 0.06f ? 1.6f : 0.9f;
         g.fillEllipse (x, y, d, d);
     }
+    drawSpiralGuide (g); // static: drawn once into the background, not every frame
 }
 
 int FieldView::hitWell (juce::Point<float> s) const
@@ -463,7 +464,7 @@ void FieldView::tick()
 void FieldView::renderTrail()
 {
     if (! trail.isValid()) return;
-    trail.multiplyAllAlphas (0.84f);
+    trail.multiplyAllAlphas (0.88f);
     juce::Graphics g (trail);
     for (int d = 0; d < kDisplayBins; ++d)
     {
@@ -471,12 +472,12 @@ void FieldView::renderTrail()
         if (l < 0.04f) continue;
         const float s = ((float) d + 0.5f) * spiral::kOctaves / kDisplayBins;
         const auto p = toScreen (spiral::xOf (s), spiral::yOf (s));
-        const float r = 1.2f + 4.5f * l;
+        const float r = 1.4f + 5.5f * l;
         const auto col = glowColour (l);
-        if (l > 0.45f)
+        if (l > 0.3f)
         {
-            const float hr = r * 3.2f;
-            g.setGradientFill (juce::ColourGradient (col.withAlpha (0.28f * l), p.x, p.y, col.withAlpha (0.0f), p.x + hr, p.y, true));
+            const float hr = r * 4.0f;
+            g.setGradientFill (juce::ColourGradient (col.withAlpha (0.32f * l), p.x, p.y, col.withAlpha (0.0f), p.x + hr, p.y, true));
             g.fillEllipse (p.x - hr, p.y - hr, hr * 2, hr * 2);
         }
         g.setColour (col.withAlpha (0.25f + 0.75f * l));
@@ -515,9 +516,13 @@ void FieldView::drawSpiralGuide (juce::Graphics& g)
     for (int o = 1; o < spiral::kOctaves; ++o)
     {
         const auto p = toScreen (spiral::xOf ((float) o) + 0.012f, spiral::yOf ((float) o));
-        g.setColour (kDim.withAlpha (0.55f));
+        g.setColour (kDim.withAlpha (0.35f));
         g.drawText ("C" + juce::String (o), juce::Rectangle<float> (22, 11).withPosition (p.x + 1, p.y - 11), juce::Justification::left);
     }
+}
+
+void FieldView::drawAverage (juce::Graphics& g)
+{
     // the sample's mean spectrum, faint (where there is something to paint on)
     if (auto a = proc.getAnalysis())
         for (int d = 0; d < kDisplayBins; ++d)
@@ -534,23 +539,32 @@ void FieldView::drawSpiralGuide (juce::Graphics& g)
 
 void FieldView::drawPaint (juce::Graphics& g)
 {
-    const float px = pxPerUnit();
-    auto band = [&] (std::function<float (int)> amount, juce::Colour col, float maxW, float alpha)
+    // Paint = soft glowing ribbons along the spiral: a wide faint stroke + a thin bright core, width by amount.
+    const float scale = pxPerUnit() / 372.0f;
+    auto band = [&] (std::function<float (int)> amount, juce::Colour col, float maxW, bool dark)
     {
-        for (int c = 0; c + 1 < spiral::kCells; ++c)
-        {
-            const float a = amount (c);
-            if (a < 0.01f) continue;
-            const auto p0 = toScreen (cellPos[(size_t) c]), p1 = toScreen (cellPos[(size_t) c + 1]);
-            g.setColour (col.withAlpha (alpha * (0.3f + 0.7f * a)));
-            g.drawLine ({ p0, p1 }, 1.5f + maxW * a * px / 372.0f);
-        }
+        for (int pass = 0; pass < 2; ++pass)
+            for (int c = 0; c + 1 < spiral::kCells; ++c)
+            {
+                const float a = amount (c);
+                if (a < 0.01f) continue;
+                const auto p0 = toScreen (cellPos[(size_t) c]), p1 = toScreen (cellPos[(size_t) c + 1]);
+                if (pass == 0)
+                {
+                    g.setColour ((dark ? juce::Colours::black : col).withAlpha ((dark ? 0.55f : 0.10f) * (0.4f + 0.6f * a)));
+                    g.drawLine ({ p0, p1 }, (3.0f + maxW * a) * scale);
+                }
+                else
+                {
+                    g.setColour (col.withAlpha (0.25f + 0.5f * a));
+                    g.drawLine ({ p0, p1 }, (0.8f + 1.6f * a) * scale);
+                }
+            }
     };
     auto& cv = proc.canvas;
-    band ([&cv] (int c) { return cv.stretch[(size_t) c].load (std::memory_order_relaxed); }, kViolet, 22.0f, 0.35f);
-    band ([&cv] (int c) { return std::max (0.0f, cv.tone[(size_t) c].load (std::memory_order_relaxed)); }, kGold, 16.0f, 0.4f);
-    band ([&cv] (int c) { return std::max (0.0f, -cv.tone[(size_t) c].load (std::memory_order_relaxed)); }, juce::Colour (0xff000000), 20.0f, 0.85f);
-    band ([&cv] (int c) { return std::max (0.0f, -cv.tone[(size_t) c].load (std::memory_order_relaxed)); }, kRed, 3.0f, 0.55f);
+    band ([&cv] (int c) { return cv.stretch[(size_t) c].load (std::memory_order_relaxed); }, kViolet, 14.0f, false);
+    band ([&cv] (int c) { return std::max (0.0f, cv.tone[(size_t) c].load (std::memory_order_relaxed)); }, kGold, 12.0f, false);
+    band ([&cv] (int c) { return std::max (0.0f, -cv.tone[(size_t) c].load (std::memory_order_relaxed)); }, kRed, 14.0f, true);
 }
 
 void FieldView::drawWells (juce::Graphics& g)
@@ -614,12 +628,17 @@ void FieldView::drawRing (juce::Graphics& g)
     // the sample's loudness, as soft spokes from the inner edge
     if (auto a = proc.getAnalysis())
     {
-        for (int i = 0; i < kEnvPoints; i += 2)
+        juce::Path env;
+        for (int i = 0; i <= kEnvPoints; ++i)
         {
-            const float t = (float) i / kEnvPoints, e = a->envelope[(size_t) i];
-            g.setColour (juce::Colour (0xff3a57a8).withAlpha (0.25f + 0.5f * e));
-            g.drawLine ({ at (t, rIn + 1.0f), at (t, rIn + 1.0f + e * half * 1.7f) }, 1.4f);
+            const float t = (float) i / kEnvPoints, e = a->envelope[(size_t) (i % kEnvPoints)];
+            const auto p = at (t, rIn + 1.0f + e * half * 1.1f);
+            if (i == 0) env.startNewSubPath (p); else env.lineTo (p);
         }
+        for (int i = kEnvPoints; i >= 0; --i) env.lineTo (at ((float) i / kEnvPoints, rIn + 1.0f));
+        env.closeSubPath();
+        g.setColour (juce::Colour (0xff3a57a8).withAlpha (0.28f));
+        g.fillPath (env);
     }
     // 1x reference (dotted)
     for (int i = 0; i < 120; i += 2)
@@ -653,12 +672,16 @@ void FieldView::drawRing (juce::Graphics& g)
             g.setColour ((i == 0 ? juce::Colours::white : kCyan).withAlpha (i == 0 ? 1.0f : 0.5f * (1.0f - (float) i / (float) t.size())));
             g.fillEllipse (p.x - r, p.y - r, r * 2, r * 2);
         }
-    g.setFont (th::sans (9.5f));
+    // start marker (12 o'clock) + scale hints just left of it
+    juce::Path tri;
+    tri.addTriangle (c.x - 4.0f, c.y - rOut - 7.0f, c.x + 4.0f, c.y - rOut - 7.0f, c.x, c.y - rOut - 1.0f);
+    g.setColour (kMint.withAlpha (0.8f));
+    g.fillPath (tri);
+    g.setFont (th::sans (9.0f));
     g.setColour (kDim);
-    const auto top = at (0.0f, 0.0f);
-    g.drawText ("4x", juce::Rectangle<float> (24, 10).withCentre ({ top.x + 16, c.y - rOut + 6 }), juce::Justification::left);
-    g.drawText ("0.25x", juce::Rectangle<float> (34, 10).withCentre ({ top.x + 21, c.y - rIn - 6 }), juce::Justification::left);
-    g.drawText ("start", juce::Rectangle<float> (40, 10).withCentre ({ top.x - 24, c.y - mid }), juce::Justification::right);
+    g.drawText ("4x", juce::Rectangle<float> (c.x - 34.0f, c.y - rOut + 5.0f - 5.0f, 26.0f, 10.0f), juce::Justification::right);
+    g.drawText ("1x", juce::Rectangle<float> (c.x - 34.0f, c.y - mid - 5.0f, 26.0f, 10.0f), juce::Justification::right);
+    g.drawText (th::u8 ("\xc2\xbcx"), juce::Rectangle<float> (c.x - 34.0f, c.y - rIn - 5.0f - 5.0f, 26.0f, 10.0f), juce::Justification::right);
 }
 
 void FieldView::drawSeeds (juce::Graphics& g)
@@ -702,7 +725,7 @@ void FieldView::drawSeeds (juce::Graphics& g)
 void FieldView::paint (juce::Graphics& g)
 {
     g.drawImageAt (background, 0, 0);
-    drawSpiralGuide (g);
+    drawAverage (g);
     drawPaint (g);
     // dust
     for (auto& pt : particles)

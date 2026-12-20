@@ -71,33 +71,56 @@ struct Well
     float reach() const { return 0.035f + 0.40f * size * size + 0.10f * size; } // field units (gaussian radius)
 };
 
-/// How far a well moves the pitch at spiral position s (in octaves). Pull: towards the well's pitch class (the
-/// note on the ray through the well), within s's own octave - at force 1 everything under the well's glow snaps.
-/// Push: away from that pitch class (a gap of up to 2 semitones opens). Strength vs. the distance between the
-/// well and s's point on the spiral: a flat-topped bump exp(-(d / 1.4R)^4) - full inside ~R, gone past ~2R
-/// (the drawn glow ends at 1.4R), so the well acts on what lies under its glow.
-inline float wellShift (const Well& w, float s)
+/// How strongly a well acts on spiral position s (0..1, before its force): a flat-topped bump of the distance
+/// between the well and s's point on the spiral, exp(-(d / 1.4R)^4): full inside ~R, gone past ~2R (the drawn glow
+/// ends at 1.4R). So a well acts on what lies under its glow - including the same notes on neighbouring turns.
+inline float wellReachAt (const Well& w, float s)
 {
-    if (std::abs (w.force) < 1.0e-4f) return 0.0f;
     const float dx = xOf (s) - w.x, dy = yOf (s) - w.y;
     const float R = 1.4f * w.reach();
     const float q = (dx * dx + dy * dy) / (R * R);
-    const float g = std::exp (-q * q);
-    if (g < 1.0e-4f) return 0.0f;
-    const float d = toPitchClass (s, pitchClassAt (w.x, w.y));
-    if (w.force > 0.0f)
-        return w.force * g * d;
-    const float away = (d >= 0.0f ? -1.0f : 1.0f);
-    return away * (-w.force) * g * (2.0f / 12.0f) * (1.0f - std::abs (d) / 0.5f);
+    return std::exp (-q * q);
 }
 
-/// Total pitch shift (octaves) at spiral position s from all wells together (clamped to +-half an octave).
+/// Pitch shift (octaves) at spiral position s from all wells together.
+///   PULL wells (force > 0) pull towards their pitch class (the note on the ray through the well), within s's own
+///   octave; at force 1 everything under the glow snaps onto that note. Overlapping pull wells don't add up (that
+///   overshoots): the pitch goes to the NEAREST of their notes (blended only within ~10 cents of a tie, so nothing
+///   jumps) - several wells together act like snapping to a chord or scale.
+///   PUSH wells (force < 0) push away from their note: a gap of up to 2 semitones opens (pushes add up).
 template <size_t N>
 inline float totalShift (const std::array<Well, N>& wells, float s)
 {
-    float d = 0.0f;
-    for (auto& w : wells) d += wellShift (w, s);
-    return std::clamp (d, -0.5f, 0.5f);
+    double num = 0.0, den = 0.0, keep = 1.0;
+    float push = 0.0f;
+    for (auto& w : wells)
+    {
+        if (std::abs (w.force) < 1.0e-4f) continue;
+        const float g = wellReachAt (w, s);
+        if (g < 1.0e-4f) continue;
+        const float d = toPitchClass (s, pitchClassAt (w.x, w.y));
+        if (w.force > 0.0f)
+        {
+            const double strength = std::min (1.0, 1.5 * (double) w.force * g); // force 100 %: snaps inside ~1.2R
+            const double weight = strength * std::exp (-std::abs (d) / 0.01);  // the nearest note wins (blend within ~10 c)
+            num += weight * d;
+            den += weight;
+            keep *= 1.0 - strength;
+        }
+        else
+        {
+            const float away = (d >= 0.0f ? -1.0f : 1.0f);
+            push += away * (-w.force) * g * (2.0f / 12.0f) * (1.0f - std::abs (d) / 0.5f);
+        }
+    }
+    const float pull = den > 0.0 ? (float) (num / den * (1.0 - keep)) : 0.0f;
+    return std::clamp (pull + push, -0.5f, 0.5f);
+}
+
+/// One well alone (used by tests and the editor's help).
+inline float wellShift (const Well& w, float s)
+{
+    return totalShift (std::array<Well, 1> { w }, s);
 }
 
 /// Linear lookup in a per-cell table at spiral position s (0 outside the spiral).

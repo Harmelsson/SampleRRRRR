@@ -317,3 +317,18 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
 - A headless X server (xvfb) can't open PopupMenu windows (X error BadAtom, process dies): capture menus in tests.
 - `for (auto* c : { &a, &b })` stops compiling when a and b become different types (HostComboBox vs ComboBox): spell
   out `std::initializer_list<juce::ComboBox*>`.
+
+## Nebula (phase-vocoder sampler, 2026-12-20)
+- **Identity test the resynthesis first, per time segment**: a phase vocoder that drops the DC bin looks fine on tones but
+  errs at every transient (-30 dB). Keep bins 0 and N/2.
+- **Don't store quantised per-frame frequency estimates**: the rounding error repeats every frame and the phase drifts (a
+  steady sine: -50 dB). Derive the true frequency from the stored (quantised) phases at playback: errors telescope (-92 dB).
+- **Lookup tables across a discontinuity interpolate it away**: a push well (sign flip at its note) in a per-cell table gave
+  0 shift right where it should be strongest. Evaluate such maps analytically.
+- **Several attractors: don't add their displacements** (overshoot to a wrong note). Weight by exp(-distance / small width)
+  so the nearest wins and ties blend smoothly.
+- **Mixed float / double positions**: a float lag that should equal a double position exactly ends up a hair larger ->
+  "before the start" -> silence. Clamp.
+- **Synth test rigs: start every render from silence** (voices held in the previous render add up).
+- **A spatial "reach" shouldn't be a plain gaussian when the user expects capture**: force 100 % only snapped 60 % a few
+  semitones away. Flat-topped exp(-(d/R)^4) + strength x1.5 matches the drawn glow.

@@ -211,7 +211,7 @@ private:
     {
         bool active = false, releasing = false, fresh = true, lagActive = false;
         int note = 60;
-        float vel = 1.0f, env = 1.0f, rate = 1.0f, semis = 0.0f;
+        float vel = 1.0f, env = 1.0f, rate = 1.0f, semis = 0.0f, maxLag = 0.0f;
         double p = 0.0;
         uint64_t age = 0;
         uint32_t rng = 1;
@@ -246,6 +246,7 @@ private:
             for (auto& o : ola) std::fill (o.begin(), o.end(), 0.0f);
             std::fill (lag.begin(), lag.end(), 0.0f);
             lagActive = false;
+            maxLag = 0.0f;
         }
         float rnd() // -1..1
         {
@@ -321,16 +322,18 @@ private:
         }
         else
         {
-            if (q < 0.0 || q > (double) (A.frames - 1)) { m = 0.0f; ph = 0.0f; d = 0.0f; return; }
+            q = std::max (q, 0.0); // a band frozen at the very start: float lag vs. double p may dip a hair below 0
+            if (q > (double) (A.frames - 1)) { m = 0.0f; ph = 0.0f; d = 0.0f; return; }
             f0 = (int) q;
             fr = (float) (q - f0);
             f1 = std::min (f0 + 1, A.frames - 1);
         }
         const size_t i0 = A.at (ch, f0) + (size_t) k, i1 = A.at (ch, f1) + (size_t) k;
         m = A.mag[i0] + (A.mag[i1] - A.mag[i0]) * fr;
-        const size_t in = fr < 0.5f ? i0 : i1;
-        ph = (float) A.phase[in] / kPhaseScale;
-        d = (float) A.dev[in] / kDevScale;
+        const int fn = fr < 0.5f ? f0 : f1; // nearest frame: phase + true frequency from there
+        const int fa = fn == 0 ? std::min (1, A.frames - 1) : fn, fb = fa == 0 ? 0 : fa - 1;
+        ph = (float) A.phase[A.at (ch, fn) + (size_t) k] / kPhaseScale;
+        d = fa == fb ? 0.0f : trueBinOffset (&A.phase[A.at (ch, fa)], &A.phase[A.at (ch, fb)], k);
     }
 
     void synthFrame (Voice& v)
@@ -355,7 +358,7 @@ private:
                     if (idx >= 0 && idx < A.frames && A.onset[(size_t) idx] != 0) reset = true;
                 }
             if (loop) { if (v.p >= F) v.p = std::fmod (v.p, F); }
-            else if (v.p > F + 2.0 && ! v.releasing) v.releasing = true;
+            else if (v.p - v.maxLag > F + 2.0 && ! v.releasing) v.releasing = true; // the slowest (stretched) band ended too
         }
         const float curveMul = canvas != nullptr ? std::exp2 (smoothed.curveDepth * canvas->curveAt ((float) (v.p / F))) : 1.0f;
         const float rateTarget = (float) (smoothed.speed * curveMul * srRatio);
@@ -368,6 +371,7 @@ private:
         // ---- 2. per-bin lag (stretch paint) --------------------------------------------------------------
         const bool useLag = anyStretch || v.lagActive;
         v.lagActive = false;
+        v.maxLag = 0.0f;
         if (useLag)
         {
             constexpr float kReturn = 1.5f; // 1/s: how fast an un-painted band springs back
@@ -381,6 +385,7 @@ private:
                 lag = std::max (0.0f, lag + r * s - back);
                 if (loop && lag > (float) F) lag -= (float) F;
                 if (lag > 1.0e-3f) v.lagActive = true;
+                if (s > 0.05f) v.maxLag = std::max (v.maxLag, lag);
             }
         }
         else

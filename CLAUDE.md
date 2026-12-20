@@ -65,7 +65,7 @@ The user will not say "we're done". Any response might be the last one. Therefor
   part of the safety stage: a limiter there would change the user's mix. Decided 2026-12-09.)
 - **Every plugin has a `plugins/<Name>/MANUAL.md`**: every control, what it does, how it works. Keep it
   current when controls change (the user wants voice tutorials from it).
-- **Never change a released plugin's `PLUGIN_CODE` / `PLUGIN_MANUFACTURER_CODE`** (Seed/Sane/Strand/Beef/Vortex/Ivory/Elegy: `Prtl`,
+- **Never change a released plugin's `PLUGIN_CODE` / `PLUGIN_MANUFACTURER_CODE`** (Seed/Sane/Strand/Beef/Vortex/Ivory/Elegy/Maya/Nebula: `Prtl`,
   SampleRRRRR: `Hrml`): FL projects find the plugin by them.
 - **Verify before handing over.** The user can't debug code. Before a build goes to the user:
   it must compile, and DSP should be checked headlessly where possible (render to WAV / numeric
