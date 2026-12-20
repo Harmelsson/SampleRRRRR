@@ -898,6 +898,29 @@ Done:
   (new: orientation exact / 4 turns / flips, picture rotate + flip on dots, EXIF Intel + Motorola + none, phone photo
   loads upright, ROTATE/FLIP saved, SPIN state survives the editor).
 
+## 2026-12-20 — Ripple v0.1.0: the water-bowl synth (thread "Build Ripple bowl synth")
+User (voice call, via the project chat; verbatim-ish): a 2D circular field that holds the whole spectrum (like white
+noise) but is silent until you interact; clicking or a MIDI note drops a "pebble" that sends soft rings outward, only what
+the rings touch is audible; like water in a bowl: ripples bounce and interfere, soft, never rough; selectable behaviours
+(single fading whoosh vs rippling bowl); water thickness (thin = long, honey = fast fade); bowl shape (round / square /
+odd) changes reflections; pitch-spiral layout (one turn per octave, all Cs on one ray, low centre, high outward);
+centre = deep / dry, outer = higher, softer, more distant / reverberant; noise first, tonal / glassy option, maybe
+samples later; click-and-drag a line to make ripples stronger in that direction, producing harmonic tones; sci-fi /
+galaxy look like Vortex, soft and magical; a refined core rather than many settings. Name: "Ripple".
+Done:
+- `RippleField.h`: spiral geometry (C1 at r 0.07 .. C10 at r 0.93, 9 turns) + 128x128 leapfrog wave sim (keep / viscosity /
+  sponge band / 4 shapes morphing / loudness map u^2 + (v/omega)^2 smoothed 40 ms).
+- `RippleEngine.h`: 256-sample hops; noise = random-phase 2048 FFT overlap-add with bin magnitudes = sqrt(loudness) on the
+  spiral (L/R independent); glass = 112 semitone sines; equal-power TONE; outer part -> 8-line modulated hall (SPACE);
+  leveller + soft knee; pebbles / STIR sources / finger wake / flick (d'Alembert directed front); MIDI incl. pedal + bend.
+- Editor: galaxy background, water image (crest cyan / trough violet, auto exposure), glowing spiral semitones, rim glow,
+  held-note points, drag trail; knobs + shape buttons + presets + help line; right-click = FL's automation menu.
+- 38 checks (geometry, silence, pebble pitch-first then spread, octave neighbours, every control audibly does its job,
+  live sweeps + shape flips click-free, stress bounded, pedal / bend / mono / sample rates, mouse flick along the C ray,
+  state, presets). Demos `ripple/demos/` (9), screenshot `ripple/ripple-v0.1.0.png`.
+Failures on the way (see LESSONS): velocity-only damping made honey overdamped (bumps creep for seconds); a plain Gaussian
+pebble left a never-ending 2D wake; a multiplicative sponge reflected like a wall (WALLS did nothing: 0.6 dB); glass was
+30 dB louder than the noise (forgot the per-bin 1/kBins); the first output gain sat everything in the limiter.
 ## 2026-12-20 — Nebula v0.1.0: spiral sound-mangling sampler (new plugin)
 User (voice call, verbatim-ish, via the project chat): loves Paulstretch's unique stretching "but intuitive, without
 old-school flaws", Harmor's hybridize / randomize happy accidents, Synplant's organic tweaking; wants "a new way to
