@@ -111,7 +111,7 @@ User idea from a Paint sketch: spectrum around a circle, change the sound by cha
 ## Visuals (audio in -> picture)
 | # | Name | What it does | Weird | Risk | Status |
 |---|---|---|---|---|---|
-| V1 | **Maya** | Audio-reactive image visualizer (user 2026-12-17: "images converted into something liquidy, glitchy, psychedelic", layers, morphs, audio drives the settings; end goal = full software to make videos for tracks). Images -> GPU dot clouds (importance-sampled on brightness + edges) + scan lines / mesh; 3 layers x 4 images (morph between them, empty = scatter into nothing); depth relief, flow, swirl, wave, explode, dissolve, glitch, kaleidoscope; feedback trails (tunnel, twist, melt, rainbow); moods + JOURNEY; 4 listeners (any input incl. sends from other Maya instances) -> 12 mod slots. | 🔴 | med | **testing** — v0.4.0 (border shapes, morph styles + MORPH TIME, wheel gate; v0.3 Ears + drag-to-knob; v0.2 videos + ADJUST) |
+| V1 | **Maya** | Audio-reactive image visualizer (user 2026-12-17: "images converted into something liquidy, glitchy, psychedelic", layers, morphs, audio drives the settings; end goal = full software to make videos for tracks). Images -> GPU dot clouds (importance-sampled on brightness + edges) + scan lines / mesh; 3 layers x 4 images (morph between them, empty = scatter into nothing); depth relief, flow, swirl, wave, explode, dissolve, glitch, kaleidoscope; feedback trails (tunnel, twist, melt, rainbow); moods + JOURNEY; 4 listeners (any input incl. sends from other Maya instances) -> 12 mod slots. | 🔴 | med | **testing** — v0.5.0 (VIDEO export: mp4 at 7 frame shapes, live or frame-exact with FL's song export; RESET POSITION. v0.4 borders + morph styles; v0.3 Ears; v0.2 videos + ADJUST) |
 
 ### Maya — next ideas
 - **Video editing per slot (user 2026-12-17)**: START / END points, speed, and tempo sync, e.g. "land the punches clean
@@ -125,7 +125,28 @@ User idea from a Paint sketch: spectrum around a circle, change the sound by cha
   Next: per-route curve / smoothing, envelope-follower shapes, MIDI notes from FL as sources, presets/scenes.
 - Shipped v0.2: video slots (VID SPEED, VID CLOCK Song), per-slot conversion ADJUST. Next for video: optical-flow dot
   motion between frames, frame blending, keyframe-able ADJUST (now not automatable: it's per picture, not a knob).
-- **Video export** synced to the song (render offline at the song's tempo / from FL's playback, to mp4): the user's end goal.
+- Shipped v0.5: **video export** (VIDEO tab; FL play = live, FL song export = every frame exact), RESET POSITION.
+  Next for export: a pop-out window that also records, PBO async readback (4K live), render range markers.
+
+### Maya brainstorm (sent to the user 2026-12-21 for a voice session; nothing built yet)
+New ways to turn a picture into something:
+- **Plexus / constellation**: near dots joined by thin lines that flicker (hats) and snap (kick).
+- **Contour map**: only the picture's outlines, as stacked topographic lines that crawl / breathe.
+- **Glyphs**: the picture built from letters / symbols (sacred glyphs, numbers, the track title).
+- **Shards / voxels**: the picture as glass shards or cubes that blow apart on hits and re-assemble.
+- **Edge flow**: particles streaming along the picture's edges like iron filings in a magnetic field.
+- **Slit-scan / time smear**, **pixel-sort / datamosh** glitches (best on video slots).
+- **Real depth**: a depth estimate so faces / bodies come out of the screen in 3D (now depth = brightness).
+Manual control over what becomes dots:
+- **Paint mask**: brush where dots go / don't go (keep the face, drop the background), soft edges.
+- **Hot spots**: click points on the picture (eyes, heart, fists) that react on their own (explode / glow on a listener).
+- **Regions -> listeners**: draw a region, give it a listener (only the halo pulses with the hats).
+- **Density brush**: more dots in the important parts, fewer elsewhere.
+Time / video:
+- Video slots: **START / END, SPEED, tempo sync, hit points** ("land the punches on the kick").
+- **Scenes**: snapshot every knob as a scene, switch by automation / MIDI note with a morph.
+- **MIDI notes as sources** (drum pattern triggers flashes, scene jumps).
+Output: **pop-out full-screen window** (second monitor, live visuals, OBS), **text layer** (title out of dots).
 - **Pop-out / full-screen window** (second monitor, OBS capture), presets (scenes), "plexus" lines between near dots,
   shards / ASCII / voxel styles, per-layer masks (show layer 2 only inside layer 1's shape), MIDI notes -> scene changes,
   depth from a real depth estimate (faces look 3D from brightness only now), beat-synced (BPM) LFOs, text layers.

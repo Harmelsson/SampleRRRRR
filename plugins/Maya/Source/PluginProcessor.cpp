@@ -79,14 +79,48 @@ void MayaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
     // Read the inputs BEFORE anything is written: with in-place buses the sidechain may share channels
     // with the output (docs/LESSONS.md, "JUCE process buffer layout").
     auto mainIn = getBusBuffer (buffer, true, 0);
-    if (mainIn.getNumChannels() > 0)
-        localAnalyzer.process (mainIn.getReadPointer (0), mainIn.getNumChannels() > 1 ? mainIn.getReadPointer (1) : nullptr, n, localBands);
-    if (getBusCount (true) > 1 && hasSidechain())
+    const float* inL = mainIn.getNumChannels() > 0 ? mainIn.getReadPointer (0) : nullptr;
+    const float* inR = mainIn.getNumChannels() > 1 ? mainIn.getReadPointer (1) : nullptr;
+    const bool side = getBusCount (true) > 1 && hasSidechain() && getBusBuffer (buffer, true, 1).getNumChannels() > 0;
+    auto sc = side ? getBusBuffer (buffer, true, 1) : juce::AudioBuffer<float>();
+    const float* scL = side ? sc.getReadPointer (0) : nullptr;
+    const float* scR = side && sc.getNumChannels() > 1 ? sc.getReadPointer (1) : nullptr;
+    auto analyse = [&] (int start, int count)
     {
-        auto sc = getBusBuffer (buffer, true, 1);
-        if (sc.getNumChannels() > 0)
-            sideAnalyzer.process (sc.getReadPointer (0), sc.getNumChannels() > 1 ? sc.getReadPointer (1) : nullptr, n, sideBands);
+        if (count <= 0) return;
+        if (inL != nullptr)
+            localAnalyzer.process (inL + start, inR != nullptr ? inR + start : nullptr, count, localBands);
+        if (scL != nullptr)
+            sideAnalyzer.process (scL + start, scR != nullptr ? scR + start : nullptr, count, sideBands);
+    };
+
+    // Song position (videos with CLOCK = Song, and the export's frame moments).
+    bool playing = false;
+    double blockSecs = songPos.load();
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            playing = pos->getIsPlaying();
+            if (auto secs = pos->getTimeInSeconds())
+                blockSecs = *secs;
+        }
+    const double sr = getSampleRate() > 0 ? getSampleRate() : 48000.0;
+
+    // VIDEO export: the analysis is cut at every video frame's moment, so each exported frame sees the
+    // sound exactly up to its own instant (with FL's export the window draws it right there, while we wait).
+    exporter.transport (playing, isNonRealtime(), sr);
+    int done = 0;
+    while (exporter.isRecording())
+    {
+        const int at = exporter.nextFrameOffset (n);
+        if (at < 0) break;
+        analyse (done, at - done);
+        done = juce::jmax (done, at);
+        songPos.store (blockSecs + done / sr);
+        exporter.frameReached();
     }
+    analyse (done, n - done);
+    exporter.pushAudio (inL, inR, n);
 
     // Publish this track on the Ear bus if SEND is on (the timer claims and names the slot).
     const auto now = maya::nowMs();
@@ -98,10 +132,7 @@ void MayaProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBu
             bus.touch (sendOwner, now);
         }
     lastProcessMs.store (now);
-    if (auto* ph = getPlayHead())
-        if (auto pos = ph->getPosition())
-            if (auto secs = pos->getTimeInSeconds())
-                songPos.store (*secs);
+    songPos.store (blockSecs + n / sr);
 
     // Output = input. Only extra channels are cleared, and non-finite samples become silence.
     const int outCh = getMainBusNumOutputChannels();
@@ -308,6 +339,19 @@ juce::String MayaProcessor::autoRouteEars()
     return "Listeners: " + done.joinIntoString (", ") + ".";
 }
 
+void MayaProcessor::resetPosition (int l)
+{
+    using namespace maya;
+    for (int p : { L_x, L_y, L_z, L_scale, L_tilt, L_turn, L_spin })
+        if (auto* prm = apvts.getParameter (layerId (l, p)))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->getDefaultValue());
+            prm->endChangeGesture();
+        }
+    visual.resetSpinAngle (l);
+}
+
 // ---- Images -----------------------------------------------------------------------------------------
 void MayaProcessor::loadDefaultImages()
 {
@@ -327,6 +371,7 @@ void MayaProcessor::getStateInformation (juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     auto xml = state.createXml();
     media.writeState (*xml->createNewChildElement ("IMAGES"));
+    exporter.getSettings().toXml (*xml->createNewChildElement ("EXPORT"));
     auto* ls = xml->createNewChildElement ("LISTENERS");
     for (int a = 0; a < maya::kListeners; ++a)
     {
@@ -346,6 +391,11 @@ void MayaProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (auto* e = xml->getChildByName ("IMAGES"))
     {
         imgs = std::make_unique<juce::XmlElement> (*e);
+        xml->removeChildElement (e, true);
+    }
+    if (auto* e = xml->getChildByName ("EXPORT"))
+    {
+        exporter.setSettings (maya::ExportSettings::fromXml (*e));
         xml->removeChildElement (e, true);
     }
     std::unique_ptr<juce::XmlElement> ls;

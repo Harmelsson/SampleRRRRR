@@ -13,6 +13,7 @@
 #include "MayaParams.h"
 #include "Renderer.h"
 #include "VisualState.h"
+#include "VideoExport.h"
 
 class MayaProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -51,6 +52,10 @@ public:
     /// Only the window's render thread uses them (one window at a time).
     maya::VisualState visual;
     maya::Frame visualFrame;
+    /// VIDEO tab: records what Maya shows into an .mp4, following FL's play / export (VideoExport.h).
+    maya::VideoExporter exporter;
+    /// RESET POSITION: layer `l`'s X, Y, Z, SCALE, TILT, TURN, SPIN back to their defaults, SPIN angle to 0.
+    void resetPosition (int l);
     maya::ImagePtr getImage (int layer, int slot) const { return media.info (layer, slot).processed; }
     maya::ImageSet getImages() const { return media.images(); }
     int imagesVersion() const { return media.version(); }
@@ -99,7 +104,7 @@ public:
     void tickBus();
 
 private:
-    void timerCallback() override { tickBus(); }
+    void timerCallback() override { tickBus(); exporter.watchdog(); }
     void setParam (const juce::String& id, float value);
 
     maya::BandAnalyzer localAnalyzer, sideAnalyzer;

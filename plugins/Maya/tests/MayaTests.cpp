@@ -15,6 +15,10 @@
 #include "PluginProcessor.h"
 #include "Renderer.h"
 #include "VisualState.h"
+#include "VideoEncoder.h"
+#include "VideoExport.h"
+#include "PictureDriver.h"
+#include <thread>
 #include <cstdio>
 #include <iostream>
 
@@ -786,6 +790,125 @@ static void testVideo()
     check (bank.info (0, 2).error == "file not found", "missing video file -> error shown, no crash");
 }
 
+static void testExport()
+{
+    // RGB -> NV12 (BT.709, video range): white 235, black 16, neutral chroma 128; red has V high, U low.
+    {
+        std::vector<uint8_t> px (4 * 2 * 4), nv ((size_t) 4 * 2 * 3 / 2);
+        for (int i = 0; i < 8; ++i) { const uint8_t v = i < 2 || (i >= 4 && i < 6) ? 255 : 0; px[(size_t) i * 4] = px[(size_t) i * 4 + 1] = px[(size_t) i * 4 + 2] = v; px[(size_t) i * 4 + 3] = 255; }
+        rgbaToNV12 (px.data(), 4, 2, nv.data());
+        std::vector<uint8_t> red (4 * 2 * 4), nr ((size_t) 4 * 2 * 3 / 2);
+        for (int i = 0; i < 8; ++i) { red[(size_t) i * 4] = 255; red[(size_t) i * 4 + 3] = 255; }
+        rgbaToNV12 (red.data(), 4, 2, nr.data());
+        check (nv[0] == 235 && nv[2] == 16 && nv[8] == 128 && nv[9] == 128 && nr[0] > 55 && nr[0] < 70 && nr[9] > 225 && nr[8] < 110,
+               "RGB -> NV12 (BT.709): white Y " + juce::String (nv[0]) + ", black Y " + juce::String (nv[2]) + ", red Y "
+               + juce::String (nr[0]) + " U " + juce::String (nr[8]) + " V " + juce::String (nr[9]));
+    }
+    // Settings: every size even (H.264), sensible data rates, saved in the project.
+    bool even = true;
+    for (auto& f : exportFormats()) even = even && f.width % 2 == 0 && f.height % 2 == 0;
+    ExportSettings hd;
+    ExportSettings huge; huge.format = 2; huge.fps = 60; huge.quality = 2;
+    check (even && exportFormats().size() == 7 && hd.width() == 1920 && hd.height() == 1080 && hd.bitrate() > 8000000 && hd.bitrate() < 16000000
+           && huge.bitrate() == 100000000, "export formats even-sized; 1080p30 High = " + juce::String (hd.bitrate() / 1.0e6, 1)
+           + " Mbit/s, 4K60 Max capped at 100");
+    {
+        ExportSettings s; s.format = 3; s.fps = 60; s.quality = 2; s.audio = false; s.showFrame = false; s.folder = "/tmp/maya videos";
+        MayaProcessor a;
+        a.exporter.setSettings (s);
+        juce::MemoryBlock mb;
+        a.getStateInformation (mb);
+        MayaProcessor b;
+        b.setStateInformation (mb.getData(), (int) mb.getSize());
+        const auto r = b.exporter.getSettings();
+        check (r.format == 3 && r.fps == 60 && r.quality == 2 && ! r.audio && ! r.showFrame && r.folder == s.folder && r.width() == 1080 && r.height() == 1920,
+               "VIDEO settings travel with the project (9:16, 60 fps, Max, no audio, folder)");
+        check (b.apvts.getRawParameterValue ("L1_light") != nullptr, "...and the parameters still load next to them");
+    }
+    // RESET POSITION: the 7 position knobs back to default, SPIN angle back to 0.
+    {
+        MayaProcessor p;
+        for (auto id : { "L2_x", "L2_y", "L2_z", "L2_tilt", "L2_turn" }) setParam (p, id, 0.6f);
+        setParam (p, "L2_scale", 1.7f);
+        setParam (p, "L2_spin", 0.8f);
+        const float silence[kBands] {};
+        ListenerInputs in; in.bands[0] = silence;
+        for (int i = 0; i < 30; ++i) p.visual.update (1.0f / 30.0f, in, p.visualFrame);
+        const float before = p.visualFrame.spinAngle[1];
+        p.resetPosition (1);
+        p.visual.update (1.0f / 30.0f, in, p.visualFrame);
+        bool defaults = true;
+        for (int i : { L_x, L_y, L_z, L_scale, L_tilt, L_turn, L_spin })
+        {
+            auto* prm = p.apvts.getParameter (layerId (1, i));
+            defaults = defaults && std::abs (prm->getValue() - prm->getDefaultValue()) < 1e-6f;
+        }
+        // (One frame after the reset the smoothed SPIN speed is still gliding down: the angle is a hair above 0.)
+        check (before > 0.3f && defaults && std::abs (p.visualFrame.spinAngle[1]) < 0.05f,
+               "RESET POSITION: X Y Z SCALE TILT TURN SPIN at default, SPIN angle " + juce::String (before, 2) + " -> 0 rad");
+    }
+    // Letterbox: a 9:16 video in a wide window = centred, full height.
+    {
+        int x, y, w, h;
+        PictureDriver::fitAspect (1600, 900, 1080, 1920, x, y, w, h);
+        int x2, y2, w2, h2;
+        PictureDriver::fitAspect (800, 900, 1920, 1080, x2, y2, w2, h2);
+        check (h == 900 && w == 506 && x == 547 && y == 0 && w2 == 800 && h2 == 450 && y2 == 225, "frame shape in the window: 9:16 pillarbox, 16:9 letterbox");
+    }
+    // The encoder itself (Windows: Media Foundation, Linux: ffmpeg): 1 s, colour bars moving, a tone.
+    {
+        const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("maya-encoder-test");
+        dir.deleteRecursively();
+        dir.createDirectory();
+        const auto file = dir.getChildFile ("enc test.mp4");
+        EncoderSettings es;
+        es.path = file.getFullPathName().toStdString();
+        es.width = 320; es.height = 180; es.fps = 30; es.videoBitrate = 2000000; es.audio = true; es.sampleRate = 48000;
+        auto enc = createVideoEncoder();
+        std::string err;
+        if (! enc->open (es, err))
+        {
+            std::cout << "SKIP: no video encoder here (" << err << ")\n";
+        }
+        else
+        {
+            std::vector<uint8_t> px ((size_t) 320 * 180 * 4);
+            std::vector<int16_t> pcm (1600 * 2);
+            bool ok = true;
+            for (int f = 0; f < 30; ++f)
+            {
+                for (int y = 0; y < 180; ++y)
+                    for (int x = 0; x < 320; ++x)
+                    {
+                        auto* q = &px[((size_t) y * 320 + (size_t) x) * 4];
+                        q[0] = y < 90 ? 230 : 20; q[1] = 20; q[2] = y < 90 ? 20 : 230; q[3] = 255;   // red on top, blue below
+                    }
+                for (int i = 0; i < 1600; ++i)
+                    pcm[(size_t) i * 2] = pcm[(size_t) i * 2 + 1] = (int16_t) (8000 * std::sin (2.0 * juce::MathConstants<double>::pi * 440.0 * (f * 1600 + i) / 48000.0));
+                ok = enc->addFrame (px.data()) && ok;
+                ok = enc->addAudio (pcm.data(), 1600) && ok;
+            }
+            ok = enc->finish (err) && ok;
+            enc.reset();
+            check (ok && file.getSize() > 2000, "encoder writes an .mp4 (" + juce::String (file.getSize()) + " bytes" + (err.empty() ? "" : ", " + juce::String (err)) + ")");
+            std::atomic<bool> cancel { false };
+            std::atomic<float> progress { 0.0f };
+            DecodedVideo dv;
+            if (decodeVideo (es.path, 320, (size_t) 64 << 20, cancel, progress, dv) && ! dv.frames.empty())
+            {
+                const auto& f0 = dv.frames.front();
+                const size_t top = ((size_t) (dv.height / 4) * (size_t) dv.width + (size_t) dv.width / 2) * 3;
+                const size_t bottom = ((size_t) (dv.height * 3 / 4) * (size_t) dv.width + (size_t) dv.width / 2) * 3;
+                check (std::abs ((int) dv.frames.size() - 30) <= 1 && f0[top] > 180 && f0[top + 2] < 70 && f0[bottom + 2] > 180 && f0[bottom] < 70,
+                       "...and it plays back: " + juce::String ((int) dv.frames.size()) + " frames, red on top, blue below (right way up, right colours)");
+            }
+            else
+                std::cout << "SKIP: can't decode the written video here (" << dv.error << ")\n";
+        }
+        dir.deleteRecursively();
+    }
+}
+
 static void testVisualState()
 {
     MayaProcessor p;
@@ -1340,6 +1463,198 @@ static int snapshot (const juce::File& out, int layerTab, const juce::String& sc
     return 0;
 }
 
+// ---- Video export, end to end: processor + window drawing + encoder, like in FL ------------------------
+struct TestHead : juce::AudioPlayHead
+{
+    std::atomic<bool> playing { false };
+    std::atomic<double> seconds { 0.0 };
+    juce::Optional<PositionInfo> getPosition() const override
+    {
+        PositionInfo p;
+        p.setIsPlaying (playing.load());
+        p.setTimeInSeconds (seconds.load());
+        return p;
+    }
+};
+
+static juce::String probe (const juce::File& f, const juce::String& what)
+{
+    juce::ChildProcess cp;
+    juce::StringArray cmd { "ffprobe", "-v", "error" };
+    cmd.addArray (juce::StringArray::fromTokens (what, " ", ""));
+    cmd.add (f.getFullPathName());
+    if (! cp.start (cmd)) return {};
+    return cp.readAllProcessOutput().trim();
+}
+
+/// Records `seconds` of a kick-like tone through Maya, FL-style. offline = FL's song export (as fast as it
+/// goes, every frame waited for), else live (real-time pacing). Returns the file (or none).
+static juce::File recordWithMaya (bool offline, double seconds, int format, int fps, int& framesExpected, int& missed, juce::String& status)
+{
+    MayaProcessor p;
+    classicScene (p);
+    p.media.waitUntilIdle (5000);
+    TestHead head;
+    p.setPlayHead (&head);
+    p.setRateAndBufferSizeDetails (48000.0, 512);
+    p.prepareToPlay (48000.0, 512);
+    p.setNonRealtime (offline);
+    const auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile (offline ? "maya-export-offline" : "maya-export-live");
+    dir.deleteRecursively();
+    ExportSettings s;
+    s.format = format; s.fps = fps; s.quality = 0; s.folder = dir.getFullPathName();
+    p.exporter.setSettings (s);
+    p.exporter.arm();
+
+    Renderer r;
+    r.init();
+    PictureDriver driver (p);
+    Offscreen screen;
+    screen.create (480, 270);
+    p.exporter.setRendererAlive (true);
+
+    std::atomic<bool> audioDone { false };
+    std::atomic<int64_t> totalSamples { 0 };
+    std::thread audio ([&]
+    {
+        juce::AudioBuffer<float> buf (juce::jmax (2, p.getTotalNumInputChannels()), 512);
+        juce::MidiBuffer midi;
+        const int blocks = (int) std::ceil (seconds * 48000.0 / 512.0);
+        head.playing = true;
+        const double start = juce::Time::getMillisecondCounterHiRes();
+        int64_t pos = 0;
+        for (int b = 0; b < blocks; ++b)
+        {
+            buf.clear();
+            for (int i = 0; i < 512; ++i, ++pos)
+            {
+                const double t = (double) pos / 48000.0, beat = std::fmod (t, 0.5);
+                const float v = (float) (0.8 * std::exp (-beat * 12.0) * std::sin (2.0 * juce::MathConstants<double>::pi * 55.0 * beat));
+                buf.setSample (0, i, v); buf.setSample (1, i, v);
+            }
+            head.seconds = (double) b * 512.0 / 48000.0;
+            p.processBlock (buf, midi);
+            totalSamples += 512;
+            if (! offline)   // live: real-time pace
+                while (juce::Time::getMillisecondCounterHiRes() - start < (b + 1) * 512.0 / 48.0)
+                    juce::Thread::sleep (1);
+        }
+        head.playing = false;   // FL stops: the recording ends
+        buf.clear();
+        p.processBlock (buf, midi);
+        audioDone = true;
+    });
+
+    const double t0 = juce::Time::getMillisecondCounterHiRes();
+    double last = t0;
+    while (juce::Time::getMillisecondCounterHiRes() - t0 < 240000.0)
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        driver.renderFrame (r, (float) ((now - last) / 1000.0), screen.fbo, screen.w, screen.h);
+        last = now;
+        if (audioDone && p.exporter.state() == VideoExporter::State::Idle)
+            break;
+        juce::Thread::sleep (offline ? 1 : 15);
+    }
+    audio.join();
+    framesExpected = (int) std::ceil ((double) totalSamples.load() * fps / 48000.0 - 1e-9);
+    status = p.exporter.statusText();
+    missed = 0;
+    if (auto i = status.indexOf ("("); status.contains ("shown twice") && i >= 0)
+        missed = status.substring (i + 1).getIntValue();
+    p.exporter.setRendererAlive (false);
+    driver.release();
+    r.release();
+    screen.destroy();
+    p.setPlayHead (nullptr);
+    return p.exporter.lastFile();
+}
+
+static void testExportGL()
+{
+    GLHarness gl;
+    if (! gl.open()) { check (false, "OpenGL context for the export checks"); return; }
+    if (probe ({}, "-version").isEmpty() && ! juce::File ("/usr/bin/ffprobe").existsAsFile())
+    {
+        std::cout << "SKIP: no ffmpeg / ffprobe here\n";
+        gl.close();
+        return;
+    }
+    // FL's song export: every frame waited for -> exact frame count, no frame shown twice.
+    {
+        int expected = 0, missed = 0;
+        juce::String status;
+        const auto t0 = juce::Time::getMillisecondCounterHiRes();
+        const auto f = recordWithMaya (true, 2.0, 1, 24, expected, missed, status);
+        const double took = (juce::Time::getMillisecondCounterHiRes() - t0) / 1000.0;
+        check (f.existsAsFile(), "offline export (FL's song export) saved a file: " + status + " (took " + juce::String (took, 1) + " s)");
+        if (f.existsAsFile())
+        {
+            const auto v = probe (f, "-count_frames -select_streams v:0 -show_entries stream=nb_read_frames,width,height,r_frame_rate -of csv=p=0");
+            const auto a = probe (f, "-select_streams a:0 -show_entries stream=codec_name,sample_rate,channels -of csv=p=0");
+            const auto dur = probe (f, "-select_streams a:0 -show_entries stream=duration -of csv=p=0").getDoubleValue();
+            const auto parts = juce::StringArray::fromTokens (v, ",", "");
+            check (parts.size() >= 4 && parts[0] == "1280" && parts[1] == "720" && parts[2] == "24/1" && parts[3].getIntValue() == expected,
+                   "offline: 1280x720, 24 fps, every frame there (" + v + ", expected " + juce::String (expected) + " frames)");
+            check (a.startsWith ("aac,48000,2") && std::abs (dur - expected / 24.0) < 0.1,
+                   "offline: AAC stereo 48 kHz sound track, as long as the picture (" + a + ", " + juce::String (dur, 2) + " s)");
+            check (missed == 0, "offline: no frame shown twice");
+            // The picture is there and moves with the kick: frames differ.
+            const auto rawFile = f.getSiblingFile ("frames.gray");
+            juce::ChildProcess cp;
+            cp.start (juce::StringArray { "ffmpeg", "-v", "error", "-y", "-i", f.getFullPathName(), "-vf", "scale=32:18,format=gray",
+                                          "-f", "rawvideo", rawFile.getFullPathName() });
+            cp.waitForProcessToFinish (60000);
+            juce::MemoryBlock raw;
+            rawFile.loadFileAsData (raw);
+            const size_t fs = 32 * 18, n = raw.getSize() / fs;
+            const auto* d = static_cast<const uint8_t*> (raw.getData());
+            double mean = 0.0, change = 0.0;
+            for (size_t i = 0; i < n * fs; ++i) mean += d[i];
+            for (size_t k = 1; k < n; ++k)
+                for (size_t i = 0; i < fs; ++i) change += std::abs ((int) d[k * fs + i] - (int) d[(k - 1) * fs + i]);
+            mean /= (double) juce::jmax<size_t> (1, n * fs);
+            change /= (double) juce::jmax<size_t> (1, (n - 1) * fs);
+            check (n > 10 && mean > 2.0 && change > 0.3, "offline: the video shows Maya's picture (mean level " + juce::String (mean, 1)
+                   + ") and it moves (" + juce::String (change, 2) + " per frame)");
+            // Sync: the kick hits every 0.5 s = every 12 frames. The picture brightens on the frame right after each
+            // hit (frames 13, 25, 37) and nowhere else as much: picture and sound line up to the frame.
+            std::vector<double> m (n, 0.0);
+            for (size_t k = 0; k < n; ++k) { for (size_t i = 0; i < fs; ++i) m[k] += d[k * fs + i]; m[k] /= (double) fs; }
+            // For each hit frame h: no brightening yet AT h (nothing early), the big jump at h + 1, and that jump is the
+            // biggest of its beat.
+            bool synced = n >= 40;
+            juce::String rises;
+            for (size_t h : { (size_t) 12, (size_t) 24, (size_t) 36 })
+            {
+                if (h + 11 >= n) { synced = false; break; }
+                const double before = m[h] - m[h - 1], jump = m[h + 1] - m[h];
+                double later = -1e9;
+                for (size_t k = h + 2; k <= h + 11; ++k) later = juce::jmax (later, m[k] - m[k - 1]);
+                synced = synced && before < 0.5 && jump > 2.0 && jump > later;
+                rises << juce::String (jump, 1) << " ";
+            }
+            rises = rises.trim();
+            check (synced, "offline: picture in sync with the kick to the frame (brightness jumps on the frame after each hit: " + rises + ")");
+        }
+    }
+    // Live (FL playing): real-time pacing; the file stays exactly as long as the song part, frames that came
+    // late repeat.
+    {
+        int expected = 0, missed = 0;
+        juce::String status;
+        const auto f = recordWithMaya (false, 1.5, 1, 24, expected, missed, status);
+        check (f.existsAsFile(), "live recording saved a file: " + status);
+        if (f.existsAsFile())
+        {
+            const auto v = probe (f, "-count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0");
+            check (v.getIntValue() == expected, "live: exactly as many frames as the song time needs (" + v + " of " + juce::String (expected)
+                   + ", " + juce::String (missed) + " repeated because this container draws slowly)");
+        }
+    }
+    gl.close();
+}
+
 int main (int argc, char** argv)
 {
     // Unbuffered output + a crash handler with a stack trace: on Windows CI a crash otherwise loses every
@@ -1387,6 +1702,18 @@ int main (int argc, char** argv)
         { Adjust a; a.edges = 2.0f; timeIt ("CONTOURS 200", a); }
         return 0;
     }
+    if (args[0] == "--exportdemo" && args.size() >= 4)
+    {
+        // A real export through the plugin's own path (FL-song-export style): --exportdemo <format> <seconds> <fps>
+        GLHarness gl;
+        if (! gl.open()) return 1;
+        int expected = 0, missed = 0;
+        juce::String status;
+        const auto f = recordWithMaya (true, args[2].getDoubleValue(), args[1].getIntValue(), args[3].getIntValue(), expected, missed, status);
+        std::cout << status << "\n" << f.getFullPathName() << "\n";
+        gl.close();
+        return f.existsAsFile() ? 0 : 1;
+    }
     if (args[0] == "--snapshot" && args.size() >= 2)
         return snapshot (juce::File (args[1]), args.size() >= 3 ? args[2].getIntValue() : -1, args[3]);
 
@@ -1399,13 +1726,17 @@ int main (int argc, char** argv)
     std::cout << "-- testOrientation\n"; testOrientation();
     std::cout << "-- testStatePersists\n"; testStatePersists();
     std::cout << "-- testVideo\n"; testVideo();
+    std::cout << "-- testExport\n"; testExport();
     std::cout << "-- testVisualState\n"; testVisualState();
     std::cout << "-- testEars\n"; testEars();
     std::cout << "-- testFreshStart\n"; testFreshStart();
     std::cout << "-- testEditorLifecycle\n"; testEditorLifecycle();
     std::cout << "-- testHostMenu\n"; testHostMenu();
     if (args.contains ("--gl"))
+    {
         testRenderer();
+        std::cout << "-- testExportGL\n"; testExportGL();
+    }
     std::cout << "\n" << (checks - failures) << " / " << checks << " checks passed\n";
     return failures;
 }

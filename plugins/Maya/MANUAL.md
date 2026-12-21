@@ -1,4 +1,4 @@
-# Maya — manual (v0.4.2)
+# Maya — manual (v0.5.0)
 
 Maya turns pictures into living light that the music moves. Load an image (a face, a figure, a forest, a
 god), and Maya rebuilds it out of **glowing dots and lines** in 3D space. Untouched, you see the picture's
@@ -7,7 +7,8 @@ mirrors into a kaleidoscope, dissolves into smoke and comes back, or morphs into
 
 It is an **effect**: put it on any mixer track (or the master). The audio passes through **untouched**
 (bit-identical); Maya only listens. The picture lives in the plugin window: make the window big, press
-**HIDE** (or double-click the picture) to see only the picture, and screen-record it for a video.
+**HIDE** (or double-click the picture) to see only the picture. To make a **video file** of it (with the
+song), use the **VIDEO** tab (since v0.5).
 
 Everything is a knob FL can automate, and every knob can also be driven by the music (AUDIO tab), so a
 track's journey (dark kicks -> sacred light) can be a picture's journey too.
@@ -21,7 +22,10 @@ not smooth, lower **QUALITY** (LOOK tab) or **DENSITY** on the layers.
 - **MODULATORS** (middle, the side panel): the 4 listeners and the 2 slow sources, each with a coloured
   **handle** (the dot) and the list of knobs it moves. **MOD** (top right) shows / hides it.
 - **Header**: version + build (check that FL loaded the newest one) and the frames per second right now.
-- **Tabs**: LAYER 1 (back), LAYER 2 (middle), LAYER 3 (front), LOOK (the whole picture), AUDIO (the full routing list).
+- **Tabs**: LAYER 1 (back), LAYER 2 (middle), LAYER 3 (front), LOOK (the whole picture), AUDIO (the full routing list),
+  VIDEO (make a video file).
+- **Black bars** around the picture = the shape of the video you would export (VIDEO tab, FRAME). Turn SHOW FRAME off
+  there to fill the window again.
 - Every knob: drag up / down, **double-click = default**, hover = help text.
 - **Scrolling the page** with the mouse wheel never turns a knob the pointer passes over: a knob, menu or
   scope only takes the wheel when the pointer has rested on it for a moment (about 1/3 s) and the page
@@ -132,6 +136,8 @@ result (checkerboard = gone, no dots there) and the main picture updates within 
 - **TILT** / **TURN**: tilts forward / back and turns left / right, up to 90 degrees.
 - **SPIN**: keeps rotating the layer (speed, direction). Where it stopped is kept when the window closes or
   moves to another screen (since v0.4.2). For an exact upright picture use ADJUST ROTATE / FLIP instead.
+- **RESET POSITION** (button): this layer back to the middle: SIZE ALL, MOVE X / Y, DISTANCE, TILT, TURN and SPIN to
+  their defaults, and a SPIN-turned picture glides back upright. (Each knob alone: double-click it.)
 
 ### Motion
 - **FLOW**: the dots drift on a slowly moving liquid current. **LIQUID**: the current's size: left = big slow
@@ -217,6 +223,52 @@ TARGET** = step through every knob, live: the fastest way to see what each one d
 Below: **SEND TO** (only for a Maya on another track; it then appears as "Send A-D" in the input menus. Maya
 Ear does this job and is much lighter). Old projects (v0.1/v0.2) keep their sends and their routing.
 
+## VIDEO (make a video file)
+Maya records exactly what it shows into an **.mp4** (H.264 picture + AAC sound: plays everywhere, uploads to YouTube,
+Instagram, TikTok). There is no timeline to edit: **the song is the timeline**. Your FL automation, the music and the
+listeners decide what happens when, exactly as you see it while the song plays. Maya on the **master** = the video
+gets the whole mix as its sound.
+
+**Video file**
+- **FRAME**: shape and size. 16:9 1920x1080 (YouTube HD), 16:9 1280x720 (fast, small), 16:9 3840x2160 (4K, heavy),
+  9:16 1080x1920 (phone: Reels / TikTok / Shorts), 1:1 1080x1080 (square post), 4:5 1080x1350 (Instagram feed),
+  21:9 2560x1080 (cinema wide). The picture window shows this shape with black bars, so you see what goes in.
+  The picture is re-drawn for the shape (a 9:16 video is not a cut-out of a wide one): place layers with
+  MOVE X / Y, SIZE ALL, ZOOM to fit it.
+- **FPS**: frames per second. 30 = standard, 60 = extra smooth (twice the work), 24 / 25 = film.
+- **QUALITY**: how much data per second. Maya's thousands of fine dots need a lot: Good (small file),
+  High (good for uploading; 1080p30 = about 12 Mbit/s, 90 MB per minute), Max (archive quality).
+- **AUDIO**: on = the song is in the video. Off = picture only (to put under the audio in a video editor).
+- **SHOW FRAME**: the black bars in the window when not recording (while armed / recording they are always on).
+- **SAVED IN**: the folder (default: your Videos folder, subfolder Maya). **CHOOSE...** another, **OPEN** shows it.
+  Files are named "Maya <date> <time>.mp4", never overwritten.
+
+These settings are saved with the FL project. They are not automatable (they're not knobs).
+
+**Record** (REC ARM, STOP, SHOW FILE)
+1. Press **REC ARM** (it lights up). Nothing records yet.
+2. Then either:
+   - **Live**: press **play** in FL. Maya records while the song plays; **stop** FL (or press STOP) = the file is saved.
+     You can twist knobs, switch pictures, record automation while it records: it all goes in. If the computer
+     can't draw the picture fast enough at that size, a frame is shown twice (the status line counts them). The
+     sound and timing stay exact either way.
+   - **Perfect**: **export the song in FL** (File > Export > WAV / MP3, as usual). FL then renders the song
+     slower or faster than real time, and Maya draws **every single frame at exactly its moment** of the song:
+     any size, 4K at 60 fps on a slow laptop, no frame missing, the kick lands on the frame. **Keep Maya's
+     window open** (not minimised) while FL exports: the drawing happens there. When FL is done, the video is saved.
+3. The status line says what is happening ("REC 0:42 ...", "Saving the video...", "Saved: Maya ... .mp4 (3:12)").
+   **SHOW FILE** opens the folder with the last video selected.
+
+Good to know:
+- Recording starts where the song starts playing / exporting: export the whole song (or play from the start) for
+  a full video. A looped pattern keeps recording until you stop.
+- Effects that move by themselves (SLOW WAVE, DRIFT, video slots on VID CLOCK Free, SPIN) start from wherever they
+  are when you press play. For two identical renders: VID CLOCK Song for videos, and press RESET POSITION first.
+- The video's picture is always full resolution (QUALITY on the LOOK tab only lightens the live window).
+- 4K and 60 fps live can be too much for a laptop: use FL's export for those (perfect at any speed).
+- If FL's export finishes but the status says the window stopped drawing: the Maya window was closed or hidden
+  during the export; open it and export again.
+
 ## Tips
 - First minute: MAYA EAR on kick, bass, hats (click the role buttons), Maya on the master, AUTO-ROUTE EARS, play.
 - Figure out of the dark: layer 2 DARK CUT 70 % -> 5 % over 8 bars, MOOD Blood.
@@ -226,7 +278,8 @@ Ear does this job and is much lighter). Old projects (v0.1/v0.2) keep their send
   is left (preview), then BLACK up a little to clean the rest.
 - No more square cards: select the slot, SHAPE Smoke or Torn, BORDER 30-60 %, ROUGH up for more raggedness.
 - A watched transformation: MORPH Crawl or Swarm, MORPH TIME 4-8 s, then jump IMAGE 1 -> 2 on the drop.
-- Video in time with the track: VID CLOCK Song, record while FL plays from the start.
+- Video in time with the track: VID CLOCK Song, then VIDEO tab: REC ARM and export the song in FL.
+- Phone video: VIDEO tab, FRAME 9:16; the window shows the tall frame; SIZE ALL / ZOOM until the figure fills it.
 - Forest in a mirror behind a still figure: layer 1 = forest, MIRROR 100 %, SEGMENTS 6, FLOW from the bass;
   layer 2 = the figure (PNG cut-out), BLEND Solid, nothing modulated but SIZE from the kick.
 
@@ -238,5 +291,6 @@ Ear does this job and is much lighter). Old projects (v0.1/v0.2) keep their send
   laptop core since v0.4.2, whatever the ADJUST settings). Many videos at once: lower DENSITY or QUALITY.
 
 ## Not yet (ideas for next versions)
-Rendering a video file straight out of Maya, a pop-out full-screen window, presets, more image styles (connected
-"plexus" lines, shards, ASCII), per-layer masks, MIDI-triggered scene changes.
+Video slots: start / end points, speed, tempo sync (land the punches on the kick); a pop-out full-screen window,
+presets, more image styles (connected "plexus" lines, shards, ASCII), painted masks (choose which parts become dots),
+MIDI-triggered scene changes.

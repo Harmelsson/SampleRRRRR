@@ -40,8 +40,11 @@ public:
     void release();
     bool isReady() const { return ready; }
 
-    /// Draws one frame into the framebuffer `targetFbo` (0 = window) of size width x height pixels.
-    void render (const Frame& f, const ImageSet& images, int width, int height, unsigned int targetFbo);
+    /// Draws one frame, width x height pixels, into the framebuffer `targetFbo` (0 = window) at
+    /// (offsetX, offsetY). The whole framebuffer is cleared to black first, so a picture smaller than the
+    /// window (the VIDEO tab's frame shape, e.g. 9:16 in a wide window) gets black bars.
+    void render (const Frame& f, const ImageSet& images, int width, int height, unsigned int targetFbo,
+                 int offsetX = 0, int offsetY = 0);
 
     juce::String error;
     int lastPointsDrawn = 0; // for tests / stats

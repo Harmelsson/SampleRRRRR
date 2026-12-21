@@ -7,9 +7,10 @@
 #include <juce_opengl/juce_opengl.h>
 #include "PluginProcessor.h"
 #include "Renderer.h"
+#include "PictureDriver.h"
 #include "VisualState.h"
 
-namespace maya { constexpr const char* kVersion = "0.4.2"; }
+namespace maya { constexpr const char* kVersion = "0.5.0"; }
 
 /// The live picture. Renders on JUCE's GL thread, every screen refresh.
 class VisualView : public juce::Component, private juce::OpenGLRenderer
@@ -46,10 +47,10 @@ private:
     MayaProcessor& proc;
     juce::OpenGLContext context;
     maya::Renderer renderer;
+    maya::PictureDriver driver;   // state update + window + video export frames (PictureDriver.h)
     maya::VisualState& state;   // the processor's (survives the window)
     maya::Frame& frame;
     double lastMs = 0.0;
-    std::array<std::array<float, maya::kBands>, maya::kListeners> bandStore {};
     std::array<std::atomic<float>, maya::kListeners> listenerOut {};
     std::array<std::atomic<float>, maya::S_Count> sourceOut {};
     std::atomic<float> fpsOut { 0.0f };

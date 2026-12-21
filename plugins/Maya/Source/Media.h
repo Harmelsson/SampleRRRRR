@@ -73,6 +73,10 @@ public:
     /// Frame index of a clip at a time (loops; negative time plays backwards). Public for tests.
     static int frameAt (double seconds, double fps, int numFrames);
 
+    /// Video export (render thread): waits until every VISIBLE video shows the frame for its current time
+    /// (the worker builds it in a few ms), so an exported frame never shows a stale video picture.
+    /// Videos still decoding are not waited for. Returns false on timeout.
+    bool waitForVisibleFrames (int timeoutMs);
     /// Tests: waits until every slot is finished (no decode, no pending rebuild).
     bool waitUntilIdle (int timeoutMs);
 

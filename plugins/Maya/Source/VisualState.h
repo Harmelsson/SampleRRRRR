@@ -173,6 +173,8 @@ public:
         for (int l = 0; l < kLayers; ++l)
         {
             f.flowPhase[l] = std::fmod (f.flowPhase[l] + sdt * 0.35f, 1000.0f);
+            if (resetSpin[(size_t) l].exchange (false))
+                f.spinAngle[l] = 0.0f;   // RESET POSITION: back to the picture's own angle
             f.spinAngle[l] = std::fmod (f.spinAngle[l] + sdt * f.l[l][L_spin] * twoPi / 6.0f, twoPi);
         }
         // Videos: Free = own clock at VID SPEED (not SPEED: playback is not "motion"), Song = FL's position.
@@ -203,6 +205,10 @@ public:
         f.shakeY = h (f.frameIndex * 2u + 7u) * f.g[G_shake] * 0.12f;
     }
 
+    /// RESET POSITION (message thread): the SPIN angle of layer l goes back to 0 on the next frame. A flag,
+    /// because the angle belongs to the render thread.
+    void resetSpinAngle (int l) { resetSpin[(size_t) l].store (true); }
+
     /// The modulated + smoothed value of target t, normalised 0..1 (for the knobs' outer ring).
     float displayed (int t) const { return display[(size_t) t].load (std::memory_order_relaxed); }
 
@@ -217,6 +223,7 @@ private:
     std::array<LP, kListeners> lp {};
     std::array<Slot, kSlots> slots {};
     std::array<Listener, kListeners> listeners {};
+    std::array<std::atomic<bool>, kLayers> resetSpin {};
     bool bound = false, first = true;
     uint32_t frameCounter = 0;
 };

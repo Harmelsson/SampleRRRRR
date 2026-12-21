@@ -29,3 +29,43 @@ void shrinkToRGB (const uint8_t* src, int sw, int sh, long stride, int ri, int g
     }
 }
 } // namespace maya
+
+#include "VideoEncoder.h"
+namespace maya
+{
+void rgbaToNV12 (const uint8_t* rgba, int w, int h, uint8_t* nv12)
+{
+    // BT.709, video range (Y 16..235, U/V 16..240): what H.264 players assume for HD material.
+    uint8_t* yPlane = nv12;
+    uint8_t* uv = nv12 + (size_t) w * (size_t) h;
+    for (int y = 0; y < h; ++y)
+    {
+        const uint8_t* row = rgba + (size_t) y * (size_t) w * 4;
+        uint8_t* out = yPlane + (size_t) y * (size_t) w;
+        for (int x = 0; x < w; ++x)
+        {
+            const int r = row[x * 4], g = row[x * 4 + 1], b = row[x * 4 + 2];
+            out[x] = (uint8_t) ((47 * r + 157 * g + 16 * b + 128) / 256 + 16);
+        }
+    }
+    for (int y = 0; y < h; y += 2)
+    {
+        const uint8_t* r0 = rgba + (size_t) y * (size_t) w * 4;
+        const uint8_t* r1 = r0 + (size_t) w * 4;
+        uint8_t* out = uv + (size_t) (y / 2) * (size_t) w;
+        for (int x = 0; x < w; x += 2)
+        {
+            int r = 0, g = 0, b = 0;
+            for (const uint8_t* p : { r0 + x * 4, r0 + x * 4 + 4, r1 + x * 4, r1 + x * 4 + 4 })
+            {
+                r += p[0]; g += p[1]; b += p[2];
+            }
+            // Averages of the 2x2 block (r, g, b are 4x the mean).
+            const int u = (-26 * r - 87 * g + 112 * b) / 1024 + 128;
+            const int v = (112 * r - 102 * g - 10 * b) / 1024 + 128;
+            out[x] = (uint8_t) std::clamp (u, 16, 240);
+            out[x + 1] = (uint8_t) std::clamp (v, 16, 240);
+        }
+    }
+}
+} // namespace maya
