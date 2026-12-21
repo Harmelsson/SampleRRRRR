@@ -742,7 +742,8 @@ void Renderer::drawLayer (int l, const Frame& f, const float* mvp, const float* 
     glBindBuffer (GL_ARRAY_BUFFER, 0);
 }
 
-void Renderer::render (const Frame& f, const ImageSet& images, int width, int height, unsigned int targetFbo)
+void Renderer::render (const Frame& f, const ImageSet& images, int width, int height, unsigned int targetFbo,
+                       int offsetX, int offsetY)
 {
     if (! ready || width <= 0 || height <= 0)
         return;
@@ -864,7 +865,7 @@ void Renderer::render (const Frame& f, const ImageSet& images, int width, int he
     // the picture (screen-scale change, v0.4.1 second-screen report), the rest is black, not stale frames.
     glClearColor (0, 0, 0, 1);
     glClear (GL_COLOR_BUFFER_BIT);
-    glViewport (0, 0, width, height);
+    glViewport (offsetX, offsetY, width, height);
     glUseProgram (progComposite);
     glActiveTexture (GL_TEXTURE0);
     glBindTexture (GL_TEXTURE_2D, cur.tex);

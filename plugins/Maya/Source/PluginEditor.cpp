@@ -1525,6 +1525,183 @@ private:
     juce::String text;
 };
 
+// ---- A button in a page cell (RESET POSITION, the VIDEO tab's toggles). ----------------------------
+class ButtonCell : public juce::Component
+{
+public:
+    ButtonCell (const juce::String& text, const juce::String& tip, bool toggle = false)
+    {
+        button.setButtonText (text);
+        button.setTooltip (tip);
+        button.setClickingTogglesState (toggle);
+        if (toggle)   // on = red, so ON / OFF is obvious at a glance
+            button.setColour (juce::TextButton::buttonOnColourId, kAccent.withMultipliedBrightness (0.7f));
+        addAndMakeVisible (button);
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (6, 0);
+        b.removeFromBottom (16);
+        button.setBounds (b.removeFromBottom (28));
+    }
+    juce::TextButton button;
+};
+
+// ---- VIDEO tab: a setting of the export (kept in the project, not automatable: not a host parameter).
+class ExportChoice : public juce::Component
+{
+public:
+    ExportChoice (const juce::String& caption, const juce::StringArray& items, int selectedIndex, const juce::String& tip,
+                  std::function<void (int)> changed)
+        : label (caption), onPick (std::move (changed))
+    {
+        box.addItemList (items, 1);
+        box.setSelectedItemIndex (selectedIndex, juce::dontSendNotification);
+        box.setTooltip (tip);
+        box.onChange = [this] { if (onPick) onPick (box.getSelectedItemIndex()); };
+        addAndMakeVisible (box);
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (3, 0);
+        b.removeFromBottom (16);
+        box.setBounds (b.removeFromBottom (24));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (theme::text());
+        g.setFont (theme::sans (10.5f).withExtraKerningFactor (0.1f));
+        g.drawText (label, getLocalBounds().removeFromBottom (15), juce::Justification::centred);
+    }
+    juce::ComboBox box;
+
+private:
+    juce::String label;
+    std::function<void (int)> onPick;
+};
+
+/// VIDEO tab: where the files go.
+class ExportFolder : public juce::Component
+{
+public:
+    explicit ExportFolder (MayaEditor& e) : ed (e)
+    {
+        choose.setButtonText ("CHOOSE...");
+        choose.setTooltip ("Pick the folder the videos are saved in.");
+        choose.onClick = [this]
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Folder for Maya's videos", ed.proc.exporter.getSettings().folderOrDefault());
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                                  [this] (const juce::FileChooser& fc)
+                                  {
+                                      const auto f = fc.getResult();
+                                      if (f == juce::File()) return;
+                                      auto s = ed.proc.exporter.getSettings();
+                                      s.folder = f.getFullPathName();
+                                      ed.proc.exporter.setSettings (s);
+                                      repaint();
+                                  });
+        };
+        addAndMakeVisible (choose);
+        open.setButtonText ("OPEN");
+        open.setTooltip ("Opens the folder in Explorer.");
+        open.onClick = [this]
+        {
+            const auto f = ed.proc.exporter.getSettings().folderOrDefault();
+            f.createDirectory();
+            f.startAsProcess();
+        };
+        addAndMakeVisible (open);
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (6, 2);
+        open.setBounds (b.removeFromRight (56));
+        b.removeFromRight (4);
+        choose.setBounds (b.removeFromRight (84));
+    }
+    void paint (juce::Graphics& g) override
+    {
+        auto b = getLocalBounds().reduced (6, 2).withTrimmedRight (150);
+        g.setColour (theme::dim());
+        g.setFont (theme::sans (10.5f));
+        g.drawText ("SAVED IN", b.removeFromTop (12), juce::Justification::centredLeft);
+        g.setColour (theme::text());
+        g.setFont (theme::sans (12.0f));
+        g.drawFittedText (ed.proc.exporter.getSettings().folderOrDefault().getFullPathName(), b, juce::Justification::centredLeft, 1, 0.7f);
+    }
+
+private:
+    MayaEditor& ed;
+    juce::TextButton choose, open;
+    std::unique_ptr<juce::FileChooser> chooser;
+};
+
+/// VIDEO tab: REC ARM / STOP, what is happening, the last file.
+class RecordPanel : public juce::Component, private juce::Timer
+{
+public:
+    explicit RecordPanel (MayaEditor& e) : ed (e)
+    {
+        arm.setButtonText ("REC ARM");
+        arm.setTooltip ("Get ready to record. Then press play in FL (records live) or export the song in FL "
+                        "(File > Export: every frame rendered perfectly, keep Maya's window open).");
+        arm.setColour (juce::TextButton::buttonOnColourId, kAccent);
+        arm.onClick = [this] { ed.proc.exporter.arm(); refresh(); };
+        addAndMakeVisible (arm);
+        stop.setButtonText ("STOP");
+        stop.setTooltip ("Disarm, or end the recording now (the file is saved). Stopping FL does the same.");
+        stop.onClick = [this] { ed.proc.exporter.stop(); refresh(); };
+        addAndMakeVisible (stop);
+        show.setButtonText ("SHOW FILE");
+        show.setTooltip ("Shows the last saved video in Explorer.");
+        show.onClick = [this] { if (auto f = ed.proc.exporter.lastFile(); f.existsAsFile()) f.revealToUser(); };
+        addAndMakeVisible (show);
+        startTimerHz (8);
+        refresh();
+    }
+    void resized() override
+    {
+        auto b = getLocalBounds().reduced (6, 4);
+        auto row = b.removeFromTop (34);
+        arm.setBounds (row.removeFromLeft (130));
+        row.removeFromLeft (6);
+        stop.setBounds (row.removeFromLeft (80));
+        show.setBounds (row.removeFromRight (100));
+        text = b.withTrimmedTop (6);
+    }
+    void paint (juce::Graphics& g) override
+    {
+        using S = maya::VideoExporter::State;
+        const auto st = ed.proc.exporter.state();
+        g.setColour (st == S::Recording ? kAccent : st == S::Armed ? kAccent.withAlpha (0.75f) : theme::text());
+        g.setFont (theme::sans (12.5f, st == S::Recording));
+        g.drawFittedText (status, text, juce::Justification::topLeft, 4, 1.0f);
+    }
+
+private:
+    void timerCallback() override { refresh(); }
+    void refresh()
+    {
+        using S = maya::VideoExporter::State;
+        const auto st = ed.proc.exporter.state();
+        arm.setToggleState (st == S::Armed || st == S::Recording, juce::dontSendNotification);
+        arm.setEnabled (st == S::Idle);
+        stop.setEnabled (st == S::Armed || st == S::Recording);
+        show.setEnabled (st == S::Idle && ed.proc.exporter.lastFile().existsAsFile());
+        const auto t = ed.proc.exporter.statusText();
+        if (t != status) { status = t; repaint(); }
+        // Blink while recording.
+        if (st == S::Recording)
+            arm.setColour (juce::TextButton::buttonOnColourId, (juce::Time::getMillisecondCounter() / 500) % 2 ? kAccent : kAccent.darker (0.6f));
+    }
+
+    MayaEditor& ed;
+    juce::TextButton arm, stop, show;
+    juce::Rectangle<int> text;
+    juce::String status;
+};
+
 // ---- Page builders --------------------------------------------------------------------------------
 Page* buildLayerPage (MayaEditor& e, int l)
 {
@@ -1551,6 +1728,12 @@ Page* buildLayerPage (MayaEditor& e, int l)
     K (L_depth); K (L_cut); K (L_scale); K (L_z);
     K (L_x); K (L_y); K (L_tilt); K (L_turn);
     K (L_spin);
+    {
+        auto* r = new ButtonCell ("RESET POSITION", "Puts this layer back in the middle: X, Y, Z, SCALE, TILT, TURN and SPIN to their "
+                                                    "defaults, and a SPIN-turned picture back upright (it glides there).");
+        r->button.onClick = [&e, l] { e.proc.resetPosition (l); };
+        p->addCell (r);
+    }
     p->addHeader ("Motion");
     K (L_flow); K (L_liquid); K (L_swirl); K (L_wave);
     K (L_explode); K (L_dissolve); K (L_glitch); K (L_mirror);
@@ -1582,6 +1765,57 @@ Page* buildLookPage (MayaEditor& e)
     return p;
 }
 
+Page* buildVideoPage (MayaEditor& e)
+{
+    auto* p = new Page();
+    auto& ex = e.proc.exporter;
+    const auto s = ex.getSettings();
+    auto change = [&ex] (std::function<void (maya::ExportSettings&)> f)
+    {
+        auto st = ex.getSettings();
+        f (st);
+        ex.setSettings (st);
+    };
+    p->addHeader ("Video file", "what REC writes (.mp4, H.264 + AAC)");
+    juce::StringArray formats;
+    for (auto& f : maya::exportFormats())
+        formats.add (f.name);
+    p->addWide (new ExportChoice ("FRAME", formats, s.format, "The video's shape and size. 16:9 = YouTube / screens, 9:16 = phone (Reels, "
+                                                                "TikTok, Shorts), 1:1 / 4:5 = Instagram posts. The window shows this shape.",
+                                  [change] (int i) { change ([i] (maya::ExportSettings& x) { x.format = i; }); }), 46);
+    const auto fpsList = maya::exportFpsChoices();
+    p->addCell (new ExportChoice ("FPS", fpsList, juce::jmax (0, fpsList.indexOf (juce::String (s.fps))),
+                                  "Frames per second. 30 = standard, 60 = extra smooth (heavier live), 24/25 = film look.",
+                                  [change, fpsList] (int i) { change ([&] (maya::ExportSettings& x) { x.fps = fpsList[i].getIntValue(); }); }));
+    p->addCell (new ExportChoice ("QUALITY", maya::exportQualityChoices(), s.quality,
+                                  "How much data the video gets. Maya's fine dots need a lot: High is good for YouTube, Max for archiving.",
+                                  [change] (int i) { change ([i] (maya::ExportSettings& x) { x.quality = i; }); }));
+    {
+        auto* a = new ButtonCell ("AUDIO", "On: the video has the song in it (what Maya hears; put Maya on the master). "
+                                            "Off: picture only, to put under the audio in a video editor.", true);
+        a->button.setToggleState (s.audio, juce::dontSendNotification);
+        a->button.onClick = [change, a] { const bool on = a->button.getToggleState(); change ([on] (maya::ExportSettings& x) { x.audio = on; }); };
+        p->addCell (a);
+    }
+    {
+        auto* f = new ButtonCell ("SHOW FRAME", "On: the window shows the video's frame shape (black bars), so you see exactly what "
+                                                 "will be in the file. Off: the picture fills the window (while recording it's always on).", true);
+        f->button.setToggleState (s.showFrame, juce::dontSendNotification);
+        f->button.onClick = [change, f] { const bool on = f->button.getToggleState(); change ([on] (maya::ExportSettings& x) { x.showFrame = on; }); };
+        p->addCell (f);
+    }
+    p->addWide (new ExportFolder (e), 40);
+    p->addHeader ("Record", "follows FL's transport");
+    p->addWide (new RecordPanel (e), 96);
+    p->addWide (new HelpText ("1. Press REC ARM.\n"
+                              "2a. LIVE: press play in FL. Maya records while the song plays and saves when you stop. Twist knobs, "
+                              "switch pictures: it all goes in. If the computer can't keep up, a frame shows twice.\n"
+                              "2b. PERFECT: export the song in FL (File > Export > WAV). Maya draws every frame at exactly its moment, "
+                              "in any size, however slow. Keep Maya's window OPEN while FL exports.\n"
+                              "Your automation, the music and the listeners decide what happens: the song is the timeline."), 120);
+    return p;
+}
+
 Page* buildAudioPage (MayaEditor& e)
 {
     // Listeners live in the side panel (MODULATORS); this tab = the full routing list + SEND.
@@ -1601,7 +1835,7 @@ Page* buildAudioPage (MayaEditor& e)
 } // namespace
 
 // ==== VisualView =====================================================================================
-VisualView::VisualView (MayaProcessor& p) : proc (p), state (p.visual), frame (p.visualFrame)
+VisualView::VisualView (MayaProcessor& p) : proc (p), driver (p), state (p.visual), frame (p.visualFrame)
 {
     context.setRenderer (this);
     context.setOpenGLVersionRequired (juce::OpenGLContext::openGL3_2);
@@ -1634,9 +1868,15 @@ void VisualView::newOpenGLContextCreated()
         error = renderer.error;
     }
     lastMs = juce::Time::getMillisecondCounterHiRes();
+    proc.exporter.setRendererAlive (renderer.isReady());
 }
 
-void VisualView::openGLContextClosing() { renderer.release(); }
+void VisualView::openGLContextClosing()
+{
+    proc.exporter.setRendererAlive (false);
+    driver.release();
+    renderer.release();
+}
 
 void VisualView::renderOpenGL()
 {
@@ -1649,19 +1889,14 @@ void VisualView::renderOpenGL()
         fpsOut.store (fpsSmooth);
     }
 
-    maya::ListenerInputs in;
-    proc.readBands (bandStore, in);
-    state.update (dt, in, frame, proc.songSeconds());
-    for (int l = 0; l < kLayers; ++l)
-        proc.media.setPlayback (l, frame.videoTime[l], frame.visibleMask[l]);
+    const double scale = context.getRenderingScale();
+    const int w = juce::roundToInt (scale * getWidth()), h = juce::roundToInt (scale * getHeight());
+    driver.renderFrame (renderer, dt, context.getFrameBufferID(), w, h);
     for (int a = 0; a < kListeners; ++a)
         listenerOut[(size_t) a].store (frame.listener[a]);
     for (int s = 0; s < S_Count; ++s)
         sourceOut[(size_t) s].store (frame.sources[s]);
 
-    const double scale = context.getRenderingScale();
-    const int w = juce::roundToInt (scale * getWidth()), h = juce::roundToInt (scale * getHeight());
-    renderer.render (frame, proc.getImages(), w, h, context.getFrameBufferID());
 
     // Is the GL window as big as it should be? (Windows: see GLWindowCheck.h.) A clear mismatch for
     // ~1/2 s = the window kept an old screen's scale: ask the editor to re-create it.
@@ -1685,15 +1920,15 @@ MayaEditor::MayaEditor (MayaProcessor& p)
     addAndMakeVisible (view);
     view.onDoubleClick = [this] { togglePanel(); };
 
-    const char* names[] = { "LAYER 1", "LAYER 2", "LAYER 3", "LOOK", "AUDIO" };
-    for (int i = 0; i < 5; ++i)
+    const char* names[] = { "LAYER 1", "LAYER 2", "LAYER 3", "LOOK", "AUDIO", "VIDEO" };
+    for (int i = 0; i < 6; ++i)
     {
         auto* b = tabButtons.add (new juce::TextButton (names[i]));
         b->setComponentID ("tab" + juce::String (i));
         b->setClickingTogglesState (false);
         b->onClick = [this, i] { showTab (i); };
         addAndMakeVisible (b);
-        Page* page = i < 3 ? buildLayerPage (*this, i) : i == 3 ? buildLookPage (*this) : buildAudioPage (*this);
+        Page* page = i < 3 ? buildLayerPage (*this, i) : i == 3 ? buildLookPage (*this) : i == 4 ? buildAudioPage (*this) : buildVideoPage (*this);
         pages.add (page);
         auto* vp = viewports.add (new PageViewport());
         vp->setViewedComponent (page, false);

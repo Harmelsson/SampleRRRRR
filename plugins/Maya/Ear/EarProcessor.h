@@ -12,7 +12,7 @@
 #include "Analysis.h"
 #include "EarBus.h"
 
-namespace mayaear { constexpr const char* kVersion = "0.4.2"; }
+namespace mayaear { constexpr const char* kVersion = "0.5.0"; }
 
 class EarProcessor : public juce::AudioProcessor, private juce::Timer
 {

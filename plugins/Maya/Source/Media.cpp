@@ -182,6 +182,31 @@ int MediaBank::frameAt (double seconds, double fps, int n)
     return (int) (m < 0.0 ? m + n : m) % n;
 }
 
+bool MediaBank::waitForVisibleFrames (int timeoutMs)
+{
+    const auto end = juce::Time::getMillisecondCounterHiRes() + timeoutMs;
+    for (;;)
+    {
+        bool ready = true;
+        {
+            const juce::ScopedLock sl (lock);
+            for (int l = 0; l < kLayers && ready; ++l)
+                for (int i = 0; i < kImages && ready; ++i)
+                {
+                    const auto& s = slots[(size_t) l][(size_t) i];
+                    if (s.video != nullptr && ! s.video->frames.empty() && (visible[(size_t) l].load() >> i & 1) != 0
+                        && s.doneFrame != frameAt (videoTime[(size_t) l].load(), s.video->fps, (int) s.video->frames.size()))
+                        ready = false;
+                }
+        }
+        if (ready)
+            return true;
+        if (juce::Time::getMillisecondCounterHiRes() > end)
+            return false;
+        juce::Thread::sleep (1);
+    }
+}
+
 bool MediaBank::waitUntilIdle (int timeoutMs)
 {
     const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;

@@ -1005,3 +1005,30 @@ Failed / dropped: vendoring PFFFT (auto mode blocked adding downloaded third-par
 alpha-masked glow sprites (slower than anything: 15 ms/frame); first push lens was fixed-width, so small wells did
 nothing a semitone away (width now follows the well's reach).
 83 headless checks pass (identity -97.6 dB). Demos (16) + screenshot: project files `nebula/v0.2/`.
+
+## 2026-12-21 — Maya v0.5.0: video export + RESET POSITION
+User (via the coordinator): "I would like you to continue working on the video making software ... make it more of a real
+video making software. So something that I could export as a video file. So it should have the possibility to have some
+aspect ratio or pixel size ... I'm not sure how it could work ... because it's connected to the automation, so those decide
+what things pop up when and where. But yeah, I would really like an export option ... I still would like some reset
+positions or something similar for the images ... I'm open to hear your ideas" (new effects / manual control = brainstorm
+in a voice session, not built).
+Done:
+- **VIDEO tab** (6th tab): FRAME (7 shapes incl. 9:16 / 1:1 / 4:5 / 4K), FPS, QUALITY (bits per pixel, capped 100 Mbit/s),
+  AUDIO, SHOW FRAME (letterbox preview), folder, REC ARM / STOP / SHOW FILE, status line. Settings in the state XML.
+- Recording follows FL: armed + playing starts, not playing / STOP / 2 s without processBlock ends. **Live**: the GL thread
+  draws a frame whenever the song passed a frame's moment (late ones repeat; file length exact). **Offline** (FL export,
+  isNonRealtime): processBlock cuts the analysis at each frame's sample, then waits (<= 3 s, 8 s for frame 0) until the
+  window drew that frame with dt = 1/fps (video slots waited for too); several frames per screen refresh.
+- Encoder thread: frames (bottom-up RGBA, flipped) + audio FIFO -> Media Foundation SinkWriter (H.264 High from our NV12
+  BT.709, AAC 192k; GPU encoder first, software fallback; 88.2/96 kHz resampled to 48k). Linux: ffmpeg (tests only).
+- `PictureDriver` = the window's per-refresh code (state update, letterbox, export FBO, readback), shared with the tests.
+- **RESET POSITION** per layer (7 position knobs to default via gestures + a flag that zeroes the SPIN angle).
+Checks: 139/139 (+16), ASAN clean. Offline export of 2 s at 1280x720/24: 49/49 frames, AAC 2.00 s, brightness jumps on
+the frame right after each kick (frames 13/25/37; frame 12 = the hit itself still dark). Live 1.5 s: 37/37 frames.
+Windows CI round-trips the MF encoder through the MF decoder (red top / blue bottom, 30 frames) unless MF is missing.
+Failed / fixed on the way: ffmpeg `-shortest` cut the last frame (a frame lasts 1/fps past its start, so the picture is
+up to one frame longer than the sound): dropped. First sync check was too strict (the envelope rises over 2 frames).
+Not verifiable here: whether FL draws plugin windows during File > Export and reports offline processing.
+Demo: project files `maya/maya-v0.5-export-9x16.mp4`.
+

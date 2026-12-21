@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-12-20 (Nebula v0.2.0 after the first test; Ripple v0.2.0 clean + mystical)_
+_Last updated: 2026-12-21 (Maya v0.5.0: video export)_
 
 **Downloads:** https://github.com/Harmelsson/samplerrrrr/releases/latest — one zip per plugin, only changed plugins rebuild.
 **Manuals:** every plugin has `plugins/<Name>/MANUAL.md` (every control explained; basis for voice tutorials). Seed and
@@ -57,33 +57,33 @@ Beef 0.1.1, Elegy 0.1.1, Ivory 0.3.1, SampleRRRRR 0.2.1, Sane 0.3.1, Seed 0.8.1,
 2. Right-click must not move the knob. Left-drag / double-click as before.
 3. Vortex: right-click a hole -> Pitch / Channel / Mass / Spin submenus. Sane / Seed: modulation items still there on top.
 
-## Maya v0.4.2 (audio-reactive image + video visualizer, OpenGL) — waiting for the user's eyes
+## Maya v0.5.0 (audio-reactive image + video visualizer, OpenGL) — VIDEO EXPORT, waiting for the user's test
 `plugins/Maya/` (effect, `Prtl` / `Maya`) + **MAYA EAR** (`Prtl` / `MyEr`, `plugins/Maya/Ear/`, same zip).
 **Manual: `plugins/Maya/MANUAL.md`.** Images/videos -> GPU dot clouds / lines / mesh in 3D (3 layers x 4 slots, per-slot
-ADJUST conversion, morph, flow, glitch, kaleidoscope, trails, moods); Maya Ear per track + MODULATORS side panel (v0.3).
-User on v0.1: "magnificent". v0.2: videos + ADJUST. v0.3: Ears, drag-to-knob, plain start. **v0.4** (user 2026-12-17):
-- **BORDER / SHAPE / ROUGH** in ADJUST (replaces EDGE FADE): Oval (= old fade), Soft square, Circle, Torn, Smoke, Dust.
-- **MORPH** style per layer (Fade, Fly = old, Crawl default, Swarm, Melt, Burst) + **MORPH TIME** (0-10 s, 1.5 s): an IMAGE
-  jump now travels at one picture per MORPH TIME. Dots pair with dots in the same region (Hilbert-curve order), so the
-  old form visibly crawls into the new one. Lines morph behind the same front.
-- **Mouse wheel**: knobs / menus / scopes only take the wheel after the pointer rested ~1/3 s and the page wasn't just scrolled.
-- **v0.4.1: right-click** any knob / menu / listener window / AUDIO row = FL's menu for it (Create automation clip, Link to controller), below Maya's own routing items.
-- **v0.4.2 fixes** (user test 2026-12-17): ADJUST **ROTATE 90 / FLIP** (exact); phone photos upright (EXIF); Windows video
-  row order (advanced MF converter + the type's stride sign); SPIN angle / time kept in the processor (window close or
-  screen move no longer resets it); second screen: GL window re-created after a scale change + checked against its real
-  size, whole GL window cleared; video frames 3-10 ms (were 11-40 ms with ADJUST: tone LUT, cached BORDER mask, faster dots).
-123 headless checks (GL ones via EGL). Windows video decoding (Media Foundation) still only compiled by CI, never run.
-Demo: project files `maya/maya-v0.4.0-morph-styles.mp4` (6 styles, 6 s each).
-### What to look for (Maya v0.4.2)
-0. v0.4.2: a video / photo that came in upside down: right way up now? If not, ROTATE 90 / FLIP fix it exactly.
-   Move Maya to the second screen: no smeared copies, panel complete? SPIN a picture, close + reopen: same angle?
-   A video with ADJUST settings (KEY, BORDER Smoke): still lag spikes?
-1. A photo / video slot: SHAPE Torn or Smoke, BORDER 30-60 %, ROUGH: does the square card disappear nicely?
-2. Two pictures on a layer, IMAGE 1 -> 2 with each MORPH style; MORPH TIME 4 s+: do the dots visibly crawl into the new form?
-3. Scroll the panel up and down over the knobs: no knob changes any more? (Hold still on a knob, then scroll = still works.)
-4. Old project from v0.3: same look (EDGE FADE -> Oval, MORPH Fly, MORPH TIME 0 = as before). New Mayas: Crawl, 1.5 s.
-5. Right-click a knob: Maya's routing items, then FL's items (Create automation clip...). Do FL's items work?
-6. From v0.3: Maya Ear names show up? Delete Maya from the master: still a crash?
+ADJUST, morph styles, flow, glitch, kaleidoscope, trails, moods); Maya Ear per track + MODULATORS side panel.
+History: v0.1 "magnificent"; v0.2 videos + ADJUST; v0.3 Ears; v0.4 borders, morph styles, right-click = FL menu;
+v0.4.2 ROTATE / FLIP, EXIF, SPIN kept, second-screen fix, faster video ADJUST.
+**v0.5 (user 2026-12-21: "make it more of a real video making software ... export as a video file ... aspect ratio"):**
+- **VIDEO tab**: FRAME (16:9 1080p / 720p / 4K, 9:16, 1:1, 4:5, 21:9), FPS 24-60, QUALITY, AUDIO, SHOW FRAME, folder.
+  **REC ARM** then FL **play** (live recording; late frames repeat) or FL **song export** (offline: the audio thread
+  waits at every frame's moment until the window drew it -> every frame exact, any size). Stop / end = file saved.
+  .mp4 H.264 + AAC via Media Foundation (GPU encoder, software fallback). The window letterboxes to the frame shape.
+- **RESET POSITION** per layer (X/Y/Z/SIZE/TILT/TURN/SPIN default + SPIN angle 0, glides).
+- Code: `VideoExport.*` (state machine, audio FIFO, encoder thread), `VideoEncoder*.cpp` (MF / ffmpeg for tests),
+  `PictureDriver.*` (GL side: state update, export FBO, readback, letterbox), processBlock cuts analysis at frame moments.
+139 headless checks (ASAN clean): offline export = exact frame count, AAC track as long as the picture, picture moves
+with the kick to the frame; live = exact length; MF encoder round-trip runs in Windows CI (skips if the runner lacks MF).
+**Unverified (FL only):** does FL keep drawing plugin windows during File > Export, and does it report "offline"
+(VST3 kOffline)? If not: live mode still works; the status line says if the window stopped drawing.
+Demo: project files `maya/maya-v0.5-export-9x16.mp4` (made by the real export path, 1080x1920, 8 s).
+### What to look for (Maya v0.5.0)
+1. VIDEO tab, REC ARM, play 30 s in FL, stop: a file in Videos\Maya? Plays with sound, in sync? Status line sane?
+2. REC ARM, then File > Export (WAV) of the song with Maya's window open: the video saved after FL finished? Every
+   kick on the frame? How long did FL's export take compared to without Maya?
+3. FRAME 9:16: black bars in the window; the exported video tall. 4K: playable?
+4. RESET POSITION after moving / spinning a layer.
+5. Still from v0.4.2: upside-down videos / second screen OK?
+### Brainstorm (sent to the user 2026-12-21; nothing built): see `docs/IDEAS.md` "Maya brainstorm".
 
 ## Elegy v0.1.0 (NEW: modern concert grand + lush hall, microtonal) — waiting for the user's ears
 `plugins/Elegy/` (instrument, `Prtl` / `Elgy`). **Manual: `plugins/Elegy/MANUAL.md`; research: `plugins/Elegy/README.md`.**

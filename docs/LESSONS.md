@@ -378,3 +378,14 @@ without CLAUDE.md on main it doesn't even know to look at other branches). Alway
   ~15 ms for 600 sprites (clipToImageAlpha!); 1500 `fillEllipse` ~3 ms; gradients per dot = slow. Batch many shapes into
   one Path per colour bucket and fill once; flatten static layers into one opaque image.
 - **Glide region params only while voices sound**: a note-on right after moving START read the half-glided value.
+
+- **Exporting video from a plugin = let the song be the clock.** Frame k's moment is sample ceil(k * rate / fps) since
+  the start; cut the analysis there so the frame sees the sound exactly up to its instant. With the host's offline
+  render, make the audio thread wait for the GL thread (with timeouts and a "window not drawing" give-up after 3 misses),
+  never the other way round; draw several frames per GL callback or vsync caps the render at 60 frames/s.
+  Live: count frames by audio samples, not by screen refreshes, and repeat a late picture: the file length stays exact.
+- **A video is up to one frame longer than its audio** (frame k covers [k/fps, (k+1)/fps)). ffmpeg `-shortest` drops
+  that last frame. Don't use it when muxing.
+- **glReadPixels rows are bottom-up**; flip on the encoder thread, not the GL thread. Allocate big FIFOs (32 MB of audio)
+  lazily when recording is armed, not per plugin instance.
+

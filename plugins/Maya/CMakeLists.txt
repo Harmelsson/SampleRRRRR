@@ -5,7 +5,7 @@ juce_add_plugin(Maya
     PLUGIN_MANUFACTURER_CODE Prtl      # shared with the other Partial plugins; never change after release
     PLUGIN_CODE Maya                   # unique per plugin, never change after release
     PRODUCT_NAME "Maya"
-    VERSION 0.4.2
+    VERSION 0.5.0
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
@@ -21,9 +21,13 @@ set(MAYA_SOURCES
     Source/ImageCloud.cpp
     Source/Media.cpp
     Source/VideoShrink.cpp
+    Source/VideoEncoderWin.cpp
+    Source/VideoEncoderPosix.cpp
+    Source/VideoExport.cpp
     Source/VideoDecoderWin.cpp
     Source/VideoDecoderPosix.cpp
     Source/Renderer.cpp
+    Source/PictureDriver.cpp
     Source/GLWindowCheck.cpp
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp)
@@ -54,7 +58,7 @@ juce_add_plugin(MayaEar
     PLUGIN_MANUFACTURER_CODE Prtl      # never change after release
     PLUGIN_CODE MyEr                   # never change after release
     PRODUCT_NAME "Maya Ear"
-    VERSION 0.4.2
+    VERSION 0.5.0
     IS_SYNTH FALSE
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
